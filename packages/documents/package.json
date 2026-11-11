@@ -9,6 +9,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@bh/agent-core": "*",
+    "@bh/fs": "*",
     "@kenjiuno/msgreader": "^1.29.0",
     "docx": "^9.15.3",
     "jszip": "^3.10.2",

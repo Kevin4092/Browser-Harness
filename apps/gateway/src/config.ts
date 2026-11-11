@@ -1,0 +1,309 @@
+/**
+ * Konfiguration des Gateways.
+ *
+ * Quelle: JSON-Datei (Pfad über BH_CONFIG, sonst apps/gateway/config.json, falls vorhanden)
+ * plus Umgebungsvariablen für Geheimnisse. In Zeichenketten der Datei wird `${NAME}` durch
+ * die Umgebungsvariable NAME ersetzt, damit Schlüssel nicht in der Datei stehen müssen.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { profileFor, type ModelProfile, type PolicyRule } from '@bh/model-client';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+/** Ordner apps/gateway */
+export const GATEWAY_DIR = path.resolve(here, '..');
+/** Wurzel des Monorepos */
+export const REPO_DIR = path.resolve(GATEWAY_DIR, '..', '..');
+
+export const TEST_MODEL_ID = 'testmodell';
+
+export interface ModelEntry {
+  id: string;
+  label: string;
+  /** Upstream-Basis-URL (OpenAI-kompatibel, z. B. http://vllm:8000/v1); leer beim Testmodell */
+  baseUrl?: string;
+  apiKey?: string;
+  /** Modellname gegenüber dem Upstream (Standard: id) */
+  upstreamModel: string;
+  headers: Record<string, string>;
+  profile: ModelProfile;
+  isTest: boolean;
+}
+
+export interface ServiceToken {
+  name: string;
+  token: string;
+  roles: string[];
+  department?: string;
+}
+
+export interface McpServerConfig {
+  name: string;
+  description: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
+export interface ResolvedConfig {
+  host: string;
+  port: number;
+  publicUrl: string;
+  /** Ordner für die SQLite-Datei; ":memory:" für Tests */
+  dataDir: string;
+  logRequests: boolean;
+  sessionSecret: string;
+  sessionHours: number;
+  auth: {
+    mode: 'dev' | 'oidc';
+    issuer: string;
+    clientId: string;
+    clientSecret?: string;
+    scopes: string[];
+    groupsClaim: string;
+    departmentClaim: string;
+    adminGroup?: string;
+  };
+  serviceTokens: ServiceToken[];
+  models: ModelEntry[];
+  defaultModel: string;
+  smallModel?: string;
+  instructions: {
+    company?: string;
+    companyFile?: string;
+    departments: Record<string, string>;
+    departmentFiles: Record<string, string>;
+  };
+  policies: PolicyRule[];
+  skillsDir: string;
+  mcpServers: McpServerConfig[];
+  searxngUrl?: string;
+  embedding?: { baseUrl: string; apiKey?: string; model: string; headers: Record<string, string> };
+  ocr?: {
+    adapter: 'openai-vision' | 'http';
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+    prompt: string;
+    url?: string;
+    headers: Record<string, string>;
+  };
+  libreOfficePath: string;
+  webFetch: { allowlist: string[]; blocklist: string[]; maxBytes: number; timeoutMs: number; maxRedirects: number };
+  quotas: {
+    /** 0 = unbegrenzt */
+    tokensPerDayPerUser: number;
+    maxConcurrent: number;
+    maxConcurrentPerUser: number;
+    maxQueue: number;
+    maxWaitMs: number;
+  };
+  limits: { chatBodyBytes: number; jsonBodyBytes: number; fileBodyBytes: number; userDataBytes: number };
+  static: { webDir: string; officeDir: string; pyodideDir: string };
+  cors: { origins: string[] };
+  security: { officeScriptSrc: string[] };
+  stats: { minGroupSize: number; retentionDays: number };
+  testModel: { enabled: boolean; chunkDelayMs: number };
+  upstreamTimeoutMs: number;
+}
+
+type Raw = Record<string, any>;
+
+function expandEnv(value: unknown, env: NodeJS.ProcessEnv): unknown {
+  if (typeof value === 'string') return value.replace(/\$\{([A-Za-z0-9_]+)\}/g, (_m, n: string) => env[n] ?? '');
+  if (Array.isArray(value)) return value.map((v) => expandEnv(v, env));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expandEnv(v, env)]));
+  }
+  return value;
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.trim() : undefined;
+}
+
+function num(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+function strList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim()) : [];
+}
+
+function strMap(v: unknown): Record<string, string> {
+  if (!v || typeof v !== 'object') return {};
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'string')) as Record<string, string>;
+}
+
+function resolvePath(base: string, p: unknown, fallback: string): string {
+  const s = str(p);
+  return s ? path.resolve(base, s) : fallback;
+}
+
+/** Wandelt die rohe Konfiguration in die geprüfte, vollständige Form um. */
+export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, envIn: NodeJS.ProcessEnv = process.env): ResolvedConfig {
+  const env = envIn;
+  const raw = expandEnv(rawIn, env) as Raw;
+
+  const publicUrl = (env.BH_PUBLIC_URL || str(raw.publicUrl) || `http://localhost:${num(raw.port, 8787)}`).replace(/\/$/, '');
+  const authRaw: Raw = raw.auth ?? {};
+  const mode: 'dev' | 'oidc' = (env.BH_AUTH_MODE || str(authRaw.mode)) === 'oidc' ? 'oidc' : 'dev';
+
+  const sessionSecret = env.BH_SESSION_SECRET || str(raw.sessionSecret) || '';
+  if (mode === 'oidc' && sessionSecret.length < 32) {
+    throw new Error('Für die OIDC-Anmeldung muss BH_SESSION_SECRET (mindestens 32 Zeichen) gesetzt sein, z. B. mit `openssl rand -hex 32`.');
+  }
+
+  // Modelle
+  const models: ModelEntry[] = [];
+  for (const m of Array.isArray(raw.models) ? (raw.models as Raw[]) : []) {
+    const id = str(m.id);
+    if (!id) throw new Error('Jedes Modell in der Konfiguration braucht eine "id".');
+    if (id === TEST_MODEL_ID) continue;
+    const profile = profileFor(id, { ...(m.profile ?? {}), ...(str(m.label) ? { label: str(m.label)! } : {}) });
+    models.push({
+      id,
+      label: profile.label,
+      baseUrl: str(m.baseUrl)?.replace(/\/$/, ''),
+      apiKey: str(m.apiKey),
+      upstreamModel: str(m.model) ?? str(m.upstreamModel) ?? id,
+      headers: strMap(m.headers),
+      profile,
+      isTest: false,
+    });
+  }
+  const testEnabled = raw.testModel?.enabled !== false;
+  if (testEnabled || models.length === 0) {
+    const profile = profileFor(TEST_MODEL_ID, raw.testModel?.profile);
+    models.push({ id: TEST_MODEL_ID, label: profile.label, upstreamModel: TEST_MODEL_ID, headers: {}, profile, isTest: true });
+  }
+  const ids = new Set(models.map((m) => m.id));
+  const defaultModel = ids.has(str(raw.defaultModel) ?? '') ? str(raw.defaultModel)! : models[0]!.id;
+  const smallRaw = str(raw.smallModel);
+  const smallModel = smallRaw && ids.has(smallRaw) ? smallRaw : undefined;
+
+  const ocrRaw: Raw | undefined = raw.ocr && typeof raw.ocr === 'object' ? raw.ocr : undefined;
+  const embRaw: Raw | undefined = raw.embedding && typeof raw.embedding === 'object' ? raw.embedding : undefined;
+  const q: Raw = raw.quotas ?? {};
+  const l: Raw = raw.limits ?? {};
+  const wf: Raw = raw.webFetch ?? {};
+  const st: Raw = raw.static ?? {};
+
+  const cfg: ResolvedConfig = {
+    host: env.BH_HOST || str(raw.host) || (mode === 'oidc' ? '0.0.0.0' : '127.0.0.1'),
+    port: Number(env.BH_PORT) || num(raw.port, 8787),
+    publicUrl,
+    dataDir: env.BH_DATA_DIR ? path.resolve(env.BH_DATA_DIR) : str(raw.dataDir) === ':memory:' ? ':memory:' : resolvePath(baseDir, raw.dataDir, path.join(GATEWAY_DIR, 'data')),
+    logRequests: raw.logRequests !== false,
+    sessionSecret,
+    sessionHours: num(authRaw.sessionHours, 8),
+    auth: {
+      mode,
+      issuer: (env.BH_OIDC_ISSUER || str(authRaw.issuer) || '').replace(/\/$/, ''),
+      clientId: env.BH_OIDC_CLIENT_ID || str(authRaw.clientId) || '',
+      clientSecret: env.BH_OIDC_CLIENT_SECRET || str(authRaw.clientSecret),
+      scopes: strList(authRaw.scopes).length ? strList(authRaw.scopes) : ['openid', 'profile', 'email'],
+      groupsClaim: str(authRaw.groupsClaim) ?? 'groups',
+      departmentClaim: str(authRaw.departmentClaim) ?? 'department',
+      adminGroup: str(authRaw.adminGroup),
+    },
+    serviceTokens: (Array.isArray(raw.serviceTokens) ? (raw.serviceTokens as Raw[]) : [])
+      .filter((t) => str(t.token) && str(t.token)!.length >= 16)
+      .map((t) => ({ name: str(t.name) ?? 'dienst', token: str(t.token)!, roles: strList(t.roles), department: str(t.department) })),
+    models,
+    defaultModel,
+    smallModel,
+    instructions: {
+      company: str(raw.instructions?.company),
+      companyFile: raw.instructions?.companyFile ? resolvePath(baseDir, raw.instructions.companyFile, '') : undefined,
+      departments: strMap(raw.instructions?.departments),
+      departmentFiles: Object.fromEntries(Object.entries(strMap(raw.instructions?.departmentFiles)).map(([k, v]) => [k, path.resolve(baseDir, v)])),
+    },
+    policies: Array.isArray(raw.policies) ? (raw.policies as PolicyRule[]) : [],
+    skillsDir: resolvePath(baseDir, raw.skillsDir, path.join(GATEWAY_DIR, 'skills')),
+    mcpServers: (Array.isArray(raw.mcpServers) ? (raw.mcpServers as Raw[]) : [])
+      .filter((s) => str(s.name) && str(s.url))
+      .map((s) => ({ name: str(s.name)!, description: str(s.description) ?? '', url: str(s.url)!, headers: strMap(s.headers) })),
+    searxngUrl: (env.BH_SEARXNG_URL || str(raw.searxngUrl))?.replace(/\/$/, ''),
+    embedding:
+      embRaw && str(embRaw.baseUrl)
+        ? { baseUrl: str(embRaw.baseUrl)!.replace(/\/$/, ''), apiKey: str(embRaw.apiKey), model: str(embRaw.model) ?? 'embedding', headers: strMap(embRaw.headers) }
+        : undefined,
+    ocr:
+      ocrRaw && (str(ocrRaw.baseUrl) || str(ocrRaw.url))
+        ? {
+            adapter: ocrRaw.adapter === 'http' ? 'http' : 'openai-vision',
+            baseUrl: str(ocrRaw.baseUrl)?.replace(/\/$/, ''),
+            apiKey: str(ocrRaw.apiKey),
+            model: str(ocrRaw.model),
+            prompt:
+              str(ocrRaw.prompt) ??
+              'Lies den gesamten Text im Bild und gib ihn originalgetreu wieder, in natürlicher Lesereihenfolge. Tabellen als Markdown-Tabelle. Keine Erklärungen, nur der Text.',
+            url: str(ocrRaw.url),
+            headers: strMap(ocrRaw.headers),
+          }
+        : undefined,
+    libreOfficePath: env.BH_LIBREOFFICE || str(raw.libreOfficePath) || 'soffice',
+    webFetch: {
+      allowlist: strList(wf.allowlist),
+      blocklist: strList(wf.blocklist),
+      maxBytes: num(wf.maxBytes, 5 * 1024 * 1024),
+      timeoutMs: num(wf.timeoutMs, 15_000),
+      maxRedirects: num(wf.maxRedirects, 5),
+    },
+    quotas: {
+      tokensPerDayPerUser: num(q.tokensPerDayPerUser, 0),
+      maxConcurrent: Math.max(1, num(q.maxConcurrent, 8)),
+      maxConcurrentPerUser: Math.max(1, num(q.maxConcurrentPerUser, 4)),
+      maxQueue: Math.max(0, num(q.maxQueue, 200)),
+      maxWaitMs: num(q.maxWaitMs, 10 * 60_000),
+    },
+    limits: {
+      chatBodyBytes: num(l.chatBodyBytes, 32 * 1024 * 1024),
+      jsonBodyBytes: num(l.jsonBodyBytes, 2 * 1024 * 1024),
+      fileBodyBytes: num(l.fileBodyBytes, 40 * 1024 * 1024),
+      userDataBytes: num(l.userDataBytes, 1024 * 1024),
+    },
+    static: {
+      webDir: resolvePath(baseDir, st.webDir, path.join(REPO_DIR, 'apps', 'web', 'dist')),
+      officeDir: resolvePath(baseDir, st.officeDir, path.join(REPO_DIR, 'apps', 'office-addin', 'dist')),
+      pyodideDir: resolvePath(baseDir, env.BH_PYODIDE_DIR || st.pyodideDir, path.join(REPO_DIR, 'packages', 'sandbox', 'pyodide')),
+    },
+    cors: { origins: strList(raw.cors?.origins) },
+    security: { officeScriptSrc: raw.security?.officeScriptSrc ? strList(raw.security.officeScriptSrc) : ['https://appsforoffice.microsoft.com'] },
+    stats: { minGroupSize: num(raw.stats?.minGroupSize, 5), retentionDays: num(raw.stats?.retentionDays, 400) },
+    testModel: { enabled: testEnabled, chunkDelayMs: num(raw.testModel?.chunkDelayMs, 25) },
+    upstreamTimeoutMs: num(raw.upstreamTimeoutMs, 120_000),
+  };
+  if (cfg.auth.mode === 'oidc' && (!cfg.auth.issuer || !cfg.auth.clientId)) {
+    throw new Error('OIDC ist aktiv, aber "auth.issuer" oder "auth.clientId" fehlt in der Konfiguration.');
+  }
+  return cfg;
+}
+
+/** Lädt die Konfiguration aus BH_CONFIG bzw. apps/gateway/config.json (falls vorhanden). */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): ResolvedConfig {
+  const file = env.BH_CONFIG ? path.resolve(env.BH_CONFIG) : path.join(GATEWAY_DIR, 'config.json');
+  let raw: Raw = {};
+  if (fs.existsSync(file)) {
+    try {
+      raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (e) {
+      throw new Error(`Konfigurationsdatei ${file} ist kein gültiges JSON: ${(e as Error).message}`);
+    }
+  } else if (env.BH_CONFIG) {
+    throw new Error(`Konfigurationsdatei ${file} nicht gefunden.`);
+  }
+  return resolveConfig(raw, path.dirname(file), env);
+}
+
+/** Liest eine Anweisungsdatei; fehlende Datei = kein Text. */
+export function readTextFile(file: string | undefined): string | undefined {
+  if (!file) return undefined;
+  try {
+    const t = fs.readFileSync(file, 'utf8').trim();
+    return t || undefined;
+  } catch {
+    return undefined;
+  }
+}

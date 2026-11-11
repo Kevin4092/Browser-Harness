@@ -1,0 +1,108 @@
+import type { ChatMessage, Usage } from '@bh/model-client';
+import type { ChangePreview, ToolDisplay, ToolKind } from './tool.js';
+import type { PermissionMode } from './permissions.js';
+
+export interface TodoItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  /** Verlaufsform, z. B. "Lese Rechnungen" */
+  activeForm?: string;
+}
+
+export interface ToolCallView {
+  id: string;
+  name: string;
+  label: string;
+  title: string;
+  input: Record<string, unknown>;
+  kind: ToolKind;
+}
+
+export interface ToolResultView {
+  ok: boolean;
+  content: string;
+  display?: ToolDisplay;
+  durationMs: number;
+  /** abgelehnt durch Nutzer oder Richtlinie */
+  denied?: boolean;
+}
+
+export type AgentEvent =
+  | { type: 'turn_start'; turn: number }
+  | { type: 'text'; delta: string }
+  | { type: 'reasoning'; delta: string }
+  | { type: 'message'; message: ChatMessage; index: number }
+  | { type: 'tool_start'; call: ToolCallView }
+  | { type: 'tool_end'; id: string; result: ToolResultView }
+  | { type: 'todos'; todos: TodoItem[] }
+  | { type: 'mode'; mode: PermissionMode }
+  | { type: 'usage'; usage: Usage; contextTokens: number; contextWindow: number; total: SessionUsage }
+  | { type: 'compaction'; beforeTokens: number; afterTokens: number }
+  | { type: 'queued'; position: number }
+  | { type: 'retry'; attempt: number; delayMs: number; reason: string }
+  | { type: 'files_changed'; paths: string[] }
+  | { type: 'subagent'; parentCallId: string; description: string; event: AgentEvent }
+  | { type: 'status'; text: string }
+  | { type: 'done'; reason: 'completed' | 'aborted' | 'max_turns' | 'error' }
+  | { type: 'error'; message: string };
+
+export interface SessionUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  requests: number;
+}
+
+export interface PermissionRequest {
+  callId: string;
+  toolName: string;
+  toolLabel: string;
+  kind: ToolKind;
+  title: string;
+  paths: string[];
+  preview: ChangePreview | null;
+  reason?: string;
+  /** von einem Unteragenten */
+  subagent?: string;
+}
+
+export type PermissionDecision =
+  | { decision: 'allow' }
+  /** Für den Rest der Sitzung erlauben (dieses Werkzeug, optional nur in diesem Ordner) */
+  | { decision: 'allow_session'; scope?: string }
+  | { decision: 'deny'; feedback?: string };
+
+export interface Question {
+  question: string;
+  header: string;
+  options: { label: string; description?: string }[];
+  multiSelect?: boolean;
+}
+
+export interface PlanApproval {
+  approved: boolean;
+  /** Modus nach Freigabe */
+  mode?: PermissionMode;
+  feedback?: string;
+}
+
+/** Interaktive Rückfragen an die Oberfläche */
+export interface HostCallbacks {
+  requestPermission(req: PermissionRequest): Promise<PermissionDecision>;
+  /** Antworten je Frage (Label oder Freitext) */
+  askUser(questions: Question[], signal: AbortSignal): Promise<string[][]>;
+  approvePlan(plan: string, signal: AbortSignal): Promise<PlanApproval>;
+}
+
+/** Host ohne Oberfläche (Evals): erlaubt alles, beantwortet Fragen mit der ersten Option */
+export const autoHost: HostCallbacks = {
+  async requestPermission() {
+    return { decision: 'allow' };
+  },
+  async askUser(questions) {
+    return questions.map((q) => [q.options[0]?.label ?? '']);
+  },
+  async approvePlan() {
+    return { approved: true, mode: 'auto' };
+  },
+};

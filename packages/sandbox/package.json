@@ -6,9 +6,17 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts",
+    "./browser": "./src/browser.ts",
+    "./python.worker": "./src/python.worker.ts"
+  },
+  "scripts": {
+    "fetch-pyodide": "node scripts/fetch-pyodide.mjs"
   },
   "dependencies": {
+    "@bh/agent-core": "*",
+    "@bh/fs": "*",
     "just-bash": "^3.6.0",
     "pyodide": "^314.0.7"
   }

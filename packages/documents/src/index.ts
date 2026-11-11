@@ -1,0 +1,102 @@
+/**
+ * @bh/documents — DocumentService: Dokumente lesen (PDF, Word, Excel, PowerPoint, ODF, E-Mail, Bilder)
+ * und erzeugen (DOCX, PDF, XLSX, PPTX); PDF-Formulare ausfüllen.
+ * Läuft im Web Worker (ohne DOM) und in Node.
+ */
+import type {
+  CreateDocumentSpec, DocumentKind, DocumentService, ExtractedDocument, ExtractOptions, PdfFormField,
+} from '@bh/agent-core';
+import { extname } from '@bh/fs';
+import { createDocx } from './create-docx.js';
+import { createPdf } from './create-pdf.js';
+import { createPptx } from './create-pptx.js';
+import { createXlsx } from './create-xlsx.js';
+import { detectKind, looksBinary } from './detect.js';
+import { fillPdfForm, listPdfFormFields } from './forms.js';
+import {
+  extractDocx, extractEml, extractImage, extractLegacy, extractMsg, extractOdf, extractPlainText, extractPptx,
+  extractSpreadsheet,
+} from './office.js';
+import { extractPdf, renderPdfPages, setPdfWorkerSrc, setPdfjsLoader } from './pdf.js';
+import { errMsg } from './util.js';
+
+export { setPdfWorkerSrc, setPdfjsLoader } from './pdf.js';
+export { detectKind } from './detect.js';
+export { htmlToMarkdown, htmlToText } from './html.js';
+export { imageSize } from './office.js';
+
+export interface DocumentServiceOptions {
+  /**
+   * URL der pdf.js-Worker-Datei (`pdf.worker.mjs`). Im Browser nötig, in Node nicht.
+   * Vite: `import url from 'pdfjs-dist/build/pdf.worker.min.mjs?url'`.
+   */
+  pdfWorkerSrc?: string;
+  /** Eigener Lader für pdf.js (z. B. wenn der Bundler pdfjs-dist selbst auflöst). */
+  loadPdfjs?: () => Promise<unknown>;
+}
+
+export function createDocumentService(options: DocumentServiceOptions = {}): DocumentService {
+  if (options.pdfWorkerSrc) setPdfWorkerSrc(options.pdfWorkerSrc);
+  if (options.loadPdfjs) setPdfjsLoader(options.loadPdfjs as () => Promise<never>);
+
+  const detect = (path: string, head?: Uint8Array): DocumentKind => detectKind(path, head);
+
+  async function extract(bytes: Uint8Array, path: string, opts: ExtractOptions = {}): Promise<ExtractedDocument> {
+    const ext = extname(path);
+    const kind = detectKind(path, bytes.subarray(0, 4096));
+    try {
+      switch (kind) {
+        case 'text':
+          return extractPlainText(bytes, ext, opts);
+        case 'pdf':
+          return await extractPdf(bytes, opts);
+        case 'docx':
+          return await extractDocx(bytes, opts);
+        case 'xlsx':
+          return extractSpreadsheet(bytes, opts);
+        case 'pptx':
+          return await extractPptx(bytes, opts);
+        case 'odf':
+          return await extractOdf(bytes, path, opts);
+        case 'email':
+          return ext === 'msg' ? extractMsg(bytes, opts) : await extractEml(bytes, opts);
+        case 'image':
+          return extractImage(bytes);
+        case 'legacy-office':
+          return extractLegacy(bytes, ext, opts);
+        default:
+          return {
+            kind: 'binary',
+            text: '',
+            warnings: [`Dateityp „${ext || 'unbekannt'}“ kann nicht als Text gelesen werden${looksBinary(bytes.subarray(0, 4096)) ? ' (Binärdatei)' : ''}.`],
+          };
+      }
+    } catch (e) {
+      throw new Error(`„${path}“ konnte nicht gelesen werden: ${errMsg(e)}`);
+    }
+  }
+
+  async function create(spec: CreateDocumentSpec): Promise<Uint8Array> {
+    switch (spec.format) {
+      case 'docx':
+        return createDocx(spec.markdown, spec.title);
+      case 'pdf':
+        return createPdf(spec.markdown, spec.title);
+      case 'xlsx':
+        return createXlsx(spec.sheets);
+      case 'pptx':
+        return createPptx(spec.slides, spec.title);
+      default:
+        throw new Error(`Unbekanntes Dokumentformat: ${(spec as { format: string }).format}`);
+    }
+  }
+
+  return {
+    detect,
+    extract,
+    renderPdfPages: (bytes, pages, scale) => renderPdfPages(bytes, pages, scale),
+    create,
+    listPdfFormFields: (bytes: Uint8Array): Promise<PdfFormField[]> => listPdfFormFields(bytes),
+    fillPdfForm: (bytes, values, flatten) => fillPdfForm(bytes, values, flatten),
+  };
+}

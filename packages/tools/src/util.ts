@@ -1,0 +1,162 @@
+import type { DocumentKind, ExtractedDocument, ExtractOptions, ToolContext } from '@bh/agent-core';
+import { extname, normalizePath } from '@bh/fs';
+
+export const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'xml', 'html', 'htm', 'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
+  'py', 'java', 'c', 'h', 'cpp', 'hpp', 'cs', 'go', 'rs', 'rb', 'php', 'sh', 'bat', 'ps1', 'sql', 'yaml', 'yml', 'toml', 'ini',
+  'cfg', 'conf', 'log', 'tex', 'rtf', 'svg', 'vue', 'svelte', 'kt', 'swift', 'r', 'm', 'pl', 'lua', 'properties', 'env', 'gitignore',
+]);
+export const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'heic']);
+export const DOCUMENT_KINDS = new Set<DocumentKind>(['pdf', 'docx', 'xlsx', 'pptx', 'email', 'odf', 'legacy-office']);
+
+/** Art einer Datei — über den Dokumentdienst, sonst anhand der Endung/Bytes */
+export function detectKind(ctx: ToolContext, path: string, head?: Uint8Array): DocumentKind {
+  const d = ctx.services.documents;
+  if (d) return d.detect(path, head);
+  const ext = extname(path);
+  if (TEXT_EXTENSIONS.has(ext)) return 'text';
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (ext === 'pdf') return 'pdf';
+  if (head && !head.subarray(0, 8000).includes(0)) return 'text';
+  return 'binary';
+}
+
+/** Extrahiert Text aus Dokumenten mit Cache (Pfad + Größe + Änderungszeit). */
+export async function loadDocument(ctx: ToolContext, path: string, options: ExtractOptions = {}): Promise<ExtractedDocument> {
+  const p = normalizePath(path);
+  const docs = ctx.services.documents;
+  if (!docs) throw new Error('Dokumentformate werden in dieser Umgebung nicht unterstützt.');
+  const st = await ctx.fs.stat(p);
+  if (!st) throw new Error(`Datei nicht gefunden: ${p}`);
+  const key = `${p}|${st.size}|${st.mtime}|${JSON.stringify(options)}`;
+  const cached = await ctx.services.textCache?.get(key);
+  if (cached) return cached;
+  const bytes = await ctx.fs.readFile(p);
+  const doc = await docs.extract(bytes, p, options);
+  await ctx.services.textCache?.set(key, doc);
+  return doc;
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2).replace('.', ',')} GB`;
+}
+
+export function formatDate(ms: number): string {
+  if (!ms) return '';
+  return new Date(ms).toLocaleString('de-DE', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+/** Nummerierte Zeilen im Stil von `cat -n` */
+export function numberLines(lines: string[], start: number, maxLineLength = 2000): string {
+  const width = String(start + lines.length).length;
+  return lines
+    .map((l, i) => {
+      const line = l.length > maxLineLength ? l.slice(0, maxLineLength) + '…(Zeile gekürzt)' : l;
+      return `${String(start + i).padStart(Math.max(6, width))}\t${line}`;
+    })
+    .join('\n');
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let s = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) s += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  return btoa(s);
+}
+
+export function base64ToBytes(b64: string): Uint8Array {
+  const s = atob(b64.replace(/^data:[^,]+,/, ''));
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+export function mimeForImage(path: string): string {
+  const ext = extname(path);
+  return ext === 'jpg' ? 'image/jpeg' : ext === 'tif' ? 'image/tiff' : `image/${ext || 'png'}`;
+}
+
+// ───────────── Textkodierung erhalten ─────────────
+
+export interface TextEncodingInfo {
+  encoding: 'utf-8' | 'utf-8-bom' | 'utf-16le' | 'windows-1252';
+  lineEnding: '\n' | '\r\n';
+}
+
+export function decodeWithInfo(bytes: Uint8Array): { text: string; info: TextEncodingInfo } {
+  let text: string;
+  let encoding: TextEncodingInfo['encoding'];
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    text = new TextDecoder('utf-8').decode(bytes.subarray(3));
+    encoding = 'utf-8-bom';
+  } else if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    text = new TextDecoder('utf-16le').decode(bytes.subarray(2));
+    encoding = 'utf-16le';
+  } else {
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      encoding = 'utf-8';
+    } catch {
+      text = new TextDecoder('windows-1252').decode(bytes);
+      encoding = 'windows-1252';
+    }
+  }
+  const lineEnding = text.includes('\r\n') ? '\r\n' : '\n';
+  return { text, info: { encoding, lineEnding } };
+}
+
+const CP1252_EXTRA: Record<number, number> = {
+  0x20ac: 0x80, 0x201a: 0x82, 0x0192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x02c6: 0x88, 0x2030: 0x89,
+  0x0160: 0x8a, 0x2039: 0x8b, 0x0152: 0x8c, 0x017d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95,
+  0x2013: 0x96, 0x2014: 0x97, 0x02dc: 0x98, 0x2122: 0x99, 0x0161: 0x9a, 0x203a: 0x9b, 0x0153: 0x9c, 0x017e: 0x9e, 0x0178: 0x9f,
+};
+
+export function encodeWithInfo(text: string, info: TextEncodingInfo): Uint8Array {
+  if (info.encoding === 'windows-1252') {
+    const out = new Uint8Array(text.length);
+    let n = 0;
+    for (const ch of text) {
+      const c = ch.codePointAt(0)!;
+      out[n++] = c < 0x80 || (c >= 0xa0 && c <= 0xff) ? c : (CP1252_EXTRA[c] ?? 0x3f);
+    }
+    return out.subarray(0, n);
+  }
+  if (info.encoding === 'utf-16le') {
+    const out = new Uint8Array(2 + text.length * 2);
+    out[0] = 0xff;
+    out[1] = 0xfe;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      out[2 + i * 2] = c & 0xff;
+      out[3 + i * 2] = c >> 8;
+    }
+    return out;
+  }
+  const body = new TextEncoder().encode(text);
+  if (info.encoding === 'utf-8-bom') {
+    const out = new Uint8Array(body.length + 3);
+    out.set([0xef, 0xbb, 0xbf]);
+    out.set(body, 3);
+    return out;
+  }
+  return body;
+}
+
+/** Zeilenenden des Modells (\n) an die Datei anpassen */
+export function adaptLineEndings(s: string, info: TextEncodingInfo): string {
+  const lf = s.replace(/\r\n/g, '\n');
+  return info.lineEnding === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf;
+}
+
+/** Seitenbereich "3-5" oder "4" → [3,5] */
+export function parsePageRange(s: string | undefined): [number, number] | undefined {
+  if (!s) return undefined;
+  const m = /^\s*(\d+)\s*(?:[-–]\s*(\d+))?\s*$/.exec(String(s));
+  if (!m) return undefined;
+  const a = Number(m[1]);
+  const b = m[2] ? Number(m[2]) : a;
+  return [Math.min(a, b), Math.max(a, b)];
+}

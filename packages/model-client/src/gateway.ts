@@ -56,7 +56,7 @@ export interface GatewayConfig {
   policies: PolicyRule[];
   skills: SkillInfo[];
   mcpServers: McpServerInfo[];
-  features: { webSearch: boolean; webFetch: boolean; ocr: boolean; embeddings: boolean; convert: boolean; mcp: boolean };
+  features: { webSearch: boolean; webFetch: boolean; ocr: boolean; embeddings: boolean; convert: boolean; mcp: boolean; knowledge: boolean };
   /** Domains, die WebFetch abrufen darf (leer = alle öffentlichen) */
   fetchAllowlist?: string[];
 }
@@ -90,6 +90,67 @@ export interface ConvertResult {
   data: string; // base64
   filename: string;
   mimeType: string;
+}
+
+// ───────────── Wissenssammlungen (geteiltes Wissen) ─────────────
+
+export type KnowledgeVisibility = 'private' | 'shared' | 'department' | 'company';
+export type KnowledgeRole = 'owner' | 'editor' | 'reader';
+
+export interface KnowledgeMember {
+  userId: string;
+  name?: string;
+  role: 'editor' | 'reader';
+}
+
+export interface KnowledgeBase {
+  id: string;
+  name: string;
+  description: string;
+  owner: { id: string; name: string };
+  /** private = nur Besitzer · shared = Besitzer + members · department = ganze Abteilung (+ members) · company = alle (+ members) */
+  visibility: KnowledgeVisibility;
+  /** Abteilung bei visibility "department" */
+  department?: string;
+  /** Bei department/company: dürfen alle schreiben oder nur lesen? */
+  defaultRole: 'reader' | 'editor';
+  members: KnowledgeMember[];
+  /** Rolle des anfragenden Nutzers */
+  myRole: KnowledgeRole;
+  entryCount: number;
+  updated: number;
+}
+
+export interface KnowledgeEntrySummary {
+  id: string;
+  baseId: string;
+  title: string;
+  tags: string[];
+  snippet: string;
+  author: { id: string; name: string };
+  updated: number;
+}
+
+export interface KnowledgeEntry extends Omit<KnowledgeEntrySummary, 'snippet'> {
+  content: string;
+  /** Herkunft, z. B. "Datei: Verträge/Rahmenvertrag.pdf" */
+  source?: string;
+  created: number;
+}
+
+export interface KnowledgeSearchResult {
+  baseId: string;
+  baseName: string;
+  entryId: string;
+  title: string;
+  snippet: string;
+  score: number;
+}
+
+export interface DirectoryUser {
+  id: string;
+  name: string;
+  department?: string;
 }
 
 export class GatewayError extends Error {
@@ -207,6 +268,64 @@ export class GatewayClient {
 
   putUserData(key: string, value: unknown): Promise<{ ok: true }> {
     return this.request('PUT', `/api/user-data/${encodeURIComponent(key)}`, { value });
+  }
+
+  // ───────────── Wissenssammlungen ─────────────
+
+  knowledgeBases(): Promise<{ bases: KnowledgeBase[] }> {
+    return this.request('GET', '/api/knowledge');
+  }
+
+  createKnowledgeBase(input: {
+    name: string;
+    description?: string;
+    visibility: KnowledgeVisibility;
+    defaultRole?: 'reader' | 'editor';
+    members?: KnowledgeMember[];
+  }): Promise<KnowledgeBase> {
+    return this.request('POST', '/api/knowledge', input);
+  }
+
+  updateKnowledgeBase(
+    id: string,
+    input: Partial<{ name: string; description: string; visibility: KnowledgeVisibility; defaultRole: 'reader' | 'editor'; members: KnowledgeMember[] }>,
+  ): Promise<KnowledgeBase> {
+    return this.request('PATCH', `/api/knowledge/${encodeURIComponent(id)}`, input);
+  }
+
+  deleteKnowledgeBase(id: string): Promise<{ ok: true }> {
+    return this.request('DELETE', `/api/knowledge/${encodeURIComponent(id)}`);
+  }
+
+  knowledgeEntries(baseId: string, q?: string): Promise<{ entries: KnowledgeEntrySummary[] }> {
+    return this.request('GET', `/api/knowledge/${encodeURIComponent(baseId)}/entries${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  }
+
+  knowledgeEntry(baseId: string, entryId: string): Promise<KnowledgeEntry> {
+    return this.request('GET', `/api/knowledge/${encodeURIComponent(baseId)}/entries/${encodeURIComponent(entryId)}`);
+  }
+
+  saveKnowledgeEntry(
+    baseId: string,
+    input: { title: string; content: string; tags?: string[]; source?: string },
+    entryId?: string,
+  ): Promise<KnowledgeEntry> {
+    return entryId
+      ? this.request('PUT', `/api/knowledge/${encodeURIComponent(baseId)}/entries/${encodeURIComponent(entryId)}`, input)
+      : this.request('POST', `/api/knowledge/${encodeURIComponent(baseId)}/entries`, input);
+  }
+
+  deleteKnowledgeEntry(baseId: string, entryId: string): Promise<{ ok: true }> {
+    return this.request('DELETE', `/api/knowledge/${encodeURIComponent(baseId)}/entries/${encodeURIComponent(entryId)}`);
+  }
+
+  searchKnowledge(query: string, opts: { baseIds?: string[]; limit?: number } = {}, signal?: AbortSignal): Promise<{ results: KnowledgeSearchResult[] }> {
+    return this.request('POST', '/api/knowledge/search', { query, ...opts }, signal);
+  }
+
+  /** Kollegen suchen (zum Teilen); kennt alle Nutzer, die sich schon einmal angemeldet haben */
+  searchUsers(q: string): Promise<{ users: DirectoryUser[] }> {
+    return this.request('GET', `/api/users?q=${encodeURIComponent(q)}`);
   }
 
   /** Nutzungsereignis (nur Metadaten, keine Inhalte) */

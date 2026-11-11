@@ -1,0 +1,92 @@
+{
+  "port": 8787,
+  "publicUrl": "https://ki.firma.example",
+  "dataDir": "./data",
+
+  "auth": {
+    "mode": "oidc",
+    "issuer": "https://login.microsoftonline.com/<TENANT-ID>/v2.0",
+    "clientId": "<CLIENT-ID>",
+    "clientSecret": "${BH_OIDC_CLIENT_SECRET}",
+    "scopes": ["openid", "profile", "email"],
+    "groupsClaim": "groups",
+    "departmentClaim": "department",
+    "adminGroup": "<GRUPPEN-ID-ODER-NAME-DER-ADMINS>",
+    "sessionHours": 8
+  },
+
+  "serviceTokens": [
+    { "name": "evals", "token": "${BH_EVAL_TOKEN}", "roles": [] },
+    { "name": "prometheus", "token": "${BH_METRICS_TOKEN}", "roles": ["metrics"] }
+  ],
+
+  "models": [
+    {
+      "id": "qwen3-coder",
+      "label": "Qwen3 (Firmenmodell)",
+      "baseUrl": "http://vllm:8000/v1",
+      "apiKey": "${VLLM_API_KEY}",
+      "model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+      "profile": { "contextWindow": 131072, "maxOutputTokens": 8192, "vision": false, "temperature": 0.7, "topP": 0.8, "thinking": false }
+    }
+  ],
+  "defaultModel": "qwen3-coder",
+  "smallModel": "qwen3-coder",
+  "testModel": { "enabled": true },
+
+  "instructions": {
+    "company": "Antworte immer auf Deutsch, höflich und sachlich. Ändere keine Dateien ohne Rückfrage, wenn sie vertraglich oder steuerlich relevant sein könnten.",
+    "companyFile": null,
+    "departments": {
+      "Buchhaltung": "Beträge immer mit zwei Nachkommastellen und Dezimalkomma ausgeben."
+    },
+    "departmentFiles": {}
+  },
+
+  "policies": [
+    { "pattern": "Buchhaltung/**/*.xlsx", "action": "ask", "kinds": ["write", "destructive"], "reason": "Buchhaltungsdateien nur nach Rückfrage ändern." },
+    { "pattern": "**/Personal/**", "action": "deny", "reason": "Personalakten sind für den Assistenten gesperrt." }
+  ],
+
+  "skillsDir": "./skills",
+
+  "mcpServers": [
+    { "name": "wiki", "description": "Firmen-Wiki durchsuchen", "url": "http://wiki-mcp:3000/mcp", "headers": { "Authorization": "Bearer ${WIKI_MCP_TOKEN}" } }
+  ],
+
+  "searxngUrl": "http://searxng:8080",
+
+  "embedding": { "baseUrl": "http://embeddings:8001/v1", "apiKey": "", "model": "bge-m3" },
+
+  "ocr": {
+    "adapter": "openai-vision",
+    "baseUrl": "http://vllm-ocr:8002/v1",
+    "apiKey": "",
+    "model": "Qwen/Qwen2.5-VL-7B-Instruct"
+  },
+
+  "libreOfficePath": "soffice",
+
+  "webFetch": {
+    "allowlist": [],
+    "blocklist": ["intern.firma.example"],
+    "maxBytes": 5242880,
+    "timeoutMs": 15000
+  },
+
+  "quotas": {
+    "tokensPerDayPerUser": 2000000,
+    "maxConcurrent": 8,
+    "maxConcurrentPerUser": 4,
+    "maxQueue": 200
+  },
+
+  "static": {
+    "webDir": "../web/dist",
+    "officeDir": "../office-addin/dist",
+    "pyodideDir": "../../packages/sandbox/pyodide"
+  },
+
+  "stats": { "minGroupSize": 5, "retentionDays": 400 },
+  "cors": { "origins": [] }
+}
