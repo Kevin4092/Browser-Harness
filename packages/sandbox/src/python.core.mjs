@@ -178,6 +178,9 @@ export function createPythonHost(env) {
   const post = (msg, transfer) => env.post(msg, transfer);
   const warn = (text) => post({ type: 'output', id: currentId, stream: 'stderr', text });
 
+  // Ladehinweise von Pyodide („Loading micropip …“) nicht in die Ausgabe des Nutzers mischen
+  const QUIET = { messageCallback: () => {}, errorCallback: (m) => post({ type: 'output', id: currentId, stream: 'stderr', text: `${m}\n` }) };
+
   async function init() {
     pyodide = await env.loadPyodide({ indexURL: env.indexURL });
     pyodide.setStdout({ batched: (text) => post({ type: 'output', id: currentId, stream: 'stdout', text: `${text}\n` }) });
@@ -185,12 +188,12 @@ export function createPythonHost(env) {
     pyodide.setStdin({ stdin: () => undefined });
     pyodide.FS.mkdirTree(WORK);
     pyodide.runPython(HARNESS);
-    if (env.packages?.length) await pyodide.loadPackage(env.packages);
+    if (env.packages?.length) await pyodide.loadPackage(env.packages, QUIET);
   }
 
   async function ensureMicropip() {
     if (micropipReady) return;
-    await pyodide.loadPackage('micropip');
+    await pyodide.loadPackage('micropip', QUIET);
     micropipReady = true;
   }
 
@@ -210,7 +213,7 @@ export function createPythonHost(env) {
     if (installed.has(dist)) return;
     await ensureMicropip();
     const deps = EXTRA_DEPS[dist] ?? [];
-    if (deps.length) await pyodide.loadPackage(deps);
+    if (deps.length) await pyodide.loadPackage(deps, QUIET);
     if (dist === 'python-pptx') await installExtra('XlsxWriter');
     const micropip = pyodide.pyimport('micropip');
     try {
@@ -234,7 +237,7 @@ export function createPythonHost(env) {
 
   async function ensurePackages(code) {
     try {
-      await pyodide.loadPackagesFromImports(code);
+      await pyodide.loadPackagesFromImports(code, QUIET);
     } catch (e) {
       warn(`Hinweis: Pakete konnten nicht geladen werden: ${e?.message ?? e}\n`);
     }

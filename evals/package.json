@@ -3,5 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": { "start": "tsx src/run.ts" }
+  "description": "Evaluationen: realistische Büroaufgaben, automatisch geprüft — misst, wie gut ein Modell den Agenten trägt",
+  "scripts": {
+    "start": "tsx src/run.ts",
+    "reference": "tsx src/run.ts --reference",
+    "test": "vitest run --root .. evals"
+  },
+  "dependencies": {
+    "@bh/agent-core": "*",
+    "@bh/documents": "*",
+    "@bh/fs": "*",
+    "@bh/model-client": "*",
+    "@bh/sandbox": "*",
+    "@bh/tools": "*"
+  }
 }
