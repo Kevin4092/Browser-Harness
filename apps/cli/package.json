@@ -1,0 +1,16 @@
+{
+  "name": "@bh/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "bh": "./src/main.ts" },
+  "scripts": { "start": "tsx src/main.ts" },
+  "dependencies": {
+    "@bh/agent-core": "*",
+    "@bh/documents": "*",
+    "@bh/fs": "*",
+    "@bh/model-client": "*",
+    "@bh/sandbox": "*",
+    "@bh/tools": "*"
+  }
+}

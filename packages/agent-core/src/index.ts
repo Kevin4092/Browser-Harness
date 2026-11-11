@@ -9,3 +9,8 @@ export * from './context.js';
 export * from './compaction.js';
 export * from './commands.js';
 export * from './agent.js';
+export * from './rules.js';
+export * from './extensions.js';
+export * from './hooks.js';
+export * from './jobs.js';
+export * from './session-utils.js';

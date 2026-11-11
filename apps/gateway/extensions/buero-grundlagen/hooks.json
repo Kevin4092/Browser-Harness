@@ -1,0 +1,9 @@
+[
+  {
+    "event": "PostToolUse",
+    "matcher": "Write|Edit",
+    "language": "shell",
+    "timeoutSeconds": 10,
+    "script": "f=$(sed -n 's/.*\"path\" *: *\"\\([^\"]*\\)\".*/\\1/p' | head -n 1)\ncase \"$f\" in\n  *.csv)\n    awk -F';' 'NR==1 { n = NF } NF != n { printf \"Warnung: Zeile %d in %s hat %d Semikolons, erwartet waren %d\\n\", NR, FILENAME, NF-1, n-1 }' \"$f\"\n    ;;\nesac\nexit 0"
+  }
+]

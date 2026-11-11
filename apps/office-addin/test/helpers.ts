@@ -1,7 +1,7 @@
 import type { Tool, ToolContext, ToolResult } from '@bh/agent-core';
 import { MemoryFs } from '@bh/fs';
 import { profileFor } from '@bh/model-client';
-import { autoHost, Workspace } from '@bh/agent-core';
+import { autoHost, JobManager, Workspace } from '@bh/agent-core';
 
 export function fakeContext(): ToolContext {
   const fs = new MemoryFs('Notizen');
@@ -18,6 +18,8 @@ export function fakeContext(): ToolContext {
     todos: { get: () => [], set() {} },
     setMode() {},
     isSubagent: false,
+    jobs: new JobManager(),
+    deferred: { list: () => [], activate() {} },
   };
 }
 

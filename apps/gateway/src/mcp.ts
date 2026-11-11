@@ -12,7 +12,7 @@ import { errorBody } from './context.js';
 const PROTOCOL_VERSION = '2025-06-18';
 
 class McpError extends Error {
-  constructor(message: string, public status = 502) {
+  constructor(message: string, public status = 502, public rpcCode?: number) {
     super(message);
   }
 }
@@ -72,7 +72,7 @@ class McpConnection {
     const messages = type.includes('text/event-stream') ? parseSse(text) : [JSON.parse(text)];
     const reply = messages.flat().find((m) => m && m.id === expectId && ('result' in m || 'error' in m));
     if (!reply) throw new McpError('MCP-Server lieferte keine passende Antwort.');
-    if (reply.error) throw new McpError(`MCP-Fehler: ${reply.error.message ?? JSON.stringify(reply.error)}`);
+    if (reply.error) throw new McpError(`MCP-Fehler: ${reply.error.message ?? JSON.stringify(reply.error)}`, 502, reply.error.code);
     return reply.result;
   }
 
@@ -169,6 +169,81 @@ export function mcpRoutes(ctx: Ctx): Hono<AppEnv> {
         return { type: 'text', text: JSON.stringify(i) };
       });
       return c.json({ content, ...(res.isError ? { isError: true } : {}) });
+    } catch (e) {
+      return handle(e, c);
+    }
+  });
+
+  /** Seitenweise Liste holen; Server ohne die Funktion (Methode unbekannt) liefern eine leere Liste. */
+  async function listAll(mc: McpConnection, method: string, key: string, map: (x: any) => unknown): Promise<unknown[]> {
+    const items: unknown[] = [];
+    let cursor: string | undefined;
+    try {
+      for (let page = 0; page < 10; page++) {
+        const res = await mc.rpc(method, cursor ? { cursor } : {});
+        for (const x of res[key] ?? []) items.push(map(x));
+        cursor = res.nextCursor;
+        if (!cursor) break;
+      }
+    } catch (e) {
+      if (!(e instanceof McpError && e.rpcCode === -32601)) throw e;
+    }
+    return items;
+  }
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+  r.post('/:server/resources/list', limit, async (c) => {
+    const mc = conn(c.req.param('server'));
+    if (!mc) return c.json(errorBody('Unbekannter MCP-Server.'), 404);
+    try {
+      const resources = await listAll(mc, 'resources/list', 'resources', (x) => ({ uri: String(x.uri), name: String(x.name ?? x.uri), ...(str(x.description) ? { description: x.description } : {}), ...(str(x.mimeType) ? { mimeType: x.mimeType } : {}) }));
+      return c.json({ resources });
+    } catch (e) {
+      return handle(e, c);
+    }
+  });
+
+  r.post('/:server/resources/read', limit, async (c) => {
+    const mc = conn(c.req.param('server'));
+    if (!mc) return c.json(errorBody('Unbekannter MCP-Server.'), 404);
+    const body: any = await c.req.json().catch(() => null);
+    if (typeof body?.uri !== 'string' || !body.uri) return c.json(errorBody('"uri" fehlt.'), 400);
+    try {
+      const res = await mc.rpc('resources/read', { uri: body.uri });
+      const contents = (res.contents ?? []).map((x: any) => ({ uri: String(x.uri ?? body.uri), ...(str(x.mimeType) ? { mimeType: x.mimeType } : {}), ...(typeof x.text === 'string' ? { text: x.text } : {}), ...(typeof x.blob === 'string' ? { blob: x.blob } : {}) }));
+      return c.json({ contents });
+    } catch (e) {
+      return handle(e, c);
+    }
+  });
+
+  r.post('/:server/prompts/list', limit, async (c) => {
+    const mc = conn(c.req.param('server'));
+    if (!mc) return c.json(errorBody('Unbekannter MCP-Server.'), 404);
+    try {
+      const prompts = await listAll(mc, 'prompts/list', 'prompts', (x) => ({
+        name: String(x.name),
+        ...(str(x.description) ? { description: x.description } : {}),
+        ...(Array.isArray(x.arguments) ? { arguments: x.arguments.map((a: any) => ({ name: String(a.name), ...(str(a.description) ? { description: a.description } : {}), ...(a.required ? { required: true } : {}) })) } : {}),
+      }));
+      return c.json({ prompts });
+    } catch (e) {
+      return handle(e, c);
+    }
+  });
+
+  r.post('/:server/prompts/get', limit, async (c) => {
+    const mc = conn(c.req.param('server'));
+    if (!mc) return c.json(errorBody('Unbekannter MCP-Server.'), 404);
+    const body: any = await c.req.json().catch(() => null);
+    if (typeof body?.name !== 'string' || !body.name) return c.json(errorBody('"name" fehlt.'), 400);
+    try {
+      const res = await mc.rpc('prompts/get', { name: body.name, arguments: body.arguments ?? {} });
+      const messages = (res.messages ?? []).map((m: any) => ({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: m.content?.type === 'text' ? { type: 'text', text: String(m.content.text ?? '') } : { type: 'text', text: m.content?.resource?.text ?? JSON.stringify(m.content ?? {}) },
+      }));
+      return c.json({ ...(str(res.description) ? { description: res.description } : {}), messages });
     } catch (e) {
       return handle(e, c);
     }

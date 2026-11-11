@@ -51,4 +51,51 @@ describe('MCP-Proxy', () => {
     expect((await post(m.app, '/api/mcp/nix/tools/list', {})).status).toBe(404);
     expect((await post(m.app, '/api/mcp/wiki/tools/call', {})).status).toBe(400);
   });
+
+  it('Ressourcen und Prompts', async () => {
+    const seen: string[] = [];
+    const fetchFn = (async (_u: any, init: any) => {
+      const msg = JSON.parse(init.body);
+      seen.push(msg.method);
+      if (msg.method === 'notifications/initialized') return new Response(null, { status: 202 });
+      const rpc = (result: any) => new Response(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }), { headers: { 'Content-Type': 'application/json' } });
+      switch (msg.method) {
+        case 'initialize':
+          return rpc({ protocolVersion: '2025-06-18', capabilities: {} });
+        case 'resources/list':
+          return rpc({ resources: [{ uri: 'wiki://urlaub', name: 'Urlaubsregel', mimeType: 'text/markdown', description: 'HR' }] });
+        case 'resources/read':
+          return rpc({ contents: [{ uri: msg.params.uri, mimeType: 'text/markdown', text: '# Urlaub' }] });
+        case 'prompts/list':
+          return rpc({ prompts: [{ name: 'zusammenfassung', description: 'Fasst zusammen', arguments: [{ name: 'thema', required: true }] }] });
+        case 'prompts/get':
+          return rpc({ description: 'Prompt', messages: [{ role: 'user', content: { type: 'text', text: `Fasse ${msg.params.arguments.thema} zusammen` } }] });
+        default:
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } }));
+      }
+    }) as typeof fetch;
+    const m = makeApp({ mcpServers: [{ name: 'wiki', description: '', url: 'http://mcp.test/mcp' }] }, { fetch: fetchFn });
+    const gw = new GatewayClient({ baseUrl: BASE, fetchImpl: m.fetchImpl });
+    expect((await gw.mcpResources('wiki')).resources).toEqual([{ uri: 'wiki://urlaub', name: 'Urlaubsregel', description: 'HR', mimeType: 'text/markdown' }]);
+    expect((await gw.mcpReadResource('wiki', 'wiki://urlaub')).contents).toEqual([{ uri: 'wiki://urlaub', mimeType: 'text/markdown', text: '# Urlaub' }]);
+    expect((await gw.mcpPrompts('wiki')).prompts).toEqual([{ name: 'zusammenfassung', description: 'Fasst zusammen', arguments: [{ name: 'thema', required: true }] }]);
+    const p = await gw.mcpGetPrompt('wiki', 'zusammenfassung', { thema: 'Urlaub' });
+    expect(p.messages[0]).toEqual({ role: 'user', content: { type: 'text', text: 'Fasse Urlaub zusammen' } });
+    expect(seen.filter((x) => x === 'initialize')).toHaveLength(1);
+    expect((await post(m.app, '/api/mcp/wiki/resources/read', {})).status).toBe(400);
+    expect((await post(m.app, '/api/mcp/nix/prompts/list', {})).status).toBe(404);
+  });
+
+  it('Server ohne Ressourcen-Unterstützung liefert leere Liste', async () => {
+    const fetchFn = (async (_u: any, init: any) => {
+      const msg = JSON.parse(init.body);
+      if (msg.method === 'notifications/initialized') return new Response(null, { status: 202 });
+      if (msg.method === 'initialize') return Response.json({ jsonrpc: '2.0', id: msg.id, result: {} });
+      return Response.json({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } });
+    }) as typeof fetch;
+    const m = makeApp({ mcpServers: [{ name: 'x', description: '', url: 'http://mcp.test/mcp' }] }, { fetch: fetchFn });
+    const gw = new GatewayClient({ baseUrl: BASE, fetchImpl: m.fetchImpl });
+    expect((await gw.mcpResources('x')).resources).toEqual([]);
+    expect((await gw.mcpPrompts('x')).prompts).toEqual([]);
+  });
 });

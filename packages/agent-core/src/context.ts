@@ -1,12 +1,14 @@
-import { type FileSystem, joinPath, MountFs } from '@bh/fs';
+import { dirname, type FileSystem, isInside, joinPath, MountFs, normalizePath } from '@bh/fs';
 import type { ModelProfile, SkillInfo } from '@bh/model-client';
 import type { MemoryEntry } from './memory.js';
 import { MODE_LABELS, type PermissionMode } from './permissions.js';
 import type { Tool } from './tool.js';
 
-export type OutputStyle = 'standard' | 'kurz' | 'erklaerend';
+export type BuiltinOutputStyle = 'standard' | 'kurz' | 'erklaerend';
+/** Eingebauter Stil oder Name eines eigenen Stils */
+export type OutputStyle = BuiltinOutputStyle | (string & {});
 
-export const OUTPUT_STYLE_LABELS: Record<OutputStyle, string> = {
+export const OUTPUT_STYLE_LABELS: Record<BuiltinOutputStyle, string> = {
   standard: 'Standard',
   kurz: 'Kurz und knapp',
   erklaerend: 'Ausführlich erklären',
@@ -19,17 +21,107 @@ export interface FolderInstructions {
   content: string;
 }
 
-/** Liest Anweisungsdateien aus der Wurzel jedes Arbeitsordners. */
+function workspaceRoots(fs: FileSystem): string[] {
+  return fs instanceof MountFs && fs.size > 1 ? fs.entries().map(([n]) => n) : [''];
+}
+
+/**
+ * Löst `@pfad/datei.md`-Importe auf (wie in CLAUDE.md), relativ zur Anweisungsdatei,
+ * bis zu 4 Ebenen tief, nicht in Code-Abschnitten.
+ */
+export async function resolveImports(fs: FileSystem, text: string, fromPath: string, depth = 0, seen = new Set<string>()): Promise<string> {
+  if (depth >= 4) return text;
+  const parts = text.split(/(```[\s\S]*?```|`[^`\n]*`)/);
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part.startsWith('`')) {
+      out.push(part);
+      continue;
+    }
+    const re = /(^|\s)@((?:\.{0,2}\/)?[\w\-./äöüÄÖÜß]+\.(?:md|txt|markdown))/g;
+    let last = 0;
+    let acc = '';
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(part))) {
+      acc += part.slice(last, m.index);
+      last = m.index + m[0].length;
+      let target: string;
+      try {
+        target = normalizePath(m[2]!.startsWith('/') ? m[2]!.slice(1) : joinPath(dirname(fromPath), m[2]!));
+      } catch {
+        acc += m[0];
+        continue;
+      }
+      if (seen.has(target)) {
+        acc += m[0];
+        continue;
+      }
+      const content = await fs.readText(target).catch(() => null);
+      if (content === null) {
+        acc += m[0];
+        continue;
+      }
+      seen.add(target);
+      const inner = await resolveImports(fs, content, target, depth + 1, seen);
+      acc += `${m[1]}\n<!-- Import: ${target} -->\n${inner.trim()}\n<!-- Ende Import -->\n`;
+    }
+    out.push(acc + part.slice(last));
+  }
+  return out.join('');
+}
+
+async function readInstructionFile(fs: FileSystem, p: string, maxChars: number): Promise<string | null> {
+  const st = await fs.stat(p).catch(() => null);
+  if (st?.kind !== 'file') return null;
+  const raw = await fs.readText(p).catch(() => '');
+  if (!raw.trim()) return null;
+  const text = await resolveImports(fs, raw, p, 0, new Set([p]));
+  return text.length > maxChars ? text.slice(0, maxChars) + '\n…(gekürzt)' : text;
+}
+
+/** Liest Anweisungsdateien aus der Wurzel jedes Arbeitsordners (mit Importen). */
 export async function loadFolderInstructions(fs: FileSystem, maxChars = 20_000): Promise<FolderInstructions[]> {
-  const roots = fs instanceof MountFs && fs.size > 1 ? fs.entries().map(([n]) => n) : [''];
   const out: FolderInstructions[] = [];
-  for (const root of roots) {
+  for (const root of workspaceRoots(fs)) {
     for (const name of INSTRUCTION_FILES) {
       const p = joinPath(root, name);
-      const st = await fs.stat(p).catch(() => null);
-      if (st?.kind !== 'file') continue;
-      const text = await fs.readText(p).catch(() => '');
-      if (text.trim()) out.push({ path: p, content: text.length > maxChars ? text.slice(0, maxChars) + '\n…(gekürzt)' : text });
+      const content = await readInstructionFile(fs, p, maxChars);
+      if (content) out.push({ path: p, content });
+    }
+  }
+  return out;
+}
+
+/**
+ * Anweisungsdateien in Unterordnern der berührten Pfade (zwischen Wurzel und Datei),
+ * die noch nicht geladen wurden — wie CLAUDE.md in Unterordnern bei Claude Code.
+ */
+export async function nestedInstructionsFor(fs: FileSystem, paths: string[], alreadyLoaded: Set<string>, maxChars = 10_000): Promise<FolderInstructions[]> {
+  const roots = workspaceRoots(fs);
+  const dirs = new Set<string>();
+  for (const raw of paths) {
+    let p: string;
+    try {
+      p = normalizePath(raw);
+    } catch {
+      continue;
+    }
+    const st = await fs.stat(p).catch(() => null);
+    let d = st?.kind === 'directory' ? p : dirname(p);
+    while (d && !roots.includes(d)) {
+      dirs.add(d);
+      d = dirname(d);
+    }
+  }
+  const out: FolderInstructions[] = [];
+  for (const d of [...dirs].sort((a, b) => a.length - b.length)) {
+    if (d.split('/').some((seg) => seg.startsWith('.'))) continue;
+    for (const name of ['ANWEISUNGEN.md', 'AGENTS.md', 'CLAUDE.md']) {
+      const p = joinPath(d, name);
+      if (alreadyLoaded.has(p)) continue;
+      alreadyLoaded.add(p);
+      const content = await readInstructionFile(fs, p, maxChars);
+      if (content && roots.some((r) => isInside(p, r))) out.push({ path: p, content });
     }
   }
   return out;
@@ -52,6 +144,14 @@ export interface PromptInput {
   date?: Date;
   /** Zusatztext des Hosts (z. B. Office-Add-in: „Du arbeitest in Excel …“) */
   hostContext?: string;
+  /** Inhalt eines eigenen Ausgabestils (überschreibt outputStyle) */
+  customStyle?: { name: string; content: string };
+  /** Eigene Unteragenten (für Task) */
+  agents?: { name: string; description: string }[];
+  /** Zurückgestellte Werkzeuge (über ToolSearch ladbar) */
+  deferredTools?: { name: string; description: string }[];
+  /** Rolle eines eigenen Unteragenten (dessen Systemprompt) */
+  agentRole?: { name: string; prompt: string };
   /** Wissenssammlungen, auf die der Nutzer Zugriff hat */
   knowledgeBases?: { id: string; name: string; description: string; myRole: string }[];
 }
@@ -78,7 +178,7 @@ const BASE = `Du bist ein KI-Assistent, der Mitarbeitern hilft, mit den Dateien 
 
 const SUBAGENT = `Du bist ein Unteragent. Du erhältst eine abgegrenzte Teilaufgabe vom Hauptagenten. Erledige sie selbstständig mit den Werkzeugen und antworte zum Schluss mit einem vollständigen, sachlichen Bericht (Ergebnisse, gefundene Dateien mit Pfad, relevante Zitate). Der Nutzer sieht deinen Bericht nicht direkt, nur der Hauptagent. Stelle keine Rückfragen.`;
 
-const STYLES: Record<OutputStyle, string> = {
+const STYLES: Record<BuiltinOutputStyle, string> = {
   standard: '',
   kurz: '# Ausgabestil\nAntworte so kurz wie möglich. Keine Einleitung, keine Wiederholungen, Ergebnisse als knappe Liste.',
   erklaerend:
@@ -97,6 +197,7 @@ Der Nutzer hat nur Lesezugriff erlaubt. Ändere, erstelle oder lösche keine Dat
 /** Baut den Systemprompt. Stabile Teile zuerst (Prefix-Caching im Modellserver). */
 export function buildSystemPrompt(i: PromptInput): string {
   const parts: string[] = [i.isSubagent ? `${BASE}\n\n${SUBAGENT}` : BASE];
+  if (i.agentRole?.prompt.trim()) parts.push(`# Deine Rolle: ${i.agentRole.name}\n${i.agentRole.prompt.trim()}`);
 
   if (i.hostContext) parts.push(`# Umgebung\n${i.hostContext}`);
   if (i.company?.trim()) parts.push(`# Anweisungen der Firma\n${i.company.trim()}`);
@@ -110,6 +211,16 @@ export function buildSystemPrompt(i: PromptInput): string {
     );
   }
 
+  if (i.agents?.length && i.tools.some((t) => t.name === 'Task')) {
+    parts.push(
+      `# Spezialisierte Unteragenten\nMit Task und dem Parameter agent startest du einen dieser Agenten (sonst einen allgemeinen):\n${i.agents.map((a) => `- ${a.name}: ${a.description}`).join('\n')}`,
+    );
+  }
+  if (i.deferredTools?.length && i.tools.some((t) => t.name === 'ToolSearch')) {
+    parts.push(
+      `# Weitere Werkzeuge\nDiese Werkzeuge sind verfügbar, aber noch nicht geladen. Lade sie bei Bedarf mit ToolSearch (Suchbegriff oder "select:Name1,Name2"):\n${i.deferredTools.map((t) => `- ${t.name}`).join('\n')}`,
+    );
+  }
   if (i.knowledgeBases?.length && i.tools.some((t) => t.name === 'KnowledgeSearch')) {
     const role = (r: string) => (r === 'reader' ? 'lesen' : 'lesen und schreiben');
     parts.push(
@@ -132,7 +243,8 @@ export function buildSystemPrompt(i: PromptInput): string {
     );
   }
 
-  if (STYLES[i.outputStyle ?? 'standard']) parts.push(STYLES[i.outputStyle ?? 'standard']);
+  if (i.customStyle?.content.trim()) parts.push(`# Ausgabestil: ${i.customStyle.name}\n${i.customStyle.content.trim()}`);
+  else if (STYLES[(i.outputStyle ?? 'standard') as BuiltinOutputStyle]) parts.push(STYLES[(i.outputStyle ?? 'standard') as BuiltinOutputStyle]);
   if (MODES[i.mode]) parts.push(MODES[i.mode]);
 
   const date = (i.date ?? new Date()).toLocaleDateString('de-DE', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });

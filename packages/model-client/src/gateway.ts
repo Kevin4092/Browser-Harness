@@ -35,6 +35,80 @@ export interface Skill extends SkillInfo {
   files?: Record<string, string>;
 }
 
+// ───────────── Erweiterbarkeit (wie .claude/commands, agents, output-styles, hooks, settings) ─────────────
+
+export type ExtensionSource = 'company' | 'workspace' | 'personal';
+
+/** Eigener Slash-Befehl: Prompt-Vorlage mit $ARGUMENTS, $1, $2 … */
+export interface CommandDef {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  /** Modell-ID für diesen Befehl (optional) */
+  model?: string;
+  /** Werkzeuge, die der Befehl ohne Rückfrage nutzen darf, z. B. ["Read", "Grep"] */
+  allowedTools?: string[];
+  content: string;
+  source: ExtensionSource;
+}
+
+/** Eigener Unteragent (wie .claude/agents/*.md) */
+export interface AgentDef {
+  name: string;
+  description: string;
+  /** Erlaubte Werkzeuge (Namen); leer/fehlend = alle außer Task/Ask/ExitPlanMode */
+  tools?: string[];
+  model?: string;
+  /** Systemprompt des Unteragenten */
+  prompt: string;
+  source: ExtensionSource;
+}
+
+export interface OutputStyleDef {
+  name: string;
+  description: string;
+  content: string;
+  source: ExtensionSource;
+}
+
+export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop' | 'SessionStart';
+
+/**
+ * Hook: Skript, das bei einem Ereignis in der Sandbox läuft. Eingabe als JSON auf stdin.
+ * Exit-Code 0 = ok (stdout wird bei UserPromptSubmit/SessionStart als Kontext angehängt),
+ * Exit-Code 2 = blockieren (stderr geht als Begründung an das Modell), sonst = Warnung.
+ */
+export interface HookDef {
+  event: HookEvent;
+  /** Regulärer Ausdruck auf den Werkzeugnamen (nur PreToolUse/PostToolUse), z. B. "Write|Edit" */
+  matcher?: string;
+  language: 'shell' | 'python';
+  script: string;
+  timeoutSeconds?: number;
+  /** Herkunft für die Anzeige, z. B. "Firma" oder ".harness/einstellungen.json" */
+  source?: string;
+}
+
+/** Berechtigungsregeln im Stil von Claude Code: "Werkzeug" oder "Werkzeug(Muster)", z. B. "Shell(ls *)", "Write(Berichte/**)" */
+export interface PermissionRuleSet {
+  allow?: string[];
+  ask?: string[];
+  deny?: string[];
+}
+
+export interface McpResourceInfo {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface McpPromptInfo {
+  name: string;
+  description?: string;
+  arguments?: { name: string; description?: string; required?: boolean }[];
+}
+
 export interface McpServerInfo {
   name: string;
   description: string;
@@ -57,6 +131,16 @@ export interface GatewayConfig {
   skills: SkillInfo[];
   mcpServers: McpServerInfo[];
   features: { webSearch: boolean; webFetch: boolean; ocr: boolean; embeddings: boolean; convert: boolean; mcp: boolean; knowledge: boolean };
+  /** Eigene Befehle, Agenten, Ausgabestile der Firma/Abteilung (Inhalte per /api/commands/:name usw.) */
+  commands?: { name: string; description: string; argumentHint?: string }[];
+  agents?: { name: string; description: string }[];
+  outputStyles?: { name: string; description: string }[];
+  /** Firmen-Hooks (verbindlich, gelten zusätzlich zu Ordner-Hooks) */
+  hooks?: HookDef[];
+  /** Firmen-Berechtigungsregeln (deny/ask haben Vorrang vor Nutzer- und Ordnerregeln) */
+  permissions?: PermissionRuleSet;
+  /** Modell für den Planmodus (z. B. größeres Modell), optional */
+  planModel?: string;
   /** Domains, die WebFetch abrufen darf (leer = alle öffentlichen) */
   fetchAllowlist?: string[];
 }
@@ -259,6 +343,39 @@ export class GatewayClient {
     signal?: AbortSignal,
   ): Promise<{ content: { type: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean }> {
     return this.request('POST', `/api/mcp/${encodeURIComponent(server)}/tools/call`, { name, arguments: args }, signal);
+  }
+
+  command(name: string): Promise<CommandDef> {
+    return this.request('GET', `/api/commands/${encodeURIComponent(name)}`);
+  }
+
+  agentDef(name: string): Promise<AgentDef> {
+    return this.request('GET', `/api/agents/${encodeURIComponent(name)}`);
+  }
+
+  outputStyle(name: string): Promise<OutputStyleDef> {
+    return this.request('GET', `/api/output-styles/${encodeURIComponent(name)}`);
+  }
+
+  mcpResources(server: string, signal?: AbortSignal): Promise<{ resources: McpResourceInfo[] }> {
+    return this.request('POST', `/api/mcp/${encodeURIComponent(server)}/resources/list`, {}, signal);
+  }
+
+  mcpReadResource(server: string, uri: string, signal?: AbortSignal): Promise<{ contents: { uri: string; mimeType?: string; text?: string; blob?: string }[] }> {
+    return this.request('POST', `/api/mcp/${encodeURIComponent(server)}/resources/read`, { uri }, signal);
+  }
+
+  mcpPrompts(server: string, signal?: AbortSignal): Promise<{ prompts: McpPromptInfo[] }> {
+    return this.request('POST', `/api/mcp/${encodeURIComponent(server)}/prompts/list`, {}, signal);
+  }
+
+  mcpGetPrompt(
+    server: string,
+    name: string,
+    args: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<{ description?: string; messages: { role: 'user' | 'assistant'; content: { type: string; text?: string } }[] }> {
+    return this.request('POST', `/api/mcp/${encodeURIComponent(server)}/prompts/get`, { name, arguments: args }, signal);
   }
 
   /** Persönliche Daten (Gedächtnis, Einstellungen) serverseitig ablegen */

@@ -14,7 +14,8 @@
     "build": "npm run build -w @bh/web && npm run build -w @bh/office-addin",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "evals": "tsx evals/src/run.ts"
+    "evals": "tsx evals/src/run.ts",
+    "bh": "tsx apps/cli/src/main.ts"
   },
   "engines": {
     "node": ">=22"

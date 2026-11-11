@@ -1,5 +1,6 @@
 import { type ChangePreview, errorResult, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
 import { basename, createMatcher, extname, type FileStat, glob, joinPath, normalizePath } from '@bh/fs';
+import { renderNotebook } from './notebook.js';
 import {
   adaptLineEndings,
   bytesToBase64,
@@ -46,6 +47,7 @@ export const ReadTool: Tool<ReadInput> = {
   description: `Liest eine Datei aus dem Arbeitsordner.
 - Textdateien werden mit Zeilennummern ausgegeben (Format: Zeilennummer, Tab, Inhalt). Standard: bis zu 2000 Zeilen ab Zeile 1; mit offset/limit liest du Ausschnitte großer Dateien.
 - PDF, Word (docx), Excel (xlsx/xls/ods/csv), PowerPoint (pptx), E-Mails (eml/msg) und OpenDocument werden in Text/Markdown umgewandelt. Bei PDF wählst du mit pages Seiten aus (z. B. "3-5"), bei Excel mit sheet ein Tabellenblatt.
+- Jupyter-Notebooks (.ipynb) werden mit Zellen und Ausgaben gezeigt.
 - Bilder werden dem Modell gezeigt (falls es Bilder sehen kann), sonst per Texterkennung (OCR) gelesen. Gescannte PDF-Seiten werden automatisch per OCR erkannt.
 - Die Zeilennummern gehören nicht zum Inhalt — lass sie beim Bearbeiten (Edit) weg.
 - Lies mehrere Dateien gleichzeitig, wenn du sie ohnehin brauchst.`,
@@ -70,6 +72,17 @@ export const ReadTool: Tool<ReadInput> = {
     const bytes = await ctx.fs.readFile(path);
     const kind = detectKind(ctx, path, bytes.subarray(0, 8192));
     ctx.workspace.markRead(st);
+
+    if (extname(path) === 'ipynb') {
+      try {
+        const nb = JSON.parse(decodeWithInfo(bytes).text);
+        const { text, images } = renderNotebook(nb);
+        const shown = ctx.profile.vision ? images.slice(0, 6) : [];
+        return { content: `${path} (Jupyter-Notebook, ${nb.cells?.length ?? 0} Zellen; bearbeiten mit NotebookEdit)\n\n${text}`, images: shown.length ? shown : undefined };
+      } catch {
+        /* als Text lesen */
+      }
+    }
     const offset = Math.max(1, input.offset ?? 1);
     const limit = Math.max(1, Math.min(input.limit ?? 2000, 5000));
 
@@ -468,7 +481,21 @@ export const GlobTool: Tool<GlobInput> = {
 
 // ───────────────────────── Grep ─────────────────────────
 
+const GREP_TYPES: Record<string, string> = {
+  pdf: '*.pdf',
+  word: '*.{docx,doc,odt,rtf}',
+  excel: '*.{xlsx,xlsm,xls,ods,csv,tsv}',
+  powerpoint: '*.{pptx,ppt,odp}',
+  mail: '*.{eml,msg}',
+  text: '*.{txt,md,markdown,log}',
+  daten: '*.{csv,tsv,json,jsonl,xml,yaml,yml}',
+  web: '*.{html,htm,css,js}',
+  code: '*.{py,js,ts,tsx,jsx,java,cs,c,h,cpp,go,rs,rb,php,sql,sh,ps1,bat,vb,vba}',
+  notebook: '*.ipynb',
+};
+
 interface GrepInput {
+  type?: string;
   pattern: string;
   path?: string;
   glob?: string;
@@ -488,7 +515,7 @@ export const GrepTool: Tool<GrepInput> = {
   kind: 'read',
   description: `Durchsucht Dateiinhalte mit einem regulären Ausdruck (JavaScript-Syntax). Durchsucht auch PDF, Word, Excel, PowerPoint und E-Mails (documents: false schaltet das ab).
 - output_mode: "files_with_matches" (Standard, nur Dateinamen), "content" (Trefferzeilen mit Zeilennummer), "count" (Anzahl je Datei).
-- glob filtert Dateien, z. B. "*.docx". ignore_case: true für Groß-/Kleinschreibung egal.
+- glob filtert Dateien, z. B. "*.docx"; type filtert nach Dateiart: ${Object.keys(GREP_TYPES).join(', ')}. ignore_case: true für Groß-/Kleinschreibung egal.
 - context/before/after: Zeilen um Treffer (nur bei content). multiline: Muster über Zeilengrenzen.
 - Sonderzeichen wie . ( ) [ ] ? * + mit \\ maskieren, wenn sie wörtlich gemeint sind.`,
   parameters: {
@@ -497,6 +524,7 @@ export const GrepTool: Tool<GrepInput> = {
       pattern: { type: 'string', description: 'Regulärer Ausdruck' },
       path: { type: 'string', description: 'Ordner oder Datei' },
       glob: { type: 'string', description: 'Dateifilter, z. B. "*.pdf"' },
+      type: { type: 'string', enum: Object.keys(GREP_TYPES), description: 'Dateiart' },
       output_mode: { type: 'string', enum: ['content', 'files_with_matches', 'count'] },
       ignore_case: { type: 'boolean' },
       context: { type: 'integer' },
@@ -526,7 +554,9 @@ export const GrepTool: Tool<GrepInput> = {
     const before = i.before ?? i.context ?? 0;
     const after = i.after ?? i.context ?? 0;
     const includeDocs = i.documents !== false && !!ctx.services.documents;
-    const fileMatcher = i.glob ? createMatcher(i.glob) : null;
+    const globMatcher = i.glob ? createMatcher(i.glob) : null;
+    const typeMatcher = i.type && GREP_TYPES[i.type] ? createMatcher(GREP_TYPES[i.type]!) : null;
+    const fileMatcher = globMatcher || typeMatcher ? (p: string) => (!globMatcher || globMatcher(p)) && (!typeMatcher || typeMatcher(p)) : null;
 
     const root = normalizePath(i.path ?? '');
     const rootStat = await ctx.fs.stat(root);

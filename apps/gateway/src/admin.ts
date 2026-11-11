@@ -10,6 +10,7 @@ import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
 import { dayKey, kvGet, kvSet } from './db.js';
 import { readTextFile } from './config.js';
+import { loadExtensions } from './extensions.js';
 
 export interface InstructionOverrides {
   company?: string;
@@ -114,7 +115,22 @@ export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
     });
   });
 
-  r.get('/config', (c) => c.json({ instructions: effectiveInstructions(ctx), policies: effectivePolicies(ctx) }));
+  r.get('/config', (c) =>
+    c.json({
+      instructions: effectiveInstructions(ctx),
+      policies: effectivePolicies(ctx),
+      // Erweiterungen werden nur angezeigt; sie liegen als Dateien im Ordner extensionsDir
+      extensions: loadExtensions(ctx.config.extensionsDir).map((x) => ({
+        name: x.name,
+        description: x.description,
+        departments: x.departments,
+        commands: x.commands.map((i) => i.name),
+        agents: x.agents.map((i) => i.name),
+        outputStyles: x.styles.map((i) => i.name),
+        hooks: x.hooks.length,
+        permissionRules: Object.values(x.permissions).reduce((n, l) => n + l.length, 0),
+      })),
+    }));
 
   r.put('/config', bodyLimit({ maxSize: 512 * 1024, onError: (c) => c.json(errorBody('Die Anfrage ist zu groß.'), 413) }), async (c) => {
     let b: any;

@@ -43,6 +43,10 @@ export type AgentEvent =
   | { type: 'files_changed'; paths: string[] }
   | { type: 'subagent'; parentCallId: string; description: string; event: AgentEvent }
   | { type: 'status'; text: string }
+  | { type: 'hook'; event: string; source?: string; outcome: 'ok' | 'blocked' | 'warning'; message?: string }
+  | { type: 'jobs'; jobs: import('./jobs.js').JobView[] }
+  | { type: 'rules_changed'; scope: 'user' | 'workspace'; kind: 'allow' | 'ask' | 'deny'; rule: string }
+  | { type: 'tools_activated'; names: string[] }
   | { type: 'done'; reason: 'completed' | 'aborted' | 'max_turns' | 'error' }
   | { type: 'error'; message: string };
 
@@ -64,12 +68,16 @@ export interface PermissionRequest {
   reason?: string;
   /** von einem Unteragenten */
   subagent?: string;
+  /** Vorschlag für eine dauerhafte Regel, z. B. "Shell(ls *)" oder "Edit(Berichte/**)" */
+  suggestedRule?: string;
 }
 
 export type PermissionDecision =
   | { decision: 'allow' }
   /** Für den Rest der Sitzung erlauben (dieses Werkzeug, optional nur in diesem Ordner) */
   | { decision: 'allow_session'; scope?: string }
+  /** Dauerhaft erlauben: Regel im Ordner (.harness/einstellungen.json) oder für den Nutzer speichern */
+  | { decision: 'allow_always'; rule: string; scope: 'workspace' | 'user' }
   | { decision: 'deny'; feedback?: string };
 
 export interface Question {

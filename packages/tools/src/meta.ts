@@ -92,13 +92,14 @@ export const AskTool: Tool<{ questions: Question[] }> = {
 
 // ───────────────────────── Task (Unteragent) ─────────────────────────
 
-export const TaskTool: Tool<{ description: string; prompt: string; type?: 'recherche' | 'allgemein' }> = {
+export const TaskTool: Tool<{ description: string; prompt: string; type?: 'recherche' | 'allgemein'; agent?: string }> = {
   name: 'Task',
   label: 'Unteragent',
   kind: 'meta',
   description: `Startet einen Unteragenten mit eigenem Kontext für eine abgegrenzte Teilaufgabe. Er arbeitet selbstständig und liefert einen Bericht zurück.
 - Gut für: umfangreiche Recherche in vielen Dateien (hält deinen Kontext schlank), mehrere unabhängige Teilaufgaben parallel (mehrere Task-Aufrufe in einer Antwort).
 - type "recherche" (Standard): nur lesen. "allgemein": darf auch Dateien ändern (mit denselben Rückfragen wie du).
+- agent: Name eines spezialisierten Agenten (eigene Rolle, Werkzeuge, ggf. Modell), falls einer passt.
 - Der Unteragent kennt das bisherige Gespräch nicht: Beschreibe im prompt alles Nötige (Ziel, relevante Pfade, gewünschtes Ergebnis/Format).`,
   parameters: {
     type: 'object',
@@ -106,14 +107,15 @@ export const TaskTool: Tool<{ description: string; prompt: string; type?: 'reche
       description: { type: 'string', description: 'Kurzbeschreibung in 3–6 Wörtern' },
       prompt: { type: 'string', description: 'Vollständiger Auftrag' },
       type: { type: 'string', enum: ['recherche', 'allgemein'] },
+      agent: { type: 'string', description: 'Name eines spezialisierten Agenten (siehe Systemprompt), optional' },
     },
     required: ['description', 'prompt'],
   },
   isEnabled: ({ isSubagent }) => !isSubagent,
-  title: (i) => i.description,
+  title: (i) => (i.agent ? `${i.agent}: ${i.description}` : i.description),
   async run(i, ctx) {
     if (!ctx.spawnSubagent) return errorResult('Unteragenten sind hier nicht verfügbar.');
-    const report = await ctx.spawnSubagent({ description: i.description, prompt: i.prompt, type: i.type ?? 'recherche' });
+    const report = await ctx.spawnSubagent({ description: i.description, prompt: i.prompt, type: i.type ?? 'recherche', agent: i.agent });
     return { content: report };
   },
 };
@@ -212,5 +214,49 @@ export const MemoryTool: Tool<MemoryInput> = {
       case 'delete':
         return (await m.delete(i.name ?? '')) ? { content: `Vergessen: ${i.name}` } : errorResult(`Kein Eintrag "${i.name}".`);
     }
+  },
+};
+
+// ───────────────────────── ToolSearch ─────────────────────────
+
+function summarizeSchema(t: Tool): string {
+  const props = Object.entries(t.parameters.properties ?? {});
+  const req = new Set(t.parameters.required ?? []);
+  return props.map(([k, v]) => `${k}${req.has(k) ? '' : '?'}: ${(Array.isArray(v.type) ? v.type.join('|') : v.type) ?? 'any'}${v.description ? ` – ${v.description}` : ''}`).join('; ');
+}
+
+export const ToolSearchTool: Tool<{ query: string; max_results?: number }> = {
+  name: 'ToolSearch',
+  label: 'Werkzeuge laden',
+  kind: 'meta',
+  description: `Findet und lädt zurückgestellte Werkzeuge (z. B. von angebundenen Firmensystemen). "select:Name1,Name2" lädt genau diese; sonst Suche per Stichwort. Geladene Werkzeuge sind ab dem nächsten Schritt nutzbar.`,
+  parameters: {
+    type: 'object',
+    properties: { query: { type: 'string' }, max_results: { type: 'integer', description: 'Standard 5' } },
+    required: ['query'],
+  },
+  title: (i) => i.query,
+  async run(i, ctx) {
+    const all = ctx.deferred.list();
+    if (!all.length) return { content: 'Es gibt keine zurückgestellten Werkzeuge; alle sind bereits geladen.' };
+    let found: Tool[];
+    if (i.query.startsWith('select:')) {
+      const names = i.query.slice(7).split(',').map((s) => s.trim()).filter(Boolean);
+      found = all.filter((t) => names.includes(t.name));
+    } else {
+      const words = i.query.toLowerCase().split(/\s+/).filter(Boolean);
+      found = all
+        .map((t) => {
+          const hay = `${t.name} ${t.label} ${t.description}`.toLowerCase();
+          return { t, score: words.reduce((s, w) => s + (t.name.toLowerCase().includes(w) ? 3 : 0) + (hay.includes(w) ? 1 : 0), 0) };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, Math.min(i.max_results ?? 5, 20))
+        .map((x) => x.t);
+    }
+    if (!found.length) return { content: `Kein passendes Werkzeug für "${i.query}". Verfügbar: ${all.map((t) => t.name).join(', ')}` };
+    ctx.deferred.activate(found.map((t) => t.name));
+    return { content: `Geladen (ab jetzt nutzbar):\n${found.map((t) => `- ${t.name}: ${t.description.slice(0, 300)}\n  Parameter: ${summarizeSchema(t) || 'keine'}`).join('\n')}` };
   },
 };

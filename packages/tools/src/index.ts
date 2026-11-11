@@ -2,8 +2,9 @@ import type { Tool } from '@bh/agent-core';
 import { CreateDocumentTool, PdfFormFieldsTool, PdfFormFillTool } from './documents.js';
 import { DeleteTool, EditTool, GlobTool, GrepTool, ListTool, MkdirTool, MoveTool, MultiEditTool, ReadTool, WriteTool } from './files.js';
 import { KnowledgeReadTool, KnowledgeSaveTool, KnowledgeSearchTool } from './knowledge.js';
-import { AskTool, ExitPlanModeTool, MemoryTool, SkillTool, TaskTool, TodoTool } from './meta.js';
-import { PythonTool, ShellTool } from './code.js';
+import { AskTool, ExitPlanModeTool, MemoryTool, SkillTool, TaskTool, TodoTool, ToolSearchTool } from './meta.js';
+import { JobOutputTool, JobStopTool, PythonTool, ShellTool } from './code.js';
+import { NotebookEditTool } from './notebook.js';
 import { SemanticSearchTool } from './search.js';
 import { WebFetchTool, WebSearchTool } from './web.js';
 
@@ -15,6 +16,7 @@ export * from './documents.js';
 export * from './knowledge.js';
 export * from './search.js';
 export * from './mcp.js';
+export * from './notebook.js';
 export * from './util.js';
 
 export interface ToolFeatures {
@@ -46,12 +48,16 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
     CreateDocumentTool,
     PdfFormFieldsTool,
     PdfFormFillTool,
+    NotebookEditTool,
     PythonTool,
     ShellTool,
+    JobOutputTool,
+    JobStopTool,
     TodoTool,
     AskTool,
     TaskTool,
     ExitPlanModeTool,
+    ToolSearchTool,
   ];
   if (f.skills) tools.push(SkillTool);
   if (f.memory) tools.push(MemoryTool);

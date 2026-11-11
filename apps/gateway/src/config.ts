@@ -8,7 +8,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { profileFor, type ModelProfile, type PolicyRule } from '@bh/model-client';
+import { profileFor, type HookDef, type ModelProfile, type PermissionRuleSet, type PolicyRule } from '@bh/model-client';
+
+import { validateHooks, validatePermissions } from './extensions.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** Ordner apps/gateway */
@@ -76,6 +78,11 @@ export interface ResolvedConfig {
   };
   policies: PolicyRule[];
   skillsDir: string;
+  extensionsDir: string;
+  /** Firmenweite Berechtigungsregeln und Hooks (gelten für alle) */
+  permissions: PermissionRuleSet;
+  hooks: HookDef[];
+  planModel?: string;
   mcpServers: McpServerConfig[];
   searxngUrl?: string;
   embedding?: { baseUrl: string; apiKey?: string; model: string; headers: Record<string, string> };
@@ -222,6 +229,10 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     },
     policies: Array.isArray(raw.policies) ? (raw.policies as PolicyRule[]) : [],
     skillsDir: resolvePath(baseDir, raw.skillsDir, path.join(GATEWAY_DIR, 'skills')),
+    extensionsDir: resolvePath(baseDir, raw.extensionsDir, path.join(GATEWAY_DIR, 'extensions')),
+    permissions: validatePermissions(raw.permissions),
+    hooks: validateHooks(raw.hooks, 'Firma'),
+    planModel: str(raw.planModel) && ids.has(str(raw.planModel)!) ? str(raw.planModel) : undefined,
     mcpServers: (Array.isArray(raw.mcpServers) ? (raw.mcpServers as Raw[]) : [])
       .filter((s) => str(s.name) && str(s.url))
       .map((s) => ({ name: str(s.name)!, description: str(s.description) ?? '', url: str(s.url)!, headers: strMap(s.headers) })),

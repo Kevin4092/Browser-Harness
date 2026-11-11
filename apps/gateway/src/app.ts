@@ -4,6 +4,7 @@ import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import type { GatewayConfig } from '@bh/model-client';
+import { activeExtensions, loadExtensions, mergePermissions, uniqueByName } from './extensions.js';
 import { adminRoutes, effectiveInstructions, effectivePolicies } from './admin.js';
 import { authRoutes, resolveUser, SESSION_COOKIE } from './auth.js';
 import { chatRoutes } from './chat.js';
@@ -163,6 +164,13 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
     const user = c.get('user')!;
     const ins = effectiveInstructions(ctx);
     const convert = await detectLibreOffice(config.libreOfficePath);
+    const exts = activeExtensions(loadExtensions(config.extensionsDir), user.department);
+    const commands = uniqueByName(exts.flatMap((x) => x.commands)).map((x) => ({ name: x.name, description: x.description, ...(x.argumentHint ? { argumentHint: x.argumentHint } : {}) }));
+    const agents = uniqueByName(exts.flatMap((x) => x.agents)).map((x) => ({ name: x.name, description: x.description }));
+    const outputStyles = uniqueByName(exts.flatMap((x) => x.styles)).map((x) => ({ name: x.name, description: x.description }));
+    const hooks = [...config.hooks, ...exts.flatMap((x) => x.hooks)];
+    const permissions = mergePermissions(config.permissions, ...exts.map((x) => x.permissions));
+    const extSkills = exts.flatMap((x) => listSkills(x.skillsDir));
     const body: GatewayConfig = {
       user,
       models: config.models.map((m) => ({ id: m.id, label: m.label, profile: m.profile })),
@@ -170,7 +178,13 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
       ...(config.smallModel ? { smallModel: config.smallModel } : {}),
       instructions: { ...(ins.company ? { company: ins.company } : {}), ...(user.department && ins.departments[user.department] ? { department: ins.departments[user.department] } : {}) },
       policies: effectivePolicies(ctx),
-      skills: listSkills(config.skillsDir),
+      skills: uniqueByName([...listSkills(config.skillsDir), ...extSkills]),
+      commands,
+      agents,
+      outputStyles,
+      ...(hooks.length ? { hooks } : {}),
+      ...(Object.keys(permissions).length ? { permissions } : {}),
+      ...(config.planModel ? { planModel: config.planModel } : {}),
       mcpServers: config.mcpServers.map((s) => ({ name: s.name, description: s.description })),
       features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, convert, mcp: config.mcpServers.length > 0, knowledge: true },
       ...(config.webFetch.allowlist.length ? { fetchAllowlist: config.webFetch.allowlist } : {}),
@@ -179,9 +193,28 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   });
 
   app.get('/api/skills/:name', (c) => {
-    const skill = loadSkill(config.skillsDir, c.req.param('name'));
+    const name = c.req.param('name');
+    let skill = loadSkill(config.skillsDir, name);
+    if (!skill) {
+      for (const x of activeExtensions(loadExtensions(config.extensionsDir), c.get('user')!.department)) {
+        skill = loadSkill(x.skillsDir, name);
+        if (skill) break;
+      }
+    }
     return skill ? c.json(skill) : c.json(errorBody('Skill nicht gefunden.'), 404);
   });
+
+  // Befehle, Agenten und Ausgabestile aus den Erweiterungen, die für die Abteilung des Nutzers gelten
+  const extItem = (pick: 'commands' | 'agents' | 'styles') => (c: any) => {
+    const name = c.req.param('name');
+    const found = activeExtensions(loadExtensions(config.extensionsDir), c.get('user')!.department)
+      .flatMap((x) => x[pick] as { name: string }[])
+      .find((i) => i.name === name);
+    return found ? c.json(found) : c.json(errorBody('Nicht gefunden.'), 404);
+  };
+  app.get('/api/commands/:name', extItem('commands'));
+  app.get('/api/agents/:name', extItem('agents'));
+  app.get('/api/output-styles/:name', extItem('styles'));
 
   app.route('/api/tools', toolRoutes(ctx));
   app.route('/api/mcp', mcpRoutes(ctx));

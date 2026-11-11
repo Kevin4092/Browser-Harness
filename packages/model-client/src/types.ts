@@ -18,6 +18,10 @@ export interface ChatMessage {
   name?: string;
   /** Denkprozess des Modells (Qwen: <think>…</think> bzw. reasoning_content) */
   reasoning?: string;
+  /** Anzeige für die Oberfläche, wenn sie vom Modelltext abweicht (z. B. "/brief Meier" statt der ausgefüllten Vorlage) */
+  display?: string;
+  /** Nachricht wurde während der Arbeit eingesteuert */
+  steered?: boolean;
 }
 
 export interface JsonSchema {

@@ -59,11 +59,21 @@ export interface ToolContext {
   /** Skills laden */
   skills?: import('./skills.js').SkillRegistry;
   memory?: import('./memory.js').MemoryStore;
+  /** Eigene Befehle, Agenten, Ausgabestile */
+  extensions?: import('./extensions.js').ExtensionRegistry;
+  /** Hintergrundaufgaben (Python/Shell mit run_in_background) */
+  jobs: import('./jobs.js').JobManager;
+  /** Kurze Modellauswertung (z. B. WebFetch mit prompt); nutzt das kleine Modell */
+  askModel?(instruction: string, content: string): Promise<string>;
+  /** Zurückgestellte Werkzeuge (ToolSearch) */
+  deferred: { list(): Tool[]; activate(names: string[]): void };
 }
 
 export interface SubagentOptions {
   description: string;
   prompt: string;
+  /** Name eines eigenen Agenten (.harness/agenten, Gateway) */
+  agent?: string;
   /** "recherche" = nur Lesewerkzeuge, "allgemein" = alle Werkzeuge (Schreiben mit Rückfrage wie beim Hauptagenten) */
   type: 'recherche' | 'allgemein';
 }
@@ -84,6 +94,10 @@ export interface Tool<I = any> {
   isEnabled?(ctx: { services: Services; profile: ModelProfile; isSubagent: boolean }): boolean;
   /** Pfade, die das Werkzeug berührt (für Richtlinien und Berechtigungen) */
   paths?(input: I): string[];
+  /** Weitere Regelziele, z. B. "cmd:ls -la" (Shell) oder "domain:example.com" (WebFetch) */
+  targets?(input: I): string[];
+  /** Erst über ToolSearch laden (spart Kontext bei vielen MCP-Werkzeugen) */
+  deferred?: boolean;
   /** Einzeiler für Verlauf und Rückfrage, z. B. "Bearbeite bericht.md" */
   title(input: I): string;
   /** Prüft Eingaben vor der Berechtigungsabfrage; Fehlertext oder null */

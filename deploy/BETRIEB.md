@@ -70,7 +70,8 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `testModel.enabled` | Testmodell neben den echten Modellen anbieten (ohne Upstream immer aktiv) |
 | `instructions.company`/`companyFile`, `departments`/`departmentFiles` | Firmen- und Abteilungsanweisungen als Text oder Datei. Zusätzlich im Admin-Endpunkt änderbar (in SQLite, hat Vorrang) |
 | `policies` | `PolicyRule[]` (`pattern`, `action` = `deny`/`ask`/`allow`, `kinds`, `reason`); ebenfalls per Admin-Endpunkt überschreibbar |
-| `skillsDir` | Ordner mit Firmen-Skills (`<name>/SKILL.md`) |
+| `skillsDir`, `extensionsDir` | Ordner mit Firmen-Skills (`<name>/SKILL.md`) bzw. Erweiterungen (siehe unten) |
+| `permissions`, `hooks`, `planModel` | Firmenweite Berechtigungsregeln (`allow`/`ask`/`deny`), Hooks und Modell für den Planmodus |
 | `mcpServers` | `{ name, description, url, headers }`; Streamable HTTP |
 | `searxngUrl` | SearXNG-Adresse, JSON-Format muss aktiviert sein |
 | `embedding` | `{ baseUrl, apiKey, model }` für `POST {baseUrl}/embeddings` |
@@ -88,6 +89,31 @@ Umgebungsvariablen: `BH_CONFIG`, `BH_PORT`, `BH_HOST`, `BH_PUBLIC_URL`, `BH_DATA
 
 Änderungen an der Konfigurationsdatei werden nach einem Neustart wirksam (`docker compose restart gateway`). Anweisungsdateien und
 Skills werden bei jeder Anfrage neu gelesen.
+
+## Erweiterungen (Befehle, Agenten, Stile, Hooks, Rechte)
+
+Erweiterungen entsprechen den Plugins von Claude Code. Jede Erweiterung ist ein Ordner unter `extensionsDir` (Standard `apps/gateway/extensions`,
+im Container per Volume einbindbar). Das Gateway liest die Ordner bei jeder Anfrage neu, ein Neustart ist nicht nötig.
+
+```
+extensions/<erweiterung>/
+  erweiterung.json     { "name", "description", "departments": ["Buchhaltung"] }   (leer oder fehlend = alle Abteilungen)
+  befehle/*.md         Slash-Befehle; Frontmatter: description, argument-hint, model, allowed-tools; Rest = Vorlage mit $ARGUMENTS, $1 …
+  agenten/*.md         Unteragenten; Frontmatter: name, description, tools (Komma-Liste), model; Rest = Systemprompt
+  stile/*.md           Ausgabestile; Frontmatter: name, description; Rest = Anweisung
+  skills/<name>/SKILL.md
+  hooks.json           Liste von Hooks (event, matcher, language shell|python, script, timeoutSeconds)
+  rechte.json          { "allow": [], "ask": [], "deny": ["Delete(Belege/**)"] }
+```
+
+- `GET /api/config` führt nur die Erweiterungen zusammen, die für die Abteilung des angemeldeten Nutzers gelten (Listen, Hooks und Rechte werden
+  vereinigt). Die Inhalte holt die Web-App einzeln über `/api/commands/:name`, `/api/agents/:name`, `/api/output-styles/:name` und `/api/skills/:name`;
+  für nicht gültige Erweiterungen antworten diese mit 404. Bei gleichen Namen gewinnt die alphabetisch erste Erweiterung.
+- Firmenweit, unabhängig von Erweiterungen: die Schlüssel `permissions`, `hooks` und `planModel` in der Konfigurationsdatei; Hooks und Rechte beider Quellen werden vereinigt.
+- Hooks laufen **nicht** im Gateway, sondern in der Sandbox im Browser des Nutzers. Das Gateway liefert nur die Definitionen.
+- Beispiele: `buero-grundlagen` (für alle) und `buchhaltung` (nur Abteilung „Buchhaltung“). Im Admin-Endpunkt `GET /api/admin/config` werden die Erweiterungen nur
+  aufgelistet; geändert werden sie als Dateien.
+- MCP-Server liefern zusätzlich Ressourcen und Prompts (`/api/mcp/:server/resources/list|read`, `prompts/list|get`).
 
 ## 4. Anmeldung mit OIDC
 

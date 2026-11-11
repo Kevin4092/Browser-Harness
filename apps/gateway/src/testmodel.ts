@@ -51,8 +51,9 @@ const Q = `["„“'«»]`;
 const unq = (s: string) => s.replace(new RegExp(`^${Q}+|${Q}+$`, 'g'), '').trim();
 
 type Intent =
-  | { kind: 'python'; code: string }
-  | { kind: 'shell'; command: string }
+  | { kind: 'python'; code: string; background?: boolean }
+  | { kind: 'shell'; command: string; background?: boolean }
+  | { kind: 'toolsearch'; query: string }
   | { kind: 'websearch'; query: string }
   | { kind: 'ask'; rest: string }
   | { kind: 'document'; path: string; format: string; markdown: string }
@@ -64,13 +65,18 @@ type Intent =
   | { kind: 'list'; path: string }
   | { kind: 'read'; path: string; limit?: number }
   | { kind: 'plan'; text: string }
-  | { kind: 'task'; prompt: string }
+  | { kind: 'task'; prompt: string; agent?: string }
   | { kind: 'none' };
 
 export function detectIntent(text: string): Intent {
   const t = text.trim();
   let m: RegExpMatchArray | null;
 
+  if ((m = t.match(/^im\s+hintergrund\s+(python|shell|bash)\s*:\s*([\s\S]+)$/i))) {
+    return m[1]!.toLowerCase() === 'python' ? { kind: 'python', code: m[2]!.trim(), background: true } : { kind: 'shell', command: m[2]!.trim(), background: true };
+  }
+  if ((m = t.match(/^agent\s+([\p{L}\p{N}_-]+)\s*:\s*([\s\S]+)$/iu))) return { kind: 'task', agent: m[1]!, prompt: m[2]!.trim() };
+  if ((m = t.match(/^werkzeug-?suche\s*:?\s+([\s\S]+)$/i))) return { kind: 'toolsearch', query: unq(m[1]!) };
   if ((m = t.match(/^python\s*:\s*([\s\S]+)$/i))) return { kind: 'python', code: m[1]!.trim() };
   if ((m = t.match(/^(?:shell|bash)\s*:\s*([\s\S]+)$/i))) return { kind: 'shell', command: m[1]!.trim() };
   if ((m = t.match(/^(?:web-?suche|suche\s+(?:im\s+)?(?:web|internet))\s*:?\s+([\s\S]+)$/i))) return { kind: 'websearch', query: unq(m[1]!) };
@@ -146,7 +152,7 @@ function parseArgs(c: ToolCall): Record<string, unknown> {
 /** Ergebnistext aus einem Werkzeugergebnis; erkennt Fehler. */
 function readResult(raw: string): { text: string; error: boolean } {
   let text = raw.trim();
-  let error = /^(fehler|error|abgelehnt|nicht erlaubt|⚠|\[fehler)/i.test(text);
+  let error = /^(fehler|error|abgelehnt|nicht erlaubt|⚠|\[fehler|der nutzer hat diese aktion abgelehnt|von einem hook blockiert|unbekanntes werkzeug)/i.test(text);
   try {
     const v = JSON.parse(text);
     if (v && typeof v === 'object' && !Array.isArray(v)) {
@@ -213,6 +219,8 @@ function describe(r: HistoryResult): string {
       return `Das Dokument ${path ? `\`${path}\`` : ''} wurde erstellt.`;
     case 'ExitPlanMode':
       return `Ich habe den Plan vorgelegt. Rückmeldung: ${excerpt(text, 200) || 'keine'}`;
+    case 'ToolSearch':
+      return `Die Werkzeugsuche liefert:\n${bullets(ls, 6) || 'keine Treffer'}`;
     case 'Task':
       return `Der Unteragent meldet: ${excerpt(text, 400)}`;
     default:
@@ -324,13 +332,15 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
 
   switch (intent.kind) {
     case 'python':
-      return has('Python') ? call('Python', { code: intent.code, description: 'Python-Code ausführen' }, 'Ich führe den Python-Code aus.') : unavailable('Python');
+      return has('Python') ? call('Python', { code: intent.code, description: 'Python-Code ausführen', ...(intent.background ? { run_in_background: true } : {}) }, intent.background ? 'Ich starte den Python-Code im Hintergrund.' : 'Ich führe den Python-Code aus.') : unavailable('Python');
     case 'shell':
-      return has('Shell') ? call('Shell', { command: intent.command, description: 'Befehl ausführen' }, 'Ich führe den Befehl aus.') : unavailable('Shell');
+      return has('Shell') ? call('Shell', { command: intent.command, description: 'Befehl ausführen', ...(intent.background ? { run_in_background: true } : {}) }, intent.background ? 'Ich starte den Befehl im Hintergrund.' : 'Ich führe den Befehl aus.') : unavailable('Shell');
     case 'websearch':
       return has('WebSearch') ? call('WebSearch', { query: intent.query }, `Ich suche im Web nach „${intent.query}“.`) : unavailable('WebSearch');
     case 'task':
-      return has('Task') ? call('Task', { description: intent.prompt.slice(0, 50), prompt: intent.prompt }, 'Ich übergebe das an einen Unteragenten.') : unavailable('Task');
+      return has('Task') ? call('Task', { description: intent.prompt.slice(0, 50), prompt: intent.prompt, ...(intent.agent ? { agent: intent.agent } : {}) }, intent.agent ? `Ich übergebe das an den Agenten ${intent.agent}.` : 'Ich übergebe das an einen Unteragenten.') : unavailable('Task');
+    case 'toolsearch':
+      return has('ToolSearch') ? call('ToolSearch', { query: intent.query }, `Ich suche passende Werkzeuge für „${intent.query}“.`) : unavailable('ToolSearch');
     case 'ask':
       return has('Ask') ? call('Ask', askFrom(intent.rest), 'Ich habe dazu eine Rückfrage.') : unavailable('Ask');
     case 'document':

@@ -122,6 +122,22 @@ describe('Testmodell über OpenAIClient', () => {
     expect(task.res.message.tool_calls![0]!.function.name).toBe('Task');
   });
 
+  it('Agent, Werkzeugsuche und Hintergrundaufgaben', async () => {
+    const { model } = client();
+    const a = await ask(model, [{ role: 'user', content: 'agent korrekturleser: prüfe bericht.txt' }]);
+    expect(a.res.message.tool_calls![0]!.function.name).toBe('Task');
+    expect(JSON.parse(a.res.message.tool_calls![0]!.function.arguments)).toMatchObject({ agent: 'korrekturleser', prompt: 'prüfe bericht.txt' });
+    const ts = await ask(model, [{ role: 'user', content: 'werkzeugsuche Excel' }], [...ALL_TOOLS, tool('ToolSearch')]);
+    expect(ts.res.message.tool_calls![0]!.function.name).toBe('ToolSearch');
+    expect(JSON.parse(ts.res.message.tool_calls![0]!.function.arguments)).toEqual({ query: 'Excel' });
+    const bg = await ask(model, [{ role: 'user', content: 'im hintergrund python: print(1)' }]);
+    expect(JSON.parse(bg.res.message.tool_calls![0]!.function.arguments)).toEqual({ code: 'print(1)', description: 'Python-Code ausführen', run_in_background: true });
+    const bs = await ask(model, [{ role: 'user', content: 'im hintergrund shell: sleep 5' }]);
+    expect(JSON.parse(bs.res.message.tool_calls![0]!.function.arguments)).toMatchObject({ command: 'sleep 5', run_in_background: true });
+    const none = await ask(model, [{ role: 'user', content: 'werkzeugsuche Excel' }]);
+    expect(none.res.message.tool_calls).toBeUndefined(); // ToolSearch nicht angeboten
+  });
+
   it('Planmodus: nur Lesewerkzeuge + ExitPlanMode → ExitPlanMode', async () => {
     const { model } = client();
     const { res } = await ask(model, [{ role: 'user', content: 'Räume den Ordner auf' }], ['List', 'Read', 'Glob', 'Grep', 'ExitPlanMode'].map(tool));
