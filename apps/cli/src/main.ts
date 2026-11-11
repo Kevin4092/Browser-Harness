@@ -34,7 +34,8 @@ Aufruf: bh -p "<Auftrag>" [Optionen]   (oder Auftrag über stdin)
 
 Modell (eins davon):
   --gateway <url> --token <t>   über das Firmen-Gateway (mit Anweisungen, Skills, Hooks, Regeln)
-  --base-url <url>              direkt an einen OpenAI-kompatiblen Server (z. B. vLLM)
+  --base-url <url>              direkt an einen OpenAI-kompatiblen Server (z. B. vLLM, oMLX)
+  --api-key <schlüssel>         API-Schlüssel für --base-url (oder Umgebungsvariable BH_API_KEY)
   --modell <id>                 Modell-ID (Standard: Vorgabe des Gateways bzw. "qwen4")
 
 Arbeitsordner und Rechte:
@@ -62,6 +63,7 @@ async function main(): Promise<number> {
       gateway: { type: 'string' },
       token: { type: 'string' },
       'base-url': { type: 'string' },
+      'api-key': { type: 'string' },
       modell: { type: 'string' },
       ordner: { type: 'string', multiple: true },
       modus: { type: 'string' },
@@ -101,7 +103,9 @@ async function main(): Promise<number> {
     process.stderr.write('Bitte --gateway oder --base-url angeben.\n');
     return 2;
   }
-  const mkClient = (id: string) => new OpenAIClient({ baseUrl, model: id, profile: config?.models.find((m) => m.id === id)?.profile ?? profileFor(id), headers: () => gateway?.authHeaders() ?? {} });
+  const apiKey = values['api-key'] ?? process.env.BH_API_KEY;
+  const authHeaders = (): Record<string, string> => (values['base-url'] && apiKey ? { Authorization: `Bearer ${apiKey}` } : (gateway?.authHeaders() ?? {}));
+  const mkClient = (id: string) => new OpenAIClient({ baseUrl, model: id, profile: config?.models.find((m) => m.id === id)?.profile ?? profileFor(id), headers: authHeaders });
   const model = mkClient(modelId);
   const smallId = config?.smallModel;
 

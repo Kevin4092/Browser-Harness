@@ -27,6 +27,17 @@ export const PROFILES: Record<string, ModelProfile> = {
     thinking: true,
     charsPerToken: 3.3,
   },
+  'qwen3.8-27b': {
+    id: 'qwen3.8-27b',
+    label: 'Qwen 3.8 27B (lokal)',
+    contextWindow: 32_768,
+    maxOutputTokens: 8_192,
+    vision: false,
+    temperature: 0.7,
+    topP: 0.8,
+    thinking: false,
+    charsPerToken: 3.3,
+  },
   'qwen3-coder': {
     id: 'qwen3-coder',
     label: 'Qwen3 Coder',
