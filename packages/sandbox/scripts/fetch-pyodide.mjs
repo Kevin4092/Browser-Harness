@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Lädt die vollständige Pyodide-Distribution (passend zur installierten npm-Version) und
-// Wheels für python-docx, python-pptx und XlsxWriter in einen Zielordner – für den
+// Wheels für python-docx, python-pptx, XlsxWriter und openpyxl (+ et-xmlfile) in einen Zielordner – für den
 // Offline-Betrieb im Firmennetz. Aufruf:
 //   node packages/sandbox/scripts/fetch-pyodide.mjs <zielordner>
 // Beispiel: node packages/sandbox/scripts/fetch-pyodide.mjs apps/web/public/pyodide
@@ -54,7 +54,7 @@ try {
   const wheelsDir = join(out, 'wheels');
   await mkdir(wheelsDir, { recursive: true });
   const wheels = [];
-  for (const pkg of ['python-docx', 'python-pptx', 'XlsxWriter']) {
+  for (const pkg of ['python-docx', 'python-pptx', 'XlsxWriter', 'openpyxl', 'et-xmlfile']) {
     const res = await fetch(`https://pypi.org/pypi/${pkg}/json`);
     if (!res.ok) throw new Error(`PyPI: ${pkg}: HTTP ${res.status}`);
     const meta = await res.json();

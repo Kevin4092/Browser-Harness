@@ -9,12 +9,16 @@ const EXTRA_DISTS = {
   docx: 'python-docx',
   pptx: 'python-pptx',
   xlsxwriter: 'XlsxWriter',
+  openpyxl: 'openpyxl',
+  et_xmlfile: 'et-xmlfile',
 };
 /** Abhängigkeiten der Extra-Pakete, die Pyodide selbst mitbringt */
 const EXTRA_DEPS = {
   'python-docx': ['lxml', 'typing-extensions'],
   'python-pptx': ['lxml', 'pillow', 'typing-extensions'],
   XlsxWriter: [],
+  openpyxl: [],
+  'et-xmlfile': [],
 };
 
 const HARNESS = `
@@ -215,6 +219,7 @@ export function createPythonHost(env) {
     const deps = EXTRA_DEPS[dist] ?? [];
     if (deps.length) await pyodide.loadPackage(deps, QUIET);
     if (dist === 'python-pptx') await installExtra('XlsxWriter');
+    if (dist === 'openpyxl') await installExtra('et-xmlfile');
     const micropip = pyodide.pyimport('micropip');
     try {
       const manifest = await readManifest();
@@ -247,6 +252,8 @@ export function createPythonHost(env) {
       const dist = EXTRA_DISTS[m[1].toLowerCase()];
       if (dist) wanted.add(dist);
     }
+    // pandas braucht openpyxl für Excel, ohne dass es im Code importiert wird
+    if (/read_excel|to_excel|ExcelWriter|ExcelFile/.test(code)) wanted.add('openpyxl');
     for (const dist of wanted) {
       try {
         await installExtra(dist);

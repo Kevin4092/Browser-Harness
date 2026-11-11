@@ -199,6 +199,11 @@ export function buildSystemPrompt(i: PromptInput): string {
   const parts: string[] = [i.isSubagent ? `${BASE}\n\n${SUBAGENT}` : BASE];
   if (i.agentRole?.prompt.trim()) parts.push(`# Deine Rolle: ${i.agentRole.name}\n${i.agentRole.prompt.trim()}`);
 
+  if (i.tools.some((t) => t.name === 'Python')) {
+    parts.push(
+      '# Rechnen\nRechne nicht im Kopf. Summen, Durchschnitte, Prozente und alle Berechnungen mit mehr als zwei Zahlen führst du mit dem Werkzeug Python aus und übernimmst das Ergebnis von dort. Das gilt auch, wenn du die Zahlen schon gelesen hast.',
+    );
+  }
   if (i.hostContext) parts.push(`# Umgebung\n${i.hostContext}`);
   if (i.company?.trim()) parts.push(`# Anweisungen der Firma\n${i.company.trim()}`);
   if (i.department?.trim()) parts.push(`# Anweisungen der Abteilung${i.user?.department ? ` ${i.user.department}` : ''}\n${i.department.trim()}`);
