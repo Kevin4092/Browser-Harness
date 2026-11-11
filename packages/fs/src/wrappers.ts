@@ -26,16 +26,16 @@ export class ReadOnlyFs implements FileSystem {
   private deny(): Promise<never> {
     return Promise.reject(new FsError('EROFS', 'Nur-Lese-Modus: Änderungen sind nicht erlaubt.'));
   }
-  writeFile(): Promise<void> {
+  writeFile(_path: string, _data: Uint8Array | string): Promise<void> {
     return this.deny();
   }
-  mkdir(): Promise<void> {
+  mkdir(_path: string): Promise<void> {
     return this.deny();
   }
-  remove(): Promise<void> {
+  remove(_path: string, _options?: { recursive?: boolean }): Promise<void> {
     return this.deny();
   }
-  move(): Promise<void> {
+  move(_from: string, _to: string): Promise<void> {
     return this.deny();
   }
 }

@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Browser Harness — Outlook-Add-in „Assistent“ (Add-in-Only-Manifest, MailApp).
+  Funktioniert beim Lesen einer E-Mail und beim Verfassen. Der Assistent kann E-Mails lesen,
+  Antwortentwürfe öffnen und Text in Entwürfe schreiben — er sendet nie selbst.
+
+  Vor der Bereitstellung HARNESS.FIRMA.LOCAL durch den echten Servernamen ersetzen. Siehe README.md.
+-->
+<OfficeApp
+  xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+  xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
+  xsi:type="MailApp">
+
+  <Id>3ff705f9-f1e0-407e-a246-27ec223139c0</Id>
+  <Version>0.1.0.0</Version>
+  <ProviderName>Firma</ProviderName>
+  <DefaultLocale>de-DE</DefaultLocale>
+  <DisplayName DefaultValue="Assistent"/>
+  <Description DefaultValue="Der Assistent der Firma liest die geöffnete E-Mail, fasst sie zusammen und entwirft Antworten. Gesendet wird nur von dir."/>
+  <IconUrl DefaultValue="https://HARNESS.FIRMA.LOCAL/office/assets/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://HARNESS.FIRMA.LOCAL/office/assets/icon-64.png"/>
+  <SupportUrl DefaultValue="https://HARNESS.FIRMA.LOCAL/"/>
+
+  <AppDomains>
+    <AppDomain>https://HARNESS.FIRMA.LOCAL</AppDomain>
+  </AppDomains>
+
+  <Hosts>
+    <Host Name="Mailbox"/>
+  </Hosts>
+
+  <Requirements>
+    <Sets>
+      <Set Name="Mailbox" MinVersion="1.5"/>
+    </Sets>
+  </Requirements>
+
+  <FormSettings>
+    <Form xsi:type="ItemRead">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="https://HARNESS.FIRMA.LOCAL/office/index.html"/>
+        <RequestedHeight>450</RequestedHeight>
+      </DesktopSettings>
+    </Form>
+    <Form xsi:type="ItemEdit">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="https://HARNESS.FIRMA.LOCAL/office/index.html"/>
+      </DesktopSettings>
+    </Form>
+  </FormSettings>
+
+  <!-- Lesen und Ändern der geöffneten E-Mail bzw. des Entwurfs (kein Senden, kein Zugriff aufs Postfach) -->
+  <Permissions>ReadWriteItem</Permissions>
+
+  <Rule xsi:type="RuleCollection" Mode="Or">
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Read"/>
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Edit"/>
+  </Rule>
+
+  <DisableEntityHighlighting>true</DisableEntityHighlighting>
+
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides/1.1" xsi:type="VersionOverridesV1_1">
+      <Requirements>
+        <bt:Sets DefaultMinVersion="1.5">
+          <bt:Set Name="Mailbox"/>
+        </bt:Sets>
+      </Requirements>
+      <Hosts>
+        <Host xsi:type="MailHost">
+          <DesktopFormFactor>
+            <FunctionFile resid="Commands.Url"/>
+          <ExtensionPoint xsi:type="MessageReadCommandSurface">
+            <OfficeTab id="TabDefault">
+              <Group id="Harness.ReadGroup">
+                <Label resid="Group.Label"/>
+                <Control xsi:type="Button" id="Harness.ReadButton">
+                  <Label resid="Button.Label"/>
+                  <Supertip>
+                    <Title resid="Button.Label"/>
+                    <Description resid="Button.Tip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icon.16"/>
+                    <bt:Image size="32" resid="Icon.32"/>
+                    <bt:Image size="80" resid="Icon.80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <SourceLocation resid="Taskpane.Url"/>
+                    <SupportsPinning>true</SupportsPinning>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+          <ExtensionPoint xsi:type="MessageComposeCommandSurface">
+            <OfficeTab id="TabDefault">
+              <Group id="Harness.ComposeGroup">
+                <Label resid="Group.Label"/>
+                <Control xsi:type="Button" id="Harness.ComposeButton">
+                  <Label resid="Button.Label"/>
+                  <Supertip>
+                    <Title resid="Button.Label"/>
+                    <Description resid="Button.Tip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icon.16"/>
+                    <bt:Image size="32" resid="Icon.32"/>
+                    <bt:Image size="80" resid="Icon.80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <SourceLocation resid="Taskpane.Url"/>
+                    <SupportsPinning>true</SupportsPinning>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+          </DesktopFormFactor>
+        </Host>
+      </Hosts>
+
+      <Resources>
+        <bt:Images>
+          <bt:Image id="Icon.16" DefaultValue="https://HARNESS.FIRMA.LOCAL/office/assets/icon-16.png"/>
+          <bt:Image id="Icon.32" DefaultValue="https://HARNESS.FIRMA.LOCAL/office/assets/icon-32.png"/>
+          <bt:Image id="Icon.80" DefaultValue="https://HARNESS.FIRMA.LOCAL/office/assets/icon-80.png"/>
+        </bt:Images>
+        <bt:Urls>
+          <bt:Url id="Taskpane.Url" DefaultValue="https://HARNESS.FIRMA.LOCAL/office/index.html"/>
+          <bt:Url id="Commands.Url" DefaultValue="https://HARNESS.FIRMA.LOCAL/office/commands.html"/>
+        </bt:Urls>
+        <bt:ShortStrings>
+          <bt:String id="Group.Label" DefaultValue="Assistent"/>
+          <bt:String id="Button.Label" DefaultValue="Assistent"/>
+        </bt:ShortStrings>
+        <bt:LongStrings>
+          <bt:String id="Button.Tip" DefaultValue="Öffnet den Assistenten der Firma in der Seitenleiste."/>
+        </bt:LongStrings>
+      </Resources>
+    </VersionOverrides>
+  </VersionOverrides>
+</OfficeApp>
