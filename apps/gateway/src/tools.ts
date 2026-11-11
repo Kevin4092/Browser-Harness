@@ -18,7 +18,8 @@ const DROP = new Set(['script', 'style', 'noscript', 'iframe', 'svg', 'form']);
 turndown.remove((node) => DROP.has(node.nodeName.toLowerCase()));
 
 /** HTML → lesbarer Text (Readability) → Markdown. */
-export function htmlToMarkdown(html: string, pageUrl: string): { title: string; markdown: string } {
+export function htmlToMarkdown(htmlIn: string, pageUrl: string): { title: string; markdown: string } {
+  const html = /<(html|body)[\s>]/i.test(htmlIn) ? htmlIn : `<html><body>${htmlIn}</body></html>`;
   const absolutize = (doc: Document) => {
     for (const a of Array.from(doc.querySelectorAll('a[href]'))) {
       try {

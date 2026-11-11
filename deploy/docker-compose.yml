@@ -1,0 +1,93 @@
+# Browser Harness: Gateway + SearXNG + Caddy (TLS).  Start:  cd deploy && cp .env.example .env && docker compose up -d --build
+# Das Sprachmodell (vLLM) läuft in der Regel auf einem eigenen GPU-Server; ein Beispiel steht unten auskommentiert.
+
+name: browser-harness
+
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        FETCH_PYODIDE: "${FETCH_PYODIDE:-1}"
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      BH_PUBLIC_URL: "https://${BH_HOSTNAME}"
+      BH_SEARXNG_URL: "http://searxng:8080"
+    volumes:
+      - ./config/gateway-config.json:/config/config.json:ro
+      - ./config/anweisungen:/config/anweisungen:ro   # optional: Firmen-/Abteilungsanweisungen als Dateien
+      - gateway-data:/data
+    depends_on:
+      - searxng
+    networks: [intern]
+    # Kein veröffentlichter Port: Erreichbar nur über Caddy.
+
+  searxng:
+    image: searxng/searxng:latest   # für den Produktivbetrieb auf eine feste Version festlegen
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: "${SEARXNG_SECRET}"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks: [intern]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      BH_HOSTNAME: "${BH_HOSTNAME}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./zertifikate:/zertifikate:ro      # optional: eigenes Zertifikat der Firmen-CA (siehe Caddyfile)
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - gateway
+    networks: [intern]
+
+  # --- Beispiel: Sprachmodell mit vLLM (GPU-Server, NVIDIA Container Toolkit nötig) -------------------------
+  # Zum Aktivieren Kommentarzeichen entfernen und in config/gateway-config.json unter "models" eintragen:
+  #   { "id": "qwen", "label": "Qwen (Firmenmodell)", "baseUrl": "http://vllm:8000/v1", "apiKey": "${VLLM_API_KEY}",
+  #     "model": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+  #     "profile": { "contextWindow": 131072, "maxOutputTokens": 8192, "vision": false, "temperature": 0.6, "topP": 0.95, "thinking": false } }
+  #
+  # vllm:
+  #   image: vllm/vllm-openai:latest      # feste Version verwenden
+  #   restart: unless-stopped
+  #   ipc: host
+  #   environment:
+  #     HF_TOKEN: "${HF_TOKEN:-}"
+  #   volumes:
+  #     - hf-cache:/root/.cache/huggingface
+  #   command: >
+  #     --model Qwen/Qwen3-30B-A3B-Instruct-2507
+  #     --served-model-name Qwen/Qwen3-30B-A3B-Instruct-2507
+  #     --api-key ${VLLM_API_KEY}
+  #     --max-model-len 131072
+  #     --gpu-memory-utilization 0.90
+  #     --enable-auto-tool-choice
+  #     --tool-call-parser hermes
+  #     --enable-prefix-caching
+  #   # Hinweis: Für Qwen3-Coder-Modelle heißt der Parser "qwen3_coder" statt "hermes".
+  #   deploy:
+  #     resources:
+  #       reservations:
+  #         devices:
+  #           - driver: nvidia
+  #             count: all
+  #             capabilities: [gpu]
+  #   networks: [intern]
+
+networks:
+  intern:
+
+volumes:
+  gateway-data:
+  caddy-data:
+  caddy-config:
+  # hf-cache:

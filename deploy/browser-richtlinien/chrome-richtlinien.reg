@@ -1,0 +1,17 @@
+Windows Registry Editor Version 5.00
+
+; Beispiel-Richtlinien fuer Google Chrome (Browser Harness)
+; "ki.firma.example" durch die echte Adresse ersetzen. Pruefen mit chrome://policy
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome]
+; Fuer alle anderen Seiten: Zugriff auf Dateien und Ordner blockieren (2 = blockieren, 3 = nachfragen)
+"DefaultFileSystemReadGuardSetting"=dword:00000002
+"DefaultFileSystemWriteGuardSetting"=dword:00000002
+; Die App als installierte Web-App erzwingen
+"WebAppInstallForceList"="[{\"url\":\"https://ki.firma.example/\",\"default_launch_container\":\"window\",\"create_desktop_shortcut\":true,\"fallback_app_name\":\"KI-Assistent\"}]"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\FileSystemReadAskForUrls]
+"1"="https://ki.firma.example"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\FileSystemWriteAskForUrls]
+"1"="https://ki.firma.example"

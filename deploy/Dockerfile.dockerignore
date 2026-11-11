@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+.git
+apps/gateway/data
+apps/gateway/config.json
+evals/results
+coverage
+deploy/.env
+**/.DS_Store

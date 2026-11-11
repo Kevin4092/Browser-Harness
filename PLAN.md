@@ -14,7 +14,7 @@ Später soll daraus eine **Suite** werden (Office-Add-ins, Plugins für andere P
 Deshalb wird der Agent-Kern von Anfang an als eigenständiges Paket gebaut, das nicht
 an die Weboberfläche gebunden ist.
 
-> Stand: Konzept, noch nichts umgesetzt. Datum: 11.11.2026.
+> Stand: umgesetzt (siehe README.md). Konzept vom 11.11.2026, ergänzt um Wissenssammlungen.
 
 ---
 
@@ -28,7 +28,9 @@ an die Weboberfläche gebunden ist.
 4. **Nichts geht verloren.** Jede Änderung ist rückgängig zu machen. Löschen heißt
    „in den Papierkorb verschieben“.
 5. **So viel Claude-Code-Funktionalität wie möglich.** Siehe Funktionsmatrix.
-6. **Modellunabhängig.** Qwen 4 ist das Ziel, aber alles läuft über eine
+6. **Wissen teilen.** Mitarbeiter legen Wissenssammlungen an und teilen sie mit Kollegen,
+   der Abteilung oder der ganzen Firma; der Agent durchsucht und nutzt sie (Abschnitt 6.8).
+7. **Modellunabhängig.** Qwen 4 ist das Ziel, aber alles läuft über eine
    OpenAI-kompatible Schnittstelle, damit heute schon mit einem anderen Modell
    entwickelt und getestet werden kann.
 
@@ -190,6 +192,7 @@ Legende: ✅ vollständig · 🟡 nachgebildet/eingeschränkt · ❌ nicht mögl
 | Sitzungen fortsetzen | Sitzungsliste | ✅ | IndexedDB; Ordnerzugriff wird beim Fortsetzen erneut bestätigt, falls nötig |
 | `@datei`-Erwähnungen | `@`-Erwähnungen | ✅ | Autovervollständigung aus dem Dateiindex |
 | Bilder einfügen | Einfügen / Drag & Drop | ✅ | Zwischenablage-API, Drag & Drop (auch ganze Dateien in den Chat) |
+| — (kein Gegenstück) | Wissenssammlungen | ✅ | Geteiltes Wissen auf dem Gateway: `KnowledgeSearch`, `KnowledgeRead`, `KnowledgeSave`; Teilen mit Kollegen/Abteilung/Firma |
 | MCP-Server | MCP | 🟡 | Remote-MCP (Streamable HTTP) über Gateway-Proxy. Keine lokalen stdio-MCP-Server |
 | Hooks | Richtlinien | 🟡 | Keine beliebigen Skripte; stattdessen deklarative Regeln vom Gateway („`*.xlsx` in `Buchhaltung/` nie überschreiben“, „vor Löschen immer fragen“) |
 | Statuszeile / Kosten | Verbrauchsanzeige | ✅ | Kontextfüllung, Token, Warteschlangenplatz |
@@ -290,6 +293,25 @@ damit `Grep` und spätere semantische Suche nicht jedes Mal neu parsen müssen.
 Stabiler Präfix (für Prefix-Caching): Systemprompt → Werkzeugdefinitionen →
 Firmen-/Abteilungsanweisungen → Skills-Übersicht. Danach variabel: Ordneranweisungen,
 Gedächtnis, Umgebungsinfo (Ordnername, Dateianzahl, Datum), Verlauf.
+
+### 6.8 Wissenssammlungen (geteiltes Wissen)
+
+Neben dem persönlichen Gedächtnis (nur für den eigenen Agenten) gibt es **Wissenssammlungen**
+auf dem Gateway — gemeinsames Wissen, das Menschen und Agent nutzen:
+
+- **Sammlung** = Name, Beschreibung, Besitzer, Sichtbarkeit: *nur ich* · *ausgewählte Kollegen*
+  · *meine Abteilung* · *ganze Firma*; Rollen *Lesen* / *Bearbeiten* (Standardrolle für
+  Abteilung/Firma plus einzeln eingeladene Kollegen). Kollegen findet man über ein
+  Nutzerverzeichnis aller, die sich schon einmal angemeldet haben.
+- **Eintrag** = Titel, Markdown-Inhalt, Schlagworte, Quelle (z. B. Datei), Autor, Stand.
+- **Anlegen**: in der Oberfläche (Editor), aus einer Datei („Datei als Wissen übernehmen“ —
+  Text wird im Browser extrahiert), aus einer Chat-Antwort („Als Wissen speichern“) oder
+  durch den Agenten auf Wunsch („merk dir das für die Abteilung“, mit Rückfrage).
+- **Suche**: Volltext (SQLite FTS5) und — wenn ein Embedding-Modell angebunden ist —
+  semantisch, kombiniert per Reciprocal Rank Fusion. Der Agent sieht im Systemprompt,
+  welche Sammlungen es gibt, und sucht dort, bevor er bei internen Fragen rät.
+- **Rechte** werden ausschließlich auf dem Server geprüft; Einträge enthalten nur, was
+  Menschen bewusst speichern (keine automatische Übernahme von Dateien).
 
 ## 7. Oberfläche
 
@@ -418,6 +440,7 @@ Ziel: die riskanten Annahmen prüfen, bevor gebaut wird.
 ### Phase 4 — Große Ablagen und Anbindungen
 
 - Semantische Suche (Embedding-Modell, Index lokal im Browser, hybrid mit Volltext)
+- Wissenssammlungen: anlegen, teilen, durchsuchen (Abschnitt 6.8)
 - MCP-Proxy zu internen Systemen
 - Nutzungsstatistik (aggregiert), Lasttests, Rollout
 

@@ -1,0 +1,20 @@
+# TLS-Terminierung für das Gateway. {$BH_HOSTNAME} kommt aus der .env (z. B. ki.firma.example).
+{$BH_HOSTNAME} {
+	# Variante A (Standard): Caddy stellt mit seiner internen CA ein Zertifikat aus.
+	# Das Wurzelzertifikat liegt im Volume caddy-data unter pki/authorities/local/root.crt und muss auf den
+	# Arbeitsplätzen als vertrauenswürdige Stammzertifizierungsstelle verteilt werden (siehe BETRIEB.md).
+	tls internal
+
+	# Variante B: Zertifikat der Firmen-CA verwenden (Dateien in deploy/zertifikate/)
+	# tls /zertifikate/server.crt /zertifikate/server.key
+
+	encode zstd gzip
+
+	# flush_interval -1: Server-Sent-Events (Modellantworten, Warteschlangen-Meldungen) sofort weiterreichen
+	reverse_proxy gateway:8787 {
+		flush_interval -1
+		transport http {
+			read_timeout 15m
+		}
+	}
+}

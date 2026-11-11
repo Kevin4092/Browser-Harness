@@ -1,0 +1,14 @@
+{
+  "DefaultFileSystemReadGuardSetting": 2,
+  "DefaultFileSystemWriteGuardSetting": 2,
+  "FileSystemReadAskForUrls": ["https://ki.firma.example"],
+  "FileSystemWriteAskForUrls": ["https://ki.firma.example"],
+  "WebAppInstallForceList": [
+    {
+      "url": "https://ki.firma.example/",
+      "default_launch_container": "window",
+      "create_desktop_shortcut": true,
+      "fallback_app_name": "KI-Assistent"
+    }
+  ]
+}

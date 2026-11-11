@@ -145,7 +145,8 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
   const env = envIn;
   const raw = expandEnv(rawIn, env) as Raw;
 
-  const publicUrl = (env.BH_PUBLIC_URL || str(raw.publicUrl) || `http://localhost:${num(raw.port, 8787)}`).replace(/\/$/, '');
+  const port = Number(env.BH_PORT) || num(raw.port, 8787);
+  const publicUrl = (env.BH_PUBLIC_URL || str(raw.publicUrl) || `http://localhost:${port}`).replace(/\/$/, '');
   const authRaw: Raw = raw.auth ?? {};
   const mode: 'dev' | 'oidc' = (env.BH_AUTH_MODE || str(authRaw.mode)) === 'oidc' ? 'oidc' : 'dev';
 
@@ -191,7 +192,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
 
   const cfg: ResolvedConfig = {
     host: env.BH_HOST || str(raw.host) || (mode === 'oidc' ? '0.0.0.0' : '127.0.0.1'),
-    port: Number(env.BH_PORT) || num(raw.port, 8787),
+    port,
     publicUrl,
     dataDir: env.BH_DATA_DIR ? path.resolve(env.BH_DATA_DIR) : str(raw.dataDir) === ':memory:' ? ':memory:' : resolvePath(baseDir, raw.dataDir, path.join(GATEWAY_DIR, 'data')),
     logRequests: raw.logRequests !== false,

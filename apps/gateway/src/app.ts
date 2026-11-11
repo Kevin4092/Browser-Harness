@@ -243,7 +243,11 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   // ---- Statische Dateien
   app.get('/office', (c) => c.redirect('/office/'));
   app.get('/office/*', (c) => serveFile(c, config.static.officeDir, new URL(c.req.url).pathname.slice('/office'.length), { spaFallback: true }) ?? c.text('Nicht gefunden', 404));
-  app.get('/pyodide/*', (c) => serveFile(c, config.static.pyodideDir, new URL(c.req.url).pathname.slice('/pyodide'.length)) ?? c.text('Nicht gefunden', 404));
+  app.get('/pyodide/*', (c) => {
+    const rest = new URL(c.req.url).pathname.slice('/pyodide'.length);
+    // Eigener Ordner zuerst, sonst die mit der Web-App gebauten Dateien (apps/web/dist/pyodide)
+    return serveFile(c, config.static.pyodideDir, rest) ?? serveFile(c, config.static.webDir, '/pyodide' + rest) ?? c.text('Nicht gefunden', 404);
+  });
   app.get('*', (c) => {
     const p = new URL(c.req.url).pathname;
     if (/^\/(api|v1|auth)(\/|$)/.test(p)) return c.notFound();

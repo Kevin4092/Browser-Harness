@@ -1,0 +1,26 @@
+# SearXNG für das Gateway: nur intern erreichbar, JSON-Ausgabe aktiviert.
+use_default_settings: true
+
+general:
+  instance_name: "Firmen-Suche"
+  debug: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "de"
+  formats:
+    - html
+    - json     # wird vom Gateway benötigt
+
+server:
+  # Wird durch die Umgebungsvariable SEARXNG_SECRET überschrieben
+  secret_key: "bitte-ueber-SEARXNG_SECRET-setzen"
+  bind_address: "0.0.0.0"
+  port: 8080
+  limiter: false          # nur intern, keine Anfragenbegrenzung nötig
+  image_proxy: false
+
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 10.0

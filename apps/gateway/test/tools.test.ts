@@ -48,7 +48,7 @@ describe('SSRF-Schutz', () => {
   });
 
   it('wandelt HTML in Markdown und kürzt', async () => {
-    const html = `<html><head><title>Testseite</title></head><body><nav>Menü</nav><article><h1>Überschrift</h1>${'<p>Ein langer Absatz mit Text, der genug Inhalt für die Lesbarkeitsprüfung bietet.</p>'.repeat(25)}<p>Link: <a href="/seite">hier</a></p></article><script>alert(1)</script></body></html>`;
+    const html = `<html><head><title>Testseite</title></head><body><nav>Menü</nav><article><h1>Überschrift</h1><p>Link: <a href="/seite">hier</a></p>${'<p>Ein langer Absatz mit Text, der genug Inhalt für die Lesbarkeitsprüfung bietet.</p>'.repeat(25)}</article><script>alert(1)</script></body></html>`;
     const { app } = makeApp({}, {
       fetchPage: async (url) => ({ url, status: 200, contentType: 'text/html; charset=utf-8', body: Buffer.from(html), truncated: false }),
     });

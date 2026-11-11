@@ -1,0 +1,38 @@
+{
+  "auth": {
+    "mode": "oidc",
+    "scopes": ["openid", "profile", "email"],
+    "groupsClaim": "groups",
+    "departmentClaim": "department",
+    "adminGroup": "",
+    "sessionHours": 8
+  },
+
+  "models": [],
+  "defaultModel": "testmodell",
+  "testModel": { "enabled": true },
+
+  "instructions": {
+    "company": "Antworte immer auf Deutsch, sachlich und verständlich. Frage nach, bevor du Dateien änderst, die vertraglich oder steuerlich relevant sein könnten.",
+    "departments": {},
+    "departmentFiles": {}
+  },
+
+  "policies": [],
+
+  "serviceTokens": [
+    { "name": "evals", "token": "${BH_EVAL_TOKEN}", "roles": [] },
+    { "name": "prometheus", "token": "${BH_METRICS_TOKEN}", "roles": ["metrics"] }
+  ],
+
+  "webFetch": { "allowlist": [], "blocklist": [] },
+
+  "quotas": {
+    "tokensPerDayPerUser": 0,
+    "maxConcurrent": 8,
+    "maxConcurrentPerUser": 4,
+    "maxQueue": 200
+  },
+
+  "stats": { "minGroupSize": 5, "retentionDays": 400 }
+}
