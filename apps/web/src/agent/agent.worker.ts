@@ -1,0 +1,90 @@
+/// <reference lib="webworker" />
+/**
+ * Web Worker des Agenten: Dateisystem, Werkzeuge, Dokumentdienst, Python, Shell und Gateway
+ * laufen hier, damit die Oberfläche flüssig bleibt. Kommunikation über RpcPeer.
+ */
+import { GatewayClient } from '@bh/model-client';
+import { createDocumentService } from '@bh/documents';
+import { createBrowserPythonService, createShellService } from '@bh/sandbox';
+import type { HostApi, WorkerApi, WorkerEvent } from './protocol';
+import { RpcPeer, type RpcEndpoint } from './rpc';
+import { AgentRuntime } from './runtime';
+import { createCheckpointStore } from './stores/checkpoints';
+import { DB, openKV } from './stores/kv';
+import { SessionStore } from './stores/sessions';
+
+const scope = self as unknown as DedicatedWorkerGlobalScope;
+const endpoint: RpcEndpoint = {
+  postMessage: (m, t) => scope.postMessage(m, t ?? []),
+  addEventListener: (type, l) => scope.addEventListener(type, l),
+  removeEventListener: (type, l) => scope.removeEventListener(type, l),
+};
+
+const peer = new RpcPeer<WorkerApi, HostApi, WorkerEvent, never>(endpoint);
+const gateway = new GatewayClient();
+let runtime: AgentRuntime | null = null;
+
+function rt(): AgentRuntime {
+  if (!runtime) throw new Error('Der Agent ist noch nicht gestartet.');
+  return runtime;
+}
+
+peer.handle({
+  async init(args) {
+    const documents = createDocumentService({ pdfWorkerSrc: args.pdfWorkerSrc });
+    let python;
+    try {
+      python = createBrowserPythonService({ indexURL: args.pyodideURL });
+    } catch {
+      python = undefined;
+    }
+    const shell = createShellService({ python });
+    runtime = new AgentRuntime({
+      gateway,
+      sessions: new SessionStore(openKV(DB.sessions)),
+      textCacheKV: openKV(DB.textCache),
+      vectorsKV: openKV(DB.vectors),
+      checkpoints: (id) => createCheckpointStore(id) as ReturnType<typeof createCheckpointStore> & { destroy?(): Promise<void> },
+      documents,
+      python,
+      shell,
+      host: {
+        requestPermission: (req) => peer.call('requestPermission', req),
+        askUser: (questions, signal) => peer.call('askUser', { questions }, { signal }),
+        approvePlan: (plan, signal) => peer.call('approvePlan', { plan }, { signal }),
+      },
+      emit: (e) => peer.emit(e),
+    });
+    return runtime.init(args);
+  },
+  configure: (s) => rt().configure(s),
+  mountFolder: (a) => rt().mountFolder(a),
+  unmountFolder: async (a) => rt().unmountFolder(a.id),
+  listDir: (a) => rt().listDir(a.path),
+  listFiles: (a) => rt().listFiles(a.limit),
+  send: (a) => rt().send(a.input),
+  abort: () => rt().abort(),
+  setMode: (a) => rt().setMode(a.mode),
+  setModel: (a) => rt().setModel(a.modelId),
+  newSession: (a) => rt().newSession(a.mode),
+  loadSession: (a) => rt().loadSession(a.id),
+  deleteSession: (a) => rt().deleteSession(a.id),
+  renameSession: (a) => rt().renameSession(a.id, a.title),
+  listSessions: () => rt().listSessions(),
+  rewindPreview: (a) => rt().rewindPreview(a.turn),
+  rewind: (a) => rt().rewind(a.turn, a.files, a.conversation),
+  compact: (a) => rt().compact(a.instructions),
+  sessionChanges: () => rt().sessionChanges(),
+  preview: (a) => rt().preview(a.path),
+  extractText: (a) => rt().extractText(a.path),
+  async readFile(a, ctx) {
+    const bytes = await rt().readFile(a.path);
+    const buf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.slice().buffer as ArrayBuffer);
+    ctx.transfer(buf);
+    return buf;
+  },
+  buildIndex: () => rt().buildIndex(),
+  memoryList: () => rt().memoryList(),
+  memorySave: (a) => rt().memorySave(a),
+  memoryDelete: (a) => rt().memoryDelete(a.name),
+});

@@ -1,0 +1,253 @@
+import { At, BookmarkSimple, Check, DownloadSimple, X } from '@phosphor-icons/react';
+import { useMemo, useState } from 'react';
+import type { FileChange, PreviewData } from '../agent/protocol';
+import { app, type SideTab } from '../state/app';
+import { useApp, useAsync } from './hooks';
+import { Markdown } from './Markdown';
+import { TrackChanges } from './TrackChanges';
+
+const TABS: { id: SideTab; label: string }[] = [
+  { id: 'todos', label: 'Aufgaben' },
+  { id: 'preview', label: 'Vorschau' },
+  { id: 'changes', label: 'Änderungen' },
+];
+
+export function SidePanel() {
+  const side = useApp((s) => s.side);
+  const todos = useApp((s) => s.session.todos);
+  const changedCount = useApp((s) => Object.keys(s.changed).length);
+  if (!side.open) return null;
+  return (
+    <aside className="sidepanel" aria-label="Seitenbereich">
+      <div className="sidepanel-head">
+        <div className="tabs" role="tablist" aria-label="Seitenbereich">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`tab-${t.id}`}
+              aria-selected={side.tab === t.id}
+              aria-controls={`panel-${t.id}`}
+              className={`tab${side.tab === t.id ? ' is-active' : ''}`}
+              onClick={() => app.setSide({ tab: t.id })}
+            >
+              {t.label}
+              {t.id === 'todos' && todos.length > 0 && <span className="tab-count">{todos.filter((x) => x.status === 'completed').length}/{todos.length}</span>}
+              {t.id === 'changes' && changedCount > 0 && <span className="tab-count">{changedCount}</span>}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="icon-btn" aria-label="Seitenbereich schließen" onClick={() => app.setSide({ open: false })}>
+          <X size={16} weight="bold" />
+        </button>
+      </div>
+      <div className="sidepanel-body" role="tabpanel" id={`panel-${side.tab}`} aria-labelledby={`tab-${side.tab}`}>
+        {side.tab === 'todos' && <Todos />}
+        {side.tab === 'preview' && <Preview />}
+        {side.tab === 'changes' && <Changes />}
+      </div>
+    </aside>
+  );
+}
+
+function Todos() {
+  const todos = useApp((s) => s.session.todos);
+  if (!todos.length) {
+    return (
+      <div className="empty-panel">
+        <p>Noch keine Aufgaben.</p>
+        <p className="quiet small">Bei größeren Arbeiten lege ich hier eine Liste an und hake ab, was erledigt ist.</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="todos">
+      {todos.map((t, i) => (
+        <li key={i} className={`todo is-${t.status}`}>
+          <span className="todo-box" aria-hidden>
+            {t.status === 'completed' ? <Check size={11} weight="bold" /> : null}
+          </span>
+          <span className="todo-text">
+            {t.status === 'in_progress' ? t.activeForm || t.content : t.content}
+            <span className="sr-only">{t.status === 'completed' ? ' (erledigt)' : t.status === 'in_progress' ? ' (in Arbeit)' : ''}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const CODE_EXT = new Set(['py', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'json', 'sh', 'bat', 'ps1', 'sql', 'yaml', 'yml', 'toml', 'ini', 'xml', 'css', 'java', 'c', 'cpp', 'cs', 'go', 'rs', 'rb', 'php', 'r']);
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+}
+
+function Preview() {
+  const path = useApp((s) => s.previewPath);
+  const version = useApp((s) => s.filesVersion);
+  const knowledgeOk = useApp((s) => s.knowledge.status === 'ready');
+  const { data, error, loading } = useAsync<PreviewData | null>(() => (path ? app.preview(path) : Promise.resolve(null)), [path, version]);
+  if (!path) {
+    return (
+      <div className="empty-panel">
+        <p>Keine Datei ausgewählt.</p>
+        <p className="quiet small">Klicke im Dateibaum oder in einer Werkzeugzeile auf eine Datei, um sie hier anzusehen.</p>
+      </div>
+    );
+  }
+  const name = path.split('/').pop() ?? path;
+  return (
+    <div className="preview">
+      <header className="preview-head">
+        <h2 className="preview-title" title={path}>
+          {name}
+        </h2>
+        <p className="quiet small">
+          {path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Arbeitsordner'}
+          {data && 'size' in data ? ` · ${formatBytes(data.size)}` : ''}
+        </p>
+        <div className="preview-actions">
+          <button type="button" className="quiet-btn" onClick={() => app.insertIntoComposerMention(path)}>
+            <At size={14} weight="bold" aria-hidden /> Erwähnen
+          </button>
+          {knowledgeOk && (
+            <button type="button" className="quiet-btn" onClick={() => void app.openKnowledgeSaveForFile(path)}>
+              <BookmarkSimple size={14} weight="bold" aria-hidden /> Als Wissen
+            </button>
+          )}
+          <button type="button" className="quiet-btn" onClick={() => void app.downloadFile(path)}>
+            <DownloadSimple size={14} weight="bold" aria-hidden /> Herunterladen
+          </button>
+        </div>
+      </header>
+      {loading && !data && <p className="quiet">Wird geladen …</p>}
+      {error && <p className="error-text">Die Vorschau ist nicht möglich: {error}</p>}
+      {data && <PreviewBody data={data} />}
+    </div>
+  );
+}
+
+function PreviewBody({ data }: { data: PreviewData }) {
+  const [source, setSource] = useState(false);
+  switch (data.kind) {
+    case 'missing':
+      return <p className="quiet">Die Datei gibt es nicht (mehr).</p>;
+    case 'binary':
+      return <p className="quiet">{data.message}</p>;
+    case 'image':
+      return <img className="preview-image" src={data.dataUrl} alt={data.path} />;
+    case 'markdown':
+      return (
+        <>
+          <button type="button" className="link small" onClick={() => setSource(!source)}>
+            {source ? 'Formatiert anzeigen' : 'Quelltext anzeigen'}
+          </button>
+          {source ? <LineNumbered text={data.text} /> : <Markdown text={data.text} className="preview-doc" />}
+        </>
+      );
+    case 'html':
+      return <iframe className="preview-frame" title={data.path} sandbox="" srcDoc={data.html} />;
+    case 'text':
+      return (
+        <>
+          <LineNumbered text={data.text} code={CODE_EXT.has(data.language ?? '')} />
+          {data.truncated && <p className="quiet small">Nur der Anfang der Datei wird angezeigt.</p>}
+        </>
+      );
+    case 'pdf':
+      return (
+        <div className="preview-pdf">
+          {data.pages.length ? (
+            <>
+              {data.pages.map((p) => (
+                <figure key={p.page}>
+                  <img src={p.dataUrl} alt={`Seite ${p.page}`} />
+                  <figcaption className="quiet small">Seite {p.page}</figcaption>
+                </figure>
+              ))}
+              {data.pageCount > data.pages.length && <p className="quiet small">Gezeigt werden die ersten {data.pages.length} von {data.pageCount} Seiten.</p>}
+            </>
+          ) : (
+            <p className="preview-plain">{data.text || 'Kein Text gefunden (vermutlich ein Scan).'}</p>
+          )}
+        </div>
+      );
+    case 'document':
+      return (
+        <>
+          {data.sheets && data.sheets.length > 1 && <p className="quiet small">Tabellenblätter: {data.sheets.map((s) => s.name).join(', ')}</p>}
+          {data.warnings?.map((w, i) => (
+            <p key={i} className="quiet small">
+              {w}
+            </p>
+          ))}
+          <Markdown text={data.markdown} className={`preview-doc is-${data.format}`} />
+        </>
+      );
+  }
+}
+
+function LineNumbered({ text, code }: { text: string; code?: boolean }) {
+  const lines = useMemo(() => text.replace(/\r\n/g, '\n').split('\n').slice(0, 5000), [text]);
+  return (
+    <ol className={`lines${code ? ' is-code' : ''}`}>
+      {lines.map((l, i) => (
+        <li key={i}>
+          <span>{l || ' '}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const CHANGE_LABEL: Record<FileChange['change'], string> = { created: 'neu', modified: 'geändert', deleted: 'gelöscht', moved: 'verschoben' };
+
+function Changes() {
+  const version = useApp((s) => s.filesVersion);
+  const sessionId = useApp((s) => s.session.id);
+  const { data, error, loading } = useAsync(() => app.sessionChanges(), [version, sessionId]);
+  const [open, setOpen] = useState<string | null>(null);
+  if (error) return <p className="error-text">{error}</p>;
+  if (loading && !data) return <p className="quiet">Wird geladen …</p>;
+  if (!data?.length) {
+    return (
+      <div className="empty-panel">
+        <p>In dieser Sitzung wurde noch nichts geändert.</p>
+        <p className="quiet small">Jede Änderung wird vorher gesichert und lässt sich mit „Hierhin zurück“ rückgängig machen.</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="changes">
+      {data.map((c) => {
+        const key = `${c.path}:${c.change}`;
+        const expandable = !c.binary && (c.before !== undefined || c.after !== undefined);
+        return (
+          <li key={key} className="change">
+            <button type="button" className="change-btn" aria-expanded={expandable ? open === key : undefined} onClick={() => (expandable ? setOpen(open === key ? null : key) : app.openPreview(c.to ?? c.path))}>
+              <span className="change-name">{c.path}</span>
+              <span className={`change-kind is-${c.change}`}>{CHANGE_LABEL[c.change]}</span>
+            </button>
+            {c.change === 'moved' && <p className="quiet small">nach {c.to}</p>}
+            {c.change === 'deleted' && c.to && <p className="quiet small">liegt im Papierkorb: {c.to}</p>}
+            {c.binary && c.change === 'modified' && <p className="quiet small">{c.noBackup ? 'Zu groß für eine Sicherung.' : 'Kein Text – Vorschau öffnen, um die Datei anzusehen.'}</p>}
+            {open === key && expandable && (
+              <div className="change-diff">
+                <TrackChanges before={c.before ?? ''} after={c.after ?? ''} maxHeight={480} />
+                {c.change !== 'deleted' && (
+                  <button type="button" className="link small" onClick={() => app.openPreview(c.path)}>
+                    Vorschau öffnen
+                  </button>
+                )}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

@@ -1,0 +1,65 @@
+import { MODE_LABELS, type PermissionMode } from '@bh/agent-core';
+import { app } from '../state/app';
+import { formatTokens } from '../state/tool-describe';
+import { useApp } from './hooks';
+import { MenuSelect } from './Menu';
+
+export const MODE_DESCRIPTIONS: Record<PermissionMode, string> = {
+  plan: 'Erst ansehen und planen, ändern erst nach deiner Freigabe',
+  readonly: 'Darf lesen und suchen, aber nichts ändern',
+  ask: 'Fragt vor jeder Änderung an deinen Dateien',
+  auto: 'Ändert selbstständig, fragt nur vor dem Löschen',
+};
+
+const MODES: PermissionMode[] = ['plan', 'readonly', 'ask', 'auto'];
+
+export function StatusBar() {
+  const mode = useApp((s) => s.session.mode);
+  const modelId = useApp((s) => s.session.modelId);
+  const models = useApp((s) => s.config?.models ?? []);
+  const tokens = useApp((s) => s.session.contextTokens);
+  const windowSize = useApp((s) => s.session.contextWindow);
+  const live = useApp((s) => s.live);
+  const index = useApp((s) => s.index);
+  const pct = windowSize ? Math.min(100, Math.round((tokens / windowSize) * 100)) : 0;
+
+  return (
+    <div className="statusbar" role="group" aria-label="Status">
+      <MenuSelect
+        label="Modus"
+        value={mode}
+        options={MODES.map((m) => ({ value: m, label: MODE_LABELS[m], description: MODE_DESCRIPTIONS[m] }))}
+        onChange={(m) => void app.setMode(m)}
+      >
+        <span className={`mode-dot is-${mode}`} aria-hidden />
+        {MODE_LABELS[mode]}
+      </MenuSelect>
+      {models.length > 1 ? (
+        <MenuSelect label="Modell" value={modelId} disabled={live.running} options={models.map((m) => ({ value: m.id, label: m.label }))} onChange={(id) => void app.setModel(id)} />
+      ) : (
+        <span className="status-item">{models[0]?.label ?? modelId}</span>
+      )}
+      <span className="status-item context" title={`${tokens.toLocaleString('de-DE')} von ${windowSize.toLocaleString('de-DE')} Token im Kontext`}>
+        <span className="context-bar" role="meter" aria-label="Kontextfüllung" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <span style={{ width: `${pct}%` }} className={pct > 80 ? 'is-full' : ''} />
+        </span>
+        {formatTokens(tokens)} / {formatTokens(windowSize)}
+      </span>
+      {live.queuePos ? <span className="status-item">Warteschlange: Platz {live.queuePos}</span> : null}
+      {index && !index.finished && (
+        <span className="status-item index-progress">
+          Suchindex {index.total ? `${index.done} / ${index.total}` : 'wird vorbereitet'}
+          <span className="context-bar" aria-hidden>
+            <span style={{ width: `${index.total ? Math.round((index.done / index.total) * 100) : 0}%` }} />
+          </span>
+        </span>
+      )}
+      <span className="status-spacer" />
+      {(live.running || (index && !index.finished)) && (
+        <button type="button" className="quiet-btn" onClick={() => app.abort()}>
+          Abbrechen <kbd>Esc</kbd>
+        </button>
+      )}
+    </div>
+  );
+}

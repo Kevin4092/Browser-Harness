@@ -1,0 +1,217 @@
+import { CaretDown, CaretRight, FileText } from '@phosphor-icons/react';
+import { useState } from 'react';
+import type { ToolEntry } from '../agent/protocol';
+import { app } from '../state/app';
+import { bundleReads, describeTool, formatDuration } from '../state/tool-describe';
+import { TOOL_ICONS } from './icons';
+import { Markdown } from './Markdown';
+import { TrackChanges } from './TrackChanges';
+
+export function ToolGroup({ entries }: { entries: ToolEntry[] }) {
+  const rows = bundleReads(entries);
+  return (
+    <div className="tools">
+      {rows.map((r) => (r.kind === 'reads' ? <ReadBundle key={r.entries[0]!.id} entries={r.entries} /> : <ToolLine key={r.entry.id} entry={r.entry} />))}
+    </div>
+  );
+}
+
+function ReadBundle({ entries }: { entries: ToolEntry[] }) {
+  const [open, setOpen] = useState(false);
+  const total = entries.reduce((n, e) => n + (e.result?.durationMs ?? 0), 0);
+  return (
+    <div className="tool">
+      <button type="button" className="tool-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <FileText weight="bold" size={18} className="tool-icon" aria-hidden />
+        <span className="tool-text">
+          Hat <strong>{entries.length} Dateien</strong> gelesen
+        </span>
+        <span className="tool-time">{formatDuration(total)}</span>
+      </button>
+      {open && (
+        <ul className="tool-files">
+          {entries.map((e) => {
+            const p = String(e.call?.input.path ?? '');
+            return (
+              <li key={e.id}>
+                <button type="button" className="link" onClick={() => app.openPreview(p)}>
+                  {p}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function ToolLine({ entry }: { entry: ToolEntry }) {
+  const running = !entry.result;
+  const [open, setOpen] = useState(false);
+  const [subOpen, setSubOpen] = useState<boolean | null>(null);
+  const d = describeTool(entry);
+  const Icon = TOOL_ICONS[d.icon];
+  const r = entry.result;
+  const denied = !!r?.denied;
+  const failed = !!r && !r.ok && !denied;
+  const expandable = !!r && hasDetails(entry);
+  const sub = entry.sub;
+  const showSub = sub && (subOpen ?? !sub.done);
+
+  return (
+    <div className={`tool${running ? ' is-running' : ''}${denied ? ' is-denied' : ''}`}>
+      <button
+        type="button"
+        className="tool-line"
+        aria-expanded={expandable ? open : undefined}
+        disabled={!expandable && !sub}
+        onClick={() => (sub ? setSubOpen(!showSub) : setOpen(!open))}
+      >
+        <Icon weight="bold" size={18} className="tool-icon" aria-hidden />
+        <span className="tool-text">
+          {d.verb}
+          {d.object ? (
+            <>
+              {' '}
+              <strong>{d.object}</strong>
+            </>
+          ) : null}
+          {d.suffix ? ` ${d.suffix}` : ''}
+          {running ? <span className="sr-only"> (läuft)</span> : null}
+        </span>
+        {denied && <span className="tool-flag">abgelehnt</span>}
+        {failed && <span className="tool-flag is-error">nicht geklappt</span>}
+        <span className="tool-time">{r ? formatDuration(r.durationMs) : ''}</span>
+        {(expandable || sub) && (showSub || open ? <CaretDown size={14} weight="bold" className="tool-caret" aria-hidden /> : <CaretRight size={14} weight="bold" className="tool-caret" aria-hidden />)}
+      </button>
+      {sub && showSub && (
+        <div className="subagent" aria-label={`Unteragent: ${sub.description}`}>
+          {sub.tools.length ? <ToolGroup entries={sub.tools} /> : <p className="quiet small">Startet …</p>}
+          {sub.text && !sub.done && <p className="subagent-text">{sub.text.slice(-400)}</p>}
+          {r && (
+            <details className="subagent-report">
+              <summary>Bericht des Unteragenten</summary>
+              <Markdown text={r.content} />
+            </details>
+          )}
+        </div>
+      )}
+      {open && r && <ToolDetails entry={entry} />}
+    </div>
+  );
+}
+
+function hasDetails(e: ToolEntry): boolean {
+  const r = e.result!;
+  if (e.call?.name === 'Todo') return false;
+  if (r.display) return true;
+  return !!r.content.trim();
+}
+
+export function ToolDetails({ entry }: { entry: ToolEntry }) {
+  const r = entry.result!;
+  const d = r.display;
+  if (!r.ok && !d) return <div className="tool-details"><p className="tool-out">{r.content}</p></div>;
+  switch (d?.type) {
+    case 'diff':
+      return (
+        <div className="tool-details">
+          <TrackChanges before={d.before} after={d.after} maxHeight={420} />
+          <button type="button" className="link small" onClick={() => app.openPreview(d.path)}>
+            {d.path} in der Vorschau öffnen
+          </button>
+        </div>
+      );
+    case 'files':
+      return (
+        <div className="tool-details">
+          {d.paths.length ? (
+            <ul className="tool-files">
+              {d.paths.slice(0, 200).map((p) => (
+                <li key={p}>
+                  <button type="button" className="link" onClick={() => app.openPreview(p)}>
+                    {p}
+                  </button>
+                </li>
+              ))}
+              {d.paths.length > 200 && <li className="quiet">… und {d.paths.length - 200} weitere</li>}
+            </ul>
+          ) : (
+            <p className="quiet">Keine Dateien.</p>
+          )}
+        </div>
+      );
+    case 'images':
+      return (
+        <div className="tool-details tool-images">
+          {d.images.map((src, i) => (
+            <img key={i} src={src} alt={`Bild ${i + 1}`} />
+          ))}
+        </div>
+      );
+    case 'code-run':
+      return (
+        <div className="tool-details">
+          <pre className="code">
+            <code>{d.code}</code>
+          </pre>
+          {(d.stdout.trim() || d.stderr.trim()) && (
+            <>
+              <p className="tool-label">Ausgabe</p>
+              <pre className="code code-out">
+                <code>
+                  {d.stdout.trimEnd()}
+                  {d.stderr.trim() ? `\n${d.stderr.trimEnd()}` : ''}
+                </code>
+              </pre>
+            </>
+          )}
+          {d.images?.length ? (
+            <div className="tool-images">
+              {d.images.map((src, i) => (
+                <img key={i} src={src} alt={`Diagramm ${i + 1}`} />
+              ))}
+            </div>
+          ) : null}
+        </div>
+      );
+    case 'search':
+      return (
+        <div className="tool-details">
+          <ol className="search-results">
+            {d.results.map((s, i) => (
+              <li key={i}>
+                <a href={s.url} target="_blank" rel="noopener noreferrer">
+                  {s.title || s.url}
+                </a>
+                <span className="quiet small">{s.url.replace(/^https?:\/\//, '').slice(0, 80)}</span>
+                <p>{s.snippet}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      );
+    case 'document':
+      return (
+        <div className="tool-details">
+          <p className="tool-out">{r.content}</p>
+          <button type="button" className="link small" onClick={() => app.openPreview(d.path)}>
+            {d.path} in der Vorschau öffnen
+          </button>
+        </div>
+      );
+    case 'text':
+      return (
+        <div className="tool-details">
+          <p className="tool-out">{d.text}</p>
+        </div>
+      );
+    default:
+      return (
+        <div className="tool-details">
+          <p className="tool-out">{r.content.length > 6000 ? `${r.content.slice(0, 6000)}\n…` : r.content}</p>
+        </div>
+      );
+  }
+}

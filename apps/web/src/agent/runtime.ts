@@ -1,0 +1,675 @@
+/**
+ * Laufzeit des Agenten im Web Worker: hält Dateisystem, Dienste, Skills, Gedächtnis und
+ * die aktuelle Sitzung. Abhängigkeiten werden hineingereicht (testbar ohne Browser).
+ */
+import {
+  Agent,
+  AgentBusyError,
+  type AgentContextOptions,
+  type AgentEvent,
+  type CheckpointEntry,
+  type CheckpointStore,
+  type DocumentService,
+  GatewayMemoryStore,
+  gatewaySkillSource,
+  type HostCallbacks,
+  InMemoryMemoryStore,
+  type MemoryStore,
+  newSessionState,
+  type PermissionMode,
+  type PythonService,
+  type Services,
+  type SessionState,
+  type ShellService,
+  SkillRegistry,
+  type SkillSource,
+  type Tool,
+  Workspace,
+  workspaceSkillSource,
+} from '@bh/agent-core';
+import { DEFAULT_IGNORE, extname, type FileStat, type FileSystem, isTempOfficeFile, MemoryFs, MountFs } from '@bh/fs';
+import { type ContentPart, type GatewayClient, type GatewayConfig, type ModelClient, type ModelProfile, OpenAIClient, profileFor, type Skill } from '@bh/model-client';
+import { createDefaultTools, createMcpTools, makeExtractor, SemanticIndex } from '@bh/tools';
+import { createDemoFs, DEMO_FOLDER_NAME } from './demo';
+import type {
+  FileChange,
+  FolderKind,
+  IndexProgressInfo,
+  InitArgs,
+  InitResult,
+  MountedFolder,
+  PreviewData,
+  RuntimeSettings,
+  SessionMeta,
+  SessionSnapshot,
+  ToolEntry,
+  UploadedFile,
+  WorkerEvent,
+} from './protocol';
+import { IdbTextCache } from './stores/text-cache';
+import type { KV } from './stores/kv';
+import type { SessionStore } from './stores/sessions';
+import { IdbVectorStore } from './stores/vector-store';
+import { applyToolEvent, pruneTools, type ToolMap } from './tool-entries';
+
+export interface RuntimeDeps {
+  gateway: GatewayClient;
+  sessions: SessionStore;
+  textCacheKV: KV;
+  vectorsKV: KV;
+  checkpoints(sessionId: string): CheckpointStore & { destroy?(): Promise<void> };
+  documents?: DocumentService;
+  python?: PythonService & { warmup?(): Promise<void> };
+  shell?: ShellService;
+  /** Modell-Client erzeugen (Standard: OpenAIClient gegen /v1 des Gateways) */
+  modelFactory?(id: string, profile: ModelProfile): ModelClient;
+  /** Ordner aus einem Handle (Standard: BrowserFs) */
+  fsFromHandle?(handle: FileSystemDirectoryHandle): Promise<FileSystem>;
+  host: HostCallbacks;
+  emit(e: WorkerEvent): void;
+  /** Gedächtnis (Standard: Gateway, Rückfall Arbeitsspeicher) */
+  memory?: MemoryStore;
+}
+
+const UI_HIDDEN = new Set([...DEFAULT_IGNORE].filter((n) => n !== '.papierkorb' && n !== '.harness'));
+const TEXT_PREVIEW_MAX = 2 * 1024 * 1024;
+const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']);
+
+function mimeOf(path: string): string {
+  const e = extname(path);
+  if (e === 'jpg') return 'image/jpeg';
+  if (e === 'svg') return 'image/svg+xml';
+  return `image/${e || 'png'}`;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function looksBinary(bytes: Uint8Array): boolean {
+  return bytes.subarray(0, 8000).includes(0);
+}
+
+function decodeText(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, '');
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Mutierbare Skill-Quelle für persönliche Skills */
+class PersonalSkills implements SkillSource {
+  skills: Skill[] = [];
+  async list() {
+    return this.skills.map(({ name, description }) => ({ name, description, source: 'personal' as const }));
+  }
+  async load(name: string) {
+    return this.skills.find((s) => s.name === name) ?? null;
+  }
+}
+
+export class AgentRuntime {
+  config!: GatewayConfig;
+  settings!: RuntimeSettings;
+  readonly mount = new MountFs();
+  private folders: MountedFolder[] = [];
+  private services: Services = {};
+  private skills = new SkillRegistry();
+  private personal = new PersonalSkills();
+  private memory: MemoryStore;
+  private tools: Tool[] = [];
+  private agent!: Agent;
+  private toolMap: ToolMap = {};
+  private sessionFolders: SessionSnapshot['folders'] = [];
+  private hostAbort: AbortController | null = null;
+  private indexing: AbortController | null = null;
+  private pdfOk = true;
+
+  constructor(private deps: RuntimeDeps) {
+    this.memory = deps.memory ?? new GatewayMemoryStore(deps.gateway);
+  }
+
+  // ───────────────────────── Start ─────────────────────────
+
+  async init(args: InitArgs): Promise<InitResult> {
+    this.config = args.config;
+    this.settings = args.settings;
+    const warnings: string[] = [];
+    const f = this.config.features;
+    this.services = {
+      documents: this.deps.documents,
+      python: this.deps.python,
+      shell: this.deps.shell,
+      gateway: this.deps.gateway,
+      textCache: new IdbTextCache(this.deps.textCacheKV, { scope: () => this.workspaceKey() }),
+      vectors: f.embeddings ? new IdbVectorStore(this.deps.vectorsKV, () => this.workspaceKey()) : undefined,
+    };
+    this.personal.skills = this.settings.personalSkills;
+    this.skills = new SkillRegistry([gatewaySkillSource(this.deps.gateway, this.config.skills), workspaceSkillSource(this.mount), this.personal]);
+    this.tools = createDefaultTools({
+      webSearch: f.webSearch,
+      webFetch: f.webFetch,
+      knowledge: f.knowledge,
+      semanticSearch: f.embeddings,
+      memory: true,
+      skills: true,
+    });
+    if (f.mcp && this.config.mcpServers.length) {
+      try {
+        this.tools.push(...(await createMcpTools(this.deps.gateway, this.config.mcpServers)));
+      } catch {
+        warnings.push('Die Werkzeuge der angebundenen Systeme (MCP) konnten nicht geladen werden.');
+      }
+    }
+    if (args.demo) await this.mountFolder({ id: 'demo', name: DEMO_FOLDER_NAME, kind: 'demo' });
+    await this.skills.refresh();
+    this.createAgent();
+    return {
+      session: this.snapshot(),
+      sessions: await this.deps.sessions.list(),
+      folders: this.folders,
+      skills: this.skills.list(),
+      warnings,
+    };
+  }
+
+  private emit(e: WorkerEvent): void {
+    this.deps.emit(e);
+  }
+
+  private workspaceKey(): string {
+    return this.folders
+      .map((f) => f.id)
+      .sort()
+      .join('+');
+  }
+
+  private modelIdOrDefault(id?: string): string {
+    const ids = new Set(this.config.models.map((m) => m.id));
+    if (id && ids.has(id)) return id;
+    if (this.settings.modelId && ids.has(this.settings.modelId)) return this.settings.modelId;
+    return this.config.defaultModel;
+  }
+
+  private modelFor(id: string): { model: ModelClient; profile: ModelProfile } {
+    const entry = this.config.models.find((m) => m.id === id);
+    const profile = entry?.profile ? { ...profileFor(id), ...entry.profile, id } : profileFor(id);
+    const model = this.deps.modelFactory
+      ? this.deps.modelFactory(id, profile)
+      : new OpenAIClient({ baseUrl: '/v1', model: id, profile, credentials: 'include' });
+    return { model, profile };
+  }
+
+  private contextOptions(): AgentContextOptions {
+    const u = this.config.user;
+    return {
+      company: this.config.instructions.company,
+      department: this.config.instructions.department,
+      personal: this.settings.personalInstructions,
+      user: { name: u.name, department: u.department },
+      outputStyle: this.settings.outputStyle,
+      knowledgeBases: this.settings.knowledgeBases,
+    };
+  }
+
+  private createAgent(state?: SessionState): void {
+    const modelId = this.modelIdOrDefault(state?.modelId);
+    const st = state ?? newSessionState(modelId, this.settings.defaultMode);
+    st.modelId = modelId;
+    const workspace = new Workspace(this.mount, this.deps.checkpoints(st.id), { onChange: (paths) => this.emit({ type: 'files_changed', paths }) });
+    const { model, profile } = this.modelFor(modelId);
+    const small = this.config.smallModel && this.config.smallModel !== modelId ? this.modelFor(this.config.smallModel) : undefined;
+    this.agent = new Agent({
+      model,
+      profile,
+      smallModel: small,
+      fs: this.mount,
+      workspace,
+      tools: this.tools,
+      services: this.services,
+      host: this.hostWithAbort(),
+      policies: this.config.policies,
+      context: this.contextOptions(),
+      skills: this.skills,
+      memory: this.memory,
+      state: st,
+      onEvent: (e) => this.onAgentEvent(e),
+    });
+    this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
+  }
+
+  /** Rückfragen werden beim Abbrechen zurückgezogen (die Oberfläche schließt sie). */
+  private hostWithAbort(): HostCallbacks {
+    const signal = () => this.hostAbort?.signal;
+    const h = this.deps.host;
+    return {
+      requestPermission: (req) => {
+        const s = signal();
+        if (!s) return h.requestPermission(req);
+        return Promise.race([
+          h.requestPermission(req),
+          new Promise<never>((_, reject) => s.addEventListener('abort', () => reject(new DOMException('Abgebrochen', 'AbortError')), { once: true })),
+        ]);
+      },
+      askUser: (questions, sig) => h.askUser(questions, sig),
+      approvePlan: (plan, sig) => h.approvePlan(plan, sig),
+    };
+  }
+
+  private onAgentEvent(e: AgentEvent): void {
+    this.toolMap = applyToolEvent(this.toolMap, e);
+    this.emit({ type: 'agent', event: e });
+    if (e.type === 'tool_end') {
+      const name = this.toolMap[e.id]?.call?.name;
+      if (name) void this.deps.gateway.track({ type: 'tool', tool: name.startsWith('mcp__') ? 'mcp' : name, ok: e.result.ok, durationMs: e.result.durationMs });
+    }
+    if (e.type === 'files_changed') this.emit({ type: 'files_changed', paths: e.paths });
+    if (e.type === 'compaction') this.emit({ type: 'session', session: this.snapshot() });
+    if (e.type === 'mode') void this.save();
+  }
+
+  snapshot(): SessionSnapshot {
+    return {
+      state: this.agent.state,
+      tools: this.toolMap,
+      folders: this.sessionFolders,
+      contextWindow: this.agent.profile.contextWindow,
+      running: this.agent.running,
+    };
+  }
+
+  private async save(): Promise<void> {
+    if (!this.agent.state.messages.length) return;
+    try {
+      const sessions = await this.deps.sessions.save({ state: this.agent.state, tools: this.toolMap, folders: this.sessionFolders });
+      this.emit({ type: 'sessions', sessions });
+    } catch (e) {
+      this.emit({ type: 'warning', message: `Die Sitzung konnte nicht gespeichert werden: ${(e as Error).message}` });
+    }
+  }
+
+  private ensureIdle(): void {
+    if (this.agent?.running) throw new AgentBusyError();
+  }
+
+  // ───────────────────────── Einstellungen ─────────────────────────
+
+  async configure(s: Partial<RuntimeSettings>): Promise<{ skills: import('@bh/model-client').SkillInfo[] }> {
+    const prevModel = this.settings.modelId;
+    this.settings = { ...this.settings, ...s };
+    if (s.personalSkills) {
+      this.personal.skills = s.personalSkills;
+      await this.skills.refresh();
+      this.emit({ type: 'skills', skills: this.skills.list() });
+    }
+    this.agent.updateContext(this.contextOptions());
+    if (s.modelId !== undefined && s.modelId !== prevModel && !this.agent.running) this.setModel(s.modelId);
+    return { skills: this.skills.list() };
+  }
+
+  setMode(mode: PermissionMode): void {
+    this.agent.setMode(mode);
+  }
+
+  setModel(modelId: string): void {
+    const id = this.modelIdOrDefault(modelId);
+    const { model, profile } = this.modelFor(id);
+    this.agent.setModel(model, profile);
+    this.settings.modelId = id;
+    this.emit({ type: 'session', session: this.snapshot() });
+  }
+
+  // ───────────────────────── Ordner ─────────────────────────
+
+  async mountFolder(arg: { id: string; name: string; kind: FolderKind; handle?: FileSystemDirectoryHandle; files?: UploadedFile[] }): Promise<MountedFolder[]> {
+    this.ensureIdle();
+    if (this.folders.some((f) => f.id === arg.id)) return this.folders;
+    let fs: FileSystem;
+    if (arg.kind === 'native') {
+      if (!arg.handle) throw new Error('Ordner-Handle fehlt.');
+      if (this.deps.fsFromHandle) fs = await this.deps.fsFromHandle(arg.handle);
+      else {
+        const { BrowserFs } = await import('@bh/fs/browser');
+        if (!(await BrowserFs.ensurePermission(arg.handle, 'readwrite', false))) {
+          throw new Error(`Für „${arg.name}“ fehlt die Berechtigung. Bitte den Zugriff erneut erlauben.`);
+        }
+        fs = new BrowserFs(arg.handle);
+      }
+    } else if (arg.kind === 'upload') {
+      const files: Record<string, Uint8Array> = {};
+      for (const f of arg.files ?? []) files[f.path] = new Uint8Array(f.data);
+      fs = new MemoryFs(arg.name, files);
+    } else {
+      fs = await createDemoFs(this.deps.documents);
+    }
+    const name = this.mount.mount(fs, arg.name);
+    this.folders = [...this.folders, { id: arg.id, name, kind: arg.kind, readOnly: false }];
+    this.afterMountChange();
+    return this.folders;
+  }
+
+  unmountFolder(id: string): MountedFolder[] {
+    this.ensureIdle();
+    const f = this.folders.find((x) => x.id === id);
+    if (!f) return this.folders;
+    this.mount.unmount(f.name);
+    this.folders = this.folders.filter((x) => x.id !== id);
+    this.afterMountChange();
+    return this.folders;
+  }
+
+  private afterMountChange(): void {
+    this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
+    this.emit({ type: 'folders', folders: this.folders });
+    void this.skills.refresh().then((skills) => this.emit({ type: 'skills', skills }));
+  }
+
+  async listDir(path: string): Promise<FileStat[]> {
+    if (!this.folders.length) return [];
+    const all = await this.mount.list(path);
+    return all.filter((f) => !UI_HIDDEN.has(f.name) && !isTempOfficeFile(f.name));
+  }
+
+  async listFiles(limit = 20_000): Promise<{ paths: string[]; truncated: boolean }> {
+    if (!this.folders.length) return { paths: [], truncated: false };
+    const paths: string[] = [];
+    for await (const f of this.mount.walk('', { limit: limit + 1 })) {
+      if (isTempOfficeFile(f.name)) continue;
+      paths.push(f.path);
+    }
+    return { paths: paths.slice(0, limit), truncated: paths.length > limit };
+  }
+
+  // ───────────────────────── Gespräch ─────────────────────────
+
+  async send(input: string | ContentPart[]): Promise<void> {
+    this.ensureIdle();
+    this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
+    this.hostAbort = new AbortController();
+    void this.deps.gateway.track({ type: 'message' });
+    try {
+      await this.agent.send(input);
+    } finally {
+      this.hostAbort = null;
+      await this.save();
+      this.emit({ type: 'session', session: this.snapshot() });
+    }
+  }
+
+  abort(): void {
+    this.agent.abort();
+    this.hostAbort?.abort();
+    this.indexing?.abort();
+  }
+
+  async newSession(mode?: PermissionMode): Promise<SessionSnapshot> {
+    this.ensureIdle();
+    this.toolMap = {};
+    this.createAgent(newSessionState(this.modelIdOrDefault(), mode ?? this.settings.defaultMode));
+    const snap = this.snapshot();
+    this.emit({ type: 'session', session: snap });
+    return snap;
+  }
+
+  async loadSession(id: string): Promise<SessionSnapshot> {
+    this.ensureIdle();
+    const rec = await this.deps.sessions.get(id);
+    if (!rec) throw new Error('Diese Sitzung gibt es nicht mehr.');
+    this.toolMap = rec.tools ?? {};
+    this.createAgent(rec.state);
+    this.sessionFolders = rec.folders ?? [];
+    const snap = this.snapshot();
+    this.emit({ type: 'session', session: snap });
+    return snap;
+  }
+
+  async deleteSession(id: string): Promise<SessionMeta[]> {
+    if (id === this.agent.state.id) {
+      this.ensureIdle();
+      await this.newSession();
+    }
+    const list = await this.deps.sessions.delete(id);
+    await this.deps.checkpoints(id).destroy?.().catch(() => undefined);
+    this.emit({ type: 'sessions', sessions: list });
+    return list;
+  }
+
+  async renameSession(id: string, title: string): Promise<SessionMeta[]> {
+    const t = title.trim().slice(0, 120) || 'Ohne Titel';
+    if (id === this.agent.state.id) this.agent.state.title = t;
+    const list = await this.deps.sessions.rename(id, t);
+    this.emit({ type: 'sessions', sessions: list });
+    if (id === this.agent.state.id) this.emit({ type: 'session', session: this.snapshot() });
+    return list;
+  }
+
+  listSessions(): Promise<SessionMeta[]> {
+    return this.deps.sessions.list();
+  }
+
+  // ───────────────────────── Zurückspulen ─────────────────────────
+
+  async rewindPreview(turn: number): Promise<{ paths: string[]; conversationExact: boolean }> {
+    const entries = await this.agent.workspace.changesSince(turn);
+    const paths = new Set<string>();
+    for (const e of entries) {
+      if (e.kind === 'content') paths.add(e.path);
+      else {
+        paths.add(e.from);
+        if (!e.to.startsWith(this.agent.workspace.trashDir) && !e.to.includes(`/${this.agent.workspace.trashDir}/`)) paths.add(e.to);
+      }
+    }
+    const t = this.agent.state.turns.find((x) => x.turn === turn);
+    return { paths: [...paths].sort(), conversationExact: !!t && t.index >= 0 };
+  }
+
+  async rewind(turn: number, files: boolean, conversation: boolean): Promise<{ restored: string[]; warnings: string[]; session: SessionSnapshot }> {
+    this.ensureIdle();
+    const r = await this.agent.rewind(turn, { files, conversation });
+    if (conversation) {
+      const ids: string[] = [];
+      for (const m of this.agent.state.messages) for (const c of m.tool_calls ?? []) ids.push(c.id);
+      this.toolMap = pruneTools(this.toolMap, ids);
+    }
+    if (this.agent.state.messages.length) await this.save();
+    else {
+      const list = await this.deps.sessions.delete(this.agent.state.id);
+      this.emit({ type: 'sessions', sessions: list });
+    }
+    const session = this.snapshot();
+    this.emit({ type: 'session', session });
+    if (r.restored.length) this.emit({ type: 'files_changed', paths: r.restored });
+    return { ...r, session };
+  }
+
+  async compact(instructions?: string): Promise<SessionSnapshot> {
+    this.ensureIdle();
+    if (this.agent.state.messages.length < 2) throw new Error('Es gibt noch nichts zusammenzufassen.');
+    await this.agent.compact(instructions);
+    await this.save();
+    const s = this.snapshot();
+    this.emit({ type: 'session', session: s });
+    return s;
+  }
+
+  /** Änderungen dieser Sitzung: Ursprungszustand (aus den Sicherungen) gegen den aktuellen Stand */
+  async sessionChanges(): Promise<FileChange[]> {
+    const ws = this.agent.workspace;
+    const entries = (await ws.changesSince(0)).sort((a, b) => a.time - b.time);
+    const first = new Map<string, Extract<CheckpointEntry, { kind: 'content' }>>();
+    const out: FileChange[] = [];
+    const trash = ws.trashDir;
+    const isTrash = (p: string) => p === trash || p.startsWith(`${trash}/`) || p.includes(`/${trash}/`);
+    for (const e of entries) {
+      if (e.kind === 'content') {
+        if (!first.has(e.path)) first.set(e.path, e);
+      } else if (isTrash(e.to)) {
+        out.push({ path: e.from, change: 'deleted', to: e.to });
+      } else {
+        out.push({ path: e.from, change: 'moved', to: e.to });
+      }
+    }
+    for (const [path, e] of first) {
+      try {
+        const st = await this.mount.stat(path).catch(() => null);
+        const cur = st?.kind === 'file' ? await this.mount.readFile(path) : null;
+        let orig: Uint8Array | null = null;
+        if (e.existed) {
+          if (!e.backedUp) {
+            out.push({ path, change: cur ? 'modified' : 'deleted', noBackup: true, binary: true });
+            continue;
+          }
+          orig = await ws.store.get(e.id);
+        }
+        if (!orig && !cur) continue;
+        if (orig && cur && sameBytes(orig, cur)) continue;
+        const change: FileChange['change'] = !orig ? 'created' : !cur ? 'deleted' : 'modified';
+        const binary = [orig, cur].some((b) => b && (looksBinary(b) || b.length > TEXT_PREVIEW_MAX));
+        out.push({
+          path,
+          change,
+          binary,
+          before: !binary && orig ? decodeText(orig) : undefined,
+          after: !binary && cur ? decodeText(cur) : undefined,
+        });
+      } catch (err) {
+        out.push({ path, change: 'modified', binary: true, noBackup: true });
+        void err;
+      }
+    }
+    return out.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  // ───────────────────────── Dateien ansehen ─────────────────────────
+
+  async preview(path: string): Promise<PreviewData> {
+    const st = await this.mount.stat(path).catch(() => null);
+    if (!st || st.kind !== 'file') return { kind: 'missing', path };
+    const size = st.size;
+    const ext = extname(path);
+    const docs = this.deps.documents;
+    if (IMAGE_EXT.has(ext)) {
+      if (size > 25 * 1024 * 1024) return { kind: 'binary', path, size, message: 'Das Bild ist zu groß für die Vorschau.' };
+      const bytes = await this.mount.readFile(path);
+      return { kind: 'image', path, size, dataUrl: `data:${mimeOf(path)};base64,${toBase64(bytes)}` };
+    }
+    const bytes = await this.mount.readFile(path);
+    const kind = docs ? docs.detect(path, bytes.subarray(0, 4096)) : looksBinary(bytes) ? 'binary' : 'text';
+    if (kind === 'text') {
+      const truncated = bytes.length > TEXT_PREVIEW_MAX;
+      const text = decodeText(truncated ? bytes.subarray(0, TEXT_PREVIEW_MAX) : bytes);
+      if (ext === 'md' || ext === 'markdown') return { kind: 'markdown', path, size, text };
+      if (ext === 'html' || ext === 'htm') return { kind: 'html', path, size, html: text };
+      return { kind: 'text', path, size, text, language: ext, truncated };
+    }
+    if (!docs) return { kind: 'binary', path, size, message: 'Für diese Datei gibt es keine Vorschau.' };
+    if (kind === 'pdf') {
+      const doc = await docs.extract(bytes, path, { pages: [1, 5], maxChars: 200_000 });
+      const pageCount = doc.pageCount ?? doc.pages?.length ?? 1;
+      let pages: { page: number; dataUrl: string }[] = [];
+      if (this.pdfOk && docs.renderPdfPages) {
+        try {
+          pages = await docs.renderPdfPages(bytes, Array.from({ length: Math.min(5, pageCount) }, (_, i) => i + 1), 1.4);
+        } catch {
+          this.pdfOk = false;
+        }
+      }
+      return { kind: 'pdf', path, size, pages, pageCount, text: doc.text };
+    }
+    if (kind === 'image') {
+      return { kind: 'image', path, size, dataUrl: `data:${mimeOf(path)};base64,${toBase64(bytes)}` };
+    }
+    if (kind === 'binary') return { kind: 'binary', path, size, message: 'Diese Datei ist kein Text und kein bekanntes Dokument.' };
+    const doc = await docs.extract(bytes, path, { maxChars: 300_000 });
+    return { kind: 'document', path, size, format: kind, markdown: doc.text, sheets: doc.sheets, warnings: doc.warnings };
+  }
+
+  async extractText(path: string): Promise<{ text: string; kind: string }> {
+    const bytes = await this.mount.readFile(path);
+    const docs = this.deps.documents;
+    const kind = docs ? docs.detect(path, bytes.subarray(0, 4096)) : looksBinary(bytes) ? 'binary' : 'text';
+    if (kind === 'text') return { text: decodeText(bytes), kind };
+    if (kind === 'image') {
+      if (!this.config.features.ocr) throw new Error('Für Bilder ist auf diesem Server keine Texterkennung eingerichtet.');
+      const r = await this.deps.gateway.ocr(toBase64(bytes), mimeOf(path));
+      return { text: r.text, kind };
+    }
+    if (!docs || kind === 'binary') throw new Error('Aus dieser Datei lässt sich kein Text gewinnen.');
+    const doc = await docs.extract(bytes, path, { maxChars: 400_000 });
+    if (doc.needsOcr && !doc.text.trim()) throw new Error('Das Dokument enthält keinen Text (vermutlich ein Scan).');
+    return { text: doc.text, kind };
+  }
+
+  async readFile(path: string): Promise<Uint8Array> {
+    return this.mount.readFile(path);
+  }
+
+  // ───────────────────────── Suchindex ─────────────────────────
+
+  async buildIndex(): Promise<{ indexed: number; pending: number; removed: number }> {
+    if (!this.config.features.embeddings || !this.services.vectors) throw new Error('Die Inhaltssuche ist auf diesem Server nicht eingerichtet (kein Embedding-Modell).');
+    if (!this.folders.length) throw new Error('Gib zuerst einen Ordner frei.');
+    if (this.indexing) throw new Error('Der Index wird bereits aufgebaut.');
+    const ctl = new AbortController();
+    this.indexing = ctl;
+    const services = this.services as Services & { gateway: GatewayClient };
+    const index = new SemanticIndex(this.mount, services, makeExtractor({ fs: this.mount, services }));
+    let last = 0;
+    const progress = (p: IndexProgressInfo) => this.emit({ type: 'index', progress: p });
+    try {
+      const result = await index.update({
+        signal: ctl.signal,
+        onProgress: (p) => {
+          const now = Date.now();
+          if (now - last < 150 && p.done < p.total) return;
+          last = now;
+          progress({ done: p.done, total: p.total, current: p.current });
+        },
+      });
+      progress({ done: result.indexed, total: result.indexed + result.pending, finished: true, result });
+      return result;
+    } catch (e) {
+      progress({ done: 0, total: 0, finished: true, error: ctl.signal.aborted ? 'Abgebrochen.' : (e as Error).message });
+      throw e;
+    } finally {
+      this.indexing = null;
+    }
+  }
+
+  // ───────────────────────── Gedächtnis ─────────────────────────
+
+  async memoryList() {
+    return this.memory.list();
+  }
+
+  async memorySave(e: { name: string; description: string; content: string }) {
+    await this.memory.save(e);
+    return this.memory.list();
+  }
+
+  async memoryDelete(name: string) {
+    await this.memory.delete(name);
+    return this.memory.list();
+  }
+
+  /** Für Tests: aktueller Agent */
+  get current(): Agent {
+    return this.agent;
+  }
+
+  /** Für Tests */
+  get toolEntries(): Record<string, ToolEntry> {
+    return this.toolMap;
+  }
+}
+
+export { InMemoryMemoryStore };

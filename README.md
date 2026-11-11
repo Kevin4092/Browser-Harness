@@ -1,11 +1,61 @@
 # Browser Harness
 
 Ein KI-Agent im Browser für die ganze Firma: Mitarbeiter öffnen eine interne Webseite,
-geben einen Ordner auf ihrem Rechner frei und arbeiten mit dem firmeneigenen Modell an
-ihren Dateien — ohne Installation.
+geben einen Ordner auf ihrem Rechner frei und arbeiten mit dem firmeneigenen Modell
+(geplant: Qwen 4) an ihren Dateien — **ohne Installation**. Dazu kommen geteilte
+Wissenssammlungen und ein Office-Add-in für Word, Excel, PowerPoint und Outlook.
 
-Technische Grundlage ist die File System Access API von Chrome/Edge, der Agent-Kern
-läuft im Browser, ein schlankes Gateway auf dem Firmenserver übernimmt Anmeldung,
-Modellzugang und Serverwerkzeuge (Websuche, OCR, Embeddings).
+Konzept: [PLAN.md](PLAN.md) · Gestaltung: [DESIGN.md](DESIGN.md) · Betrieb: [deploy/BETRIEB.md](deploy/BETRIEB.md)
 
-**Stand:** Konzeptphase, noch kein Code. Der vollständige Plan steht in [PLAN.md](PLAN.md).
+## Schnellstart (Entwicklung, ohne GPU)
+
+```bash
+npm install
+npm run dev:gateway      # Gateway auf http://localhost:8787 (Entwicklungs-Anmeldung, Testmodell)
+npm run dev:web          # Web-App auf http://localhost:5180
+```
+
+Dann <http://localhost:5180/?demo=1> öffnen — das bindet einen Beispielordner ein.
+Ohne echtes Modell antwortet das **Testmodell** im Gateway regelbasiert und löst echte
+Werkzeugaufrufe aus, z. B.: „liste die Dateien“, „lies notiz.txt“,
+„ersetze "Dienstag" durch "Mittwoch" in notiz.txt“, „python: print(1+1)“,
+„shell: ls -la“, „plane Umzug: A, B und C“, `/plan` und danach eine Aufgabe.
+
+Ein echtes Modell (vLLM/SGLang mit OpenAI-API) wird in `apps/gateway/config.json`
+eingetragen (Vorlage: `apps/gateway/config.example.json`).
+
+## Was drin ist
+
+| Teil | Ordner | Inhalt |
+|---|---|---|
+| Dateisystem | `packages/fs` | File System Access API (`BrowserFs`), mehrere Arbeitsordner (`MountFs`), Speicher- und Node-Variante, Glob |
+| Modell-Client | `packages/model-client` | OpenAI-kompatibel mit Streaming, Tool-Calls, Qwen-Denkmodus, Wiederholung, Warteschlange; Gateway-Vertrag |
+| Agent-Kern | `packages/agent-core` | Agent-Schleife, Berechtigungsmodi und Richtlinien, Checkpoints/Zurückspulen, Papierkorb, Unteragenten, Planmodus, Kontext-Komprimierung, Skills, Gedächtnis, Slash-Befehle |
+| Werkzeuge | `packages/tools` | Read, Write, Edit, MultiEdit, List, Glob, Grep (auch in PDF/Word/Excel), Move, Mkdir, Delete, CreateDocument, PDF-Formulare, Python, Shell, Todo, Ask, Task, ExitPlanMode, Skill, Memory, WebSearch, WebFetch, SemanticSearch, Knowledge*, MCP |
+| Dokumente | `packages/documents` | PDF, DOCX, XLSX/XLS/ODS/CSV, PPTX, ODT, E-Mail (eml/msg), Bilder; Erzeugen von DOCX/PDF/XLSX/PPTX |
+| Sandbox | `packages/sandbox` | Python (Pyodide, Web Worker) und simulierte Bash (just-bash) auf dem freigegebenen Ordner |
+| Gateway | `apps/gateway` | Anmeldung (OIDC), Modell-Proxy mit Warteschlange und Kontingenten, Testmodell, Websuche, Webabruf mit SSRF-Schutz, OCR, Embeddings, Konvertierung, MCP-Proxy, Wissenssammlungen (FTS5 + Embeddings), Admin-Statistik |
+| Web-App | `apps/web` | Hauptoberfläche (PWA), Agent im Web Worker, Rückfragen mit Vorschau, Wissen, Einstellungen, Verwaltung |
+| Office-Add-in | `apps/office-addin` | Task Pane für Word/Excel/PowerPoint, Outlook-Add-in (nur Entwürfe, nie selbst senden) |
+| Evaluationen | `evals` | 16 Büroaufgaben mit Musterlösungen zum Vergleich von Modellen |
+| Betrieb | `deploy` | Dockerfile, Compose (Gateway, SearXNG, Caddy, vLLM-Beispiel), Browser-Gruppenrichtlinien, Betriebshandbuch |
+
+## Befehle
+
+```bash
+npm test                  # alle Tests (Vitest)
+npm run typecheck         # TypeScript
+npm run build             # Web-App und Office-Add-in bauen
+npm run evals -- --reference                          # Bewertungsgerüst mit Musterlösungen prüfen
+npm run evals -- --base-url http://gpu:8000 --model qwen4   # Modell messen
+```
+
+## Grenzen
+
+- Schreibzugriff auf lokale Ordner nur in Chromium-Browsern (Edge, Chrome); Firefox/Safari
+  im eingeschränkten Upload-Modus.
+- Keine echten Programme (kein git, npm, Systembefehle) — Python und Shell laufen simuliert
+  im Browser.
+- Das Office-Add-in ist gegen eine Office-Attrappe getestet, nicht in echtem Office.
+- Docker-Image, Pyodide-Offline-Download und LibreOffice-Konvertierung sind geschrieben,
+  aber noch nicht real durchgespielt.

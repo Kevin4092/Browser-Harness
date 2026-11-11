@@ -1,0 +1,140 @@
+/**
+ * Werkzeugzeilen in Klartext: Verb + Objekt („Liest **Angebot.xlsx**“).
+ * Rein funktional; die Icons wählt die Oberfläche anhand von `icon`.
+ */
+import type { ToolEntry } from '../agent/protocol';
+
+export type ToolIcon =
+  | 'read' | 'list' | 'find' | 'search' | 'edit' | 'write' | 'move' | 'mkdir' | 'delete' | 'document' | 'form'
+  | 'python' | 'shell' | 'todo' | 'ask' | 'task' | 'plan' | 'skill' | 'memory' | 'web' | 'fetch' | 'knowledge' | 'mcp' | 'other';
+
+export interface ToolDescription {
+  icon: ToolIcon;
+  verb: string;
+  object?: string;
+  suffix?: string;
+}
+
+const base = (p: unknown): string => {
+  const s = String(p ?? '').replace(/\\/g, '/');
+  const parts = s.split('/').filter(Boolean);
+  return parts[parts.length - 1] ?? s;
+};
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function describeTool(entry: ToolEntry): ToolDescription {
+  const call = entry.call;
+  const name = call?.name ?? 'Werkzeug';
+  const i = (call?.input ?? {}) as Record<string, unknown>;
+  const r = entry.result;
+  const filesFound = r?.display?.type === 'files' ? r.display.paths.length : undefined;
+
+  switch (name) {
+    case 'Read':
+      return { icon: 'read', verb: 'Liest', object: base(i.path), suffix: i.pages ? `Seiten ${str(i.pages)}` : i.sheet ? `Blatt ${str(i.sheet)}` : undefined };
+    case 'List':
+      return i.path ? { icon: 'list', verb: 'Sieht sich den Ordner', object: str(i.path), suffix: 'an' } : { icon: 'list', verb: 'Sieht sich den Arbeitsordner an' };
+    case 'Glob':
+      return { icon: 'find', verb: 'Sucht Dateien nach dem Muster', object: str(i.pattern), suffix: filesFound !== undefined ? `${plural(filesFound, 'Treffer', 'Treffer')}` : undefined };
+    case 'Grep':
+      return { icon: 'search', verb: 'Sucht nach', object: str(i.pattern), suffix: filesFound !== undefined ? `in ${plural(filesFound, 'Datei', 'Dateien')} gefunden` : i.path ? `in ${str(i.path)}` : undefined };
+    case 'SemanticSearch':
+      return { icon: 'search', verb: 'Durchsucht die Inhalte nach', object: str(i.query) };
+    case 'Edit':
+      return { icon: 'edit', verb: 'Ändert', object: base(i.path) };
+    case 'MultiEdit':
+      return { icon: 'edit', verb: 'Ändert', object: base(i.path), suffix: Array.isArray(i.edits) ? `an ${plural(i.edits.length, 'Stelle', 'Stellen')}` : undefined };
+    case 'Write': {
+      const created = r?.display?.type === 'diff' && !r.display.before;
+      return { icon: 'write', verb: created ? 'Legt' : 'Schreibt', object: base(i.path), suffix: created ? 'an' : undefined };
+    }
+    case 'Move':
+      return { icon: 'move', verb: 'Verschiebt', object: base(i.from), suffix: `nach ${str(i.to)}` };
+    case 'Mkdir':
+      return { icon: 'mkdir', verb: 'Legt den Ordner', object: str(i.path), suffix: 'an' };
+    case 'Delete': {
+      const paths = Array.isArray(i.paths) ? i.paths : [];
+      return paths.length === 1
+        ? { icon: 'delete', verb: 'Verschiebt', object: base(paths[0]), suffix: 'in den Papierkorb' }
+        : { icon: 'delete', verb: 'Verschiebt', object: plural(paths.length, 'Eintrag', 'Einträge'), suffix: 'in den Papierkorb' };
+    }
+    case 'CreateDocument':
+      return { icon: 'document', verb: 'Erstellt', object: base(i.path) };
+    case 'PdfFormFields':
+      return { icon: 'form', verb: 'Liest die Formularfelder aus', object: base(i.path) };
+    case 'PdfFormFill':
+      return { icon: 'form', verb: 'Füllt das Formular', object: base(i.path), suffix: 'aus' };
+    case 'Python':
+      return str(i.description) ? { icon: 'python', verb: 'Python:', object: str(i.description) } : { icon: 'python', verb: 'Führt Python aus' };
+    case 'Shell':
+      return { icon: 'shell', verb: 'Befehl:', object: str(i.description) || str(i.command).slice(0, 60) || '…' };
+    case 'Todo':
+      return { icon: 'todo', verb: 'Aktualisiert die Aufgabenliste' };
+    case 'Ask':
+      return { icon: 'ask', verb: 'Fragt nach' };
+    case 'Task':
+      return { icon: 'task', verb: 'Unteragent', object: str(i.description) };
+    case 'ExitPlanMode':
+      return { icon: 'plan', verb: 'Legt einen Plan zur Freigabe vor' };
+    case 'Skill':
+      return { icon: 'skill', verb: 'Lädt den Skill', object: str(i.name) };
+    case 'Memory': {
+      const a = str(i.action);
+      const verb = a === 'save' ? 'Merkt sich' : a === 'delete' ? 'Vergisst' : a === 'view' ? 'Liest im Gedächtnis' : 'Sieht ins Gedächtnis';
+      return { icon: 'memory', verb, object: str(i.name) || undefined };
+    }
+    case 'WebSearch':
+      return { icon: 'web', verb: 'Sucht im Web nach', object: str(i.query) };
+    case 'WebFetch':
+      return { icon: 'fetch', verb: 'Ruft die Seite', object: str(i.url).replace(/^https?:\/\//, '').slice(0, 80), suffix: 'ab' };
+    case 'KnowledgeSearch':
+      return { icon: 'knowledge', verb: 'Durchsucht das Wissen nach', object: str(i.query) };
+    case 'KnowledgeRead':
+      return { icon: 'knowledge', verb: 'Liest im Wissen', object: str(i.entry) || str(i.base) };
+    case 'KnowledgeSave':
+      return { icon: 'knowledge', verb: 'Speichert', object: str(i.title), suffix: i.base ? `in ${str(i.base)}` : undefined };
+    default:
+      if (name.startsWith('mcp__')) return { icon: 'mcp', verb: call?.label ?? name.replace(/^mcp__/, '').replace(/__/g, ': ') };
+      return { icon: 'other', verb: call?.label ?? name, object: call?.title || undefined };
+  }
+}
+
+/** Mehrere erfolgreiche Lesezugriffe hintereinander werden zu einer Zeile gebündelt. */
+export type ToolRow = { kind: 'single'; entry: ToolEntry } | { kind: 'reads'; entries: ToolEntry[] };
+
+export function bundleReads(entries: ToolEntry[]): ToolRow[] {
+  const rows: ToolRow[] = [];
+  let run: ToolEntry[] = [];
+  const flush = () => {
+    if (run.length >= 2) rows.push({ kind: 'reads', entries: run });
+    else for (const e of run) rows.push({ kind: 'single', entry: e });
+    run = [];
+  };
+  for (const e of entries) {
+    const bundlable = e.call?.name === 'Read' && !!e.result?.ok;
+    if (bundlable) run.push(e);
+    else {
+      flush();
+      rows.push({ kind: 'single', entry: e });
+    }
+  }
+  flush();
+  return rows;
+}
+
+export function formatDuration(ms: number | undefined): string {
+  if (ms === undefined) return '';
+  if (ms < 1000) return `${Math.max(0.1, ms / 1000).toFixed(1).replace('.', ',')} s`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
+  const m = Math.floor(ms / 60_000);
+  const s = Math.round((ms % 60_000) / 1000);
+  return `${m} min ${s} s`;
+}
+
+export function formatTokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace('.', ',')} Tsd.`;
+  return `${(n / 1_000_000).toFixed(1).replace('.', ',')} Mio.`;
+}

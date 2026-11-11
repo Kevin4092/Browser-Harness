@@ -309,7 +309,8 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
   }
 
   // Planmodus: nur Lesewerkzeuge plus ExitPlanMode
-  const mutating = ['Write', 'Edit', 'Delete', 'Python', 'Shell', 'CreateDocument'].some(has);
+  // Python/Shell laufen im Planmodus schreibgeschützt und zählen nicht als ändernd
+  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument'].some(has);
   if (has('ExitPlanMode') && !mutating) {
     return withThink(
       { text: 'Ich habe mir die Aufgabe angesehen und lege dir einen Plan vor.', calls: [{ name: 'ExitPlanMode', args: { plan: genericPlan(userText) } }] },

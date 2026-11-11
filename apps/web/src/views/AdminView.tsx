@@ -1,0 +1,303 @@
+import type { PolicyRule } from '@bh/model-client';
+import { Plus, Trash } from '@phosphor-icons/react';
+import { useEffect, useState } from 'react';
+import { formatTokens } from '../state/tool-describe';
+import { useAsync } from '../ui/hooks';
+
+interface AdminStats {
+  range: { from: string; to: string };
+  hinweis?: string;
+  minGroupSize?: number;
+  totals: { requests: number; promptTokens: number; completionTokens: number; activeUsers: number };
+  byDay: { day: string; requests: number; promptTokens: number; completionTokens: number; activeUsers: number }[];
+  byDepartment: { department: string; requests: number; tokens: number; activeUsers: number }[];
+  byModel: { model: string; requests: number; promptTokens: number; completionTokens: number }[];
+  byTool: { tool: string; count: number; errors: number; avgMs: number }[];
+}
+
+interface AdminConfig {
+  instructions: { company?: string; departments: Record<string, string> };
+  policies: PolicyRule[];
+}
+
+async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: 'include',
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let data: any;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    data = text;
+  }
+  if (!res.ok) {
+    if (res.status === 403) throw new Error('Dafür sind Administratorrechte nötig.');
+    if (res.status === 404) throw new Error('Diese Verwaltungsfunktion gibt es auf dem Server noch nicht.');
+    throw new Error(data?.error?.message ?? data?.error ?? `Fehler ${res.status}`);
+  }
+  return data as T;
+}
+
+const fmtDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
+const n = (x: number) => x.toLocaleString('de-DE');
+
+export function AdminView() {
+  const stats = useAsync(() => api<AdminStats>('GET', '/api/admin/stats'), []);
+  return (
+    <main className="page admin" aria-labelledby="verwaltung-h">
+      <h1 id="verwaltung-h" className="page-title">
+        Verwaltung
+      </h1>
+      <section className="settings-section" aria-labelledby="nutzung-h">
+        <h2 id="nutzung-h" className="section-title">
+          Nutzung
+        </h2>
+        {stats.loading && <p className="quiet">Wird geladen …</p>}
+        {stats.error && <p className="error-text">{stats.error}</p>}
+        {stats.data && <Stats s={stats.data} />}
+      </section>
+      <ConfigEditor />
+    </main>
+  );
+}
+
+function Bars({ items, unit }: { items: { label: string; value: number; note?: string }[]; unit: (v: number) => string }) {
+  const max = Math.max(1, ...items.map((i) => i.value));
+  return (
+    <ul className="hbars">
+      {items.map((i) => (
+        <li key={i.label}>
+          <span className="hbar-label">{i.label}</span>
+          <span className="hbar-track" aria-hidden>
+            <span style={{ width: `${(i.value / max) * 100}%` }} />
+          </span>
+          <span className="hbar-value">
+            {unit(i.value)}
+            {i.note ? <span className="quiet"> · {i.note}</span> : null}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Alle Tage des Zeitraums, auch ohne Nutzung (sonst füllt ein einzelner Tag die ganze Breite) */
+export function fillDays(from: string, to: string, byDay: AdminStats['byDay']): AdminStats['byDay'] {
+  const map = new Map(byDay.map((d) => [d.day, d]));
+  const out: AdminStats['byDay'] = [];
+  const end = new Date(`${to}T12:00:00Z`).getTime();
+  for (let t = new Date(`${from}T12:00:00Z`).getTime(), i = 0; t <= end && i < 400; t += 86_400_000, i++) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    out.push(map.get(day) ?? { day, requests: 0, promptTokens: 0, completionTokens: 0, activeUsers: 0 });
+  }
+  return out.length ? out : byDay;
+}
+
+function Stats({ s: raw }: { s: AdminStats }) {
+  const s = { ...raw, byDay: raw.byDay.length ? fillDays(raw.range.from, raw.range.to, raw.byDay) : [] };
+  const t = s.totals;
+  const maxDay = Math.max(1, ...s.byDay.map((d) => d.requests));
+  return (
+    <>
+      <p className="quiet small">
+        {fmtDay(s.range.from)} bis {fmtDay(s.range.to)} · {s.hinweis ?? 'Aggregierte Metadaten, keine Inhalte, keine Auswertung je Person.'}
+      </p>
+      <dl className="figures">
+        <div>
+          <dt>Anfragen ans Modell</dt>
+          <dd>{n(t.requests)}</dd>
+        </div>
+        <div>
+          <dt>Token</dt>
+          <dd>{formatTokens(t.promptTokens + t.completionTokens)}</dd>
+        </div>
+        <div>
+          <dt>Aktive Nutzer</dt>
+          <dd>{n(t.activeUsers)}</dd>
+        </div>
+      </dl>
+
+      {s.byDay.length > 0 && (
+        <>
+          <h3 className="sub-title">Anfragen pro Tag</h3>
+          <div className="vbars" role="img" aria-label={`Anfragen pro Tag, höchstens ${n(maxDay)}`}>
+            {s.byDay.map((d) => (
+              <span key={d.day} className="vbar" title={`${fmtDay(d.day)}: ${n(d.requests)} Anfragen, ${n(d.activeUsers)} aktive Nutzer`}>
+                <span style={{ height: `${(d.requests / maxDay) * 100}%` }} />
+              </span>
+            ))}
+          </div>
+          <p className="vbars-axis quiet small">
+            <span>{fmtDay(s.byDay[0]!.day)}</span>
+            <span>{fmtDay(s.byDay[s.byDay.length - 1]!.day)}</span>
+          </p>
+        </>
+      )}
+
+      {s.byDepartment.length > 0 && (
+        <>
+          <h3 className="sub-title">Abteilungen</h3>
+          <p className="quiet small">Gruppen unter {s.minGroupSize ?? 5} Personen sind zusammengefasst.</p>
+          <Bars items={s.byDepartment.map((d) => ({ label: d.department, value: d.tokens, note: `${n(d.activeUsers)} aktiv` }))} unit={(v) => `${formatTokens(v)} Token`} />
+        </>
+      )}
+
+      {s.byModel.length > 0 && (
+        <>
+          <h3 className="sub-title">Modelle</h3>
+          <Bars items={s.byModel.map((m) => ({ label: m.model, value: m.requests }))} unit={(v) => `${n(v)} Anfragen`} />
+        </>
+      )}
+
+      {s.byTool.length > 0 && (
+        <>
+          <h3 className="sub-title">Werkzeuge</h3>
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Werkzeug</th>
+                <th scope="col">Aufrufe</th>
+                <th scope="col">Fehler</th>
+                <th scope="col">Dauer im Schnitt</th>
+              </tr>
+            </thead>
+            <tbody>
+              {s.byTool.map((x) => (
+                <tr key={x.tool}>
+                  <td>{x.tool}</td>
+                  <td>{n(x.count)}</td>
+                  <td>
+                    {n(x.errors)}
+                    {x.count ? <span className="quiet"> ({Math.round((x.errors / x.count) * 100)} %)</span> : null}
+                  </td>
+                  <td>{(x.avgMs / 1000).toFixed(1).replace('.', ',')} s</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {!s.byDay.length && <p className="quiet">Im Zeitraum gab es noch keine Nutzung.</p>}
+    </>
+  );
+}
+
+const ACTION_LABELS: Record<PolicyRule['action'], string> = { deny: 'Verbieten', ask: 'Immer nachfragen', allow: 'Ohne Rückfrage erlauben' };
+const KIND_LABELS = { read: 'Lesen', write: 'Ändern', destructive: 'Löschen' } as const;
+
+function ConfigEditor() {
+  const cfg = useAsync(() => api<AdminConfig>('GET', '/api/admin/config'), []);
+  const [company, setCompany] = useState('');
+  const [departments, setDepartments] = useState<{ name: string; text: string }[]>([]);
+  const [policies, setPolicies] = useState<PolicyRule[]>([]);
+  const [state, setState] = useState<{ busy?: boolean; ok?: boolean; error?: string }>({});
+
+  useEffect(() => {
+    const c = cfg.data;
+    if (!c) return;
+    setCompany(c.instructions.company ?? '');
+    setDepartments(Object.entries(c.instructions.departments ?? {}).map(([name, text]) => ({ name, text })));
+    setPolicies(c.policies ?? []);
+  }, [cfg.data]);
+
+  const save = async () => {
+    setState({ busy: true });
+    try {
+      const body = {
+        instructions: { company, departments: Object.fromEntries(departments.filter((d) => d.name.trim()).map((d) => [d.name.trim(), d.text])) },
+        policies: policies.filter((p) => p.pattern.trim()),
+      };
+      await api('PUT', '/api/admin/config', body);
+      setState({ ok: true });
+    } catch (e) {
+      setState({ error: (e as Error).message });
+    }
+  };
+
+  return (
+    <section className="settings-section" aria-labelledby="vorgaben-h">
+      <h2 id="vorgaben-h" className="section-title">
+        Vorgaben für alle
+      </h2>
+      {cfg.loading && <p className="quiet">Wird geladen …</p>}
+      {cfg.error && <p className="error-text">{cfg.error}</p>}
+      {cfg.data && (
+        <div className="form">
+          <label className="field">
+            <span>Anweisungen der Firma</span>
+            <textarea rows={6} value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Gilt für alle Mitarbeiter, z. B. Tonfall, Formate, Dinge, die nie geändert werden dürfen." />
+          </label>
+
+          <div className="field">
+            <span className="field-legend">Anweisungen der Abteilungen</span>
+            {departments.map((d, i) => (
+              <div key={i} className="dept-row">
+                <input aria-label="Abteilung" value={d.name} placeholder="Abteilung, z. B. Buchhaltung" onChange={(e) => setDepartments(departments.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
+                <textarea aria-label={`Anweisungen für ${d.name || 'die Abteilung'}`} rows={3} value={d.text} onChange={(e) => setDepartments(departments.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)))} />
+                <button type="button" className="quiet-btn" onClick={() => setDepartments(departments.filter((_, k) => k !== i))}>
+                  <Trash size={14} weight="bold" aria-hidden /> Entfernen
+                </button>
+              </div>
+            ))}
+            <button type="button" className="quiet-btn" onClick={() => setDepartments([...departments, { name: '', text: '' }])}>
+              <Plus size={14} weight="bold" aria-hidden /> Abteilung hinzufügen
+            </button>
+          </div>
+
+          <div className="field">
+            <span className="field-legend">Richtlinien für Dateien</span>
+            <p className="quiet small">Muster wie bei Dateisuchen: „Buchhaltung/**/*.xlsx“ trifft alle Excel-Dateien unter Buchhaltung, „**/Personal/**“ alle Ordner namens Personal.</p>
+            {policies.map((p, i) => (
+              <div key={i} className="policy-row">
+                <input aria-label="Muster" value={p.pattern} placeholder="Muster" onChange={(e) => setPolicies(policies.map((x, k) => (k === i ? { ...x, pattern: e.target.value } : x)))} />
+                <select aria-label="Regel" value={p.action} onChange={(e) => setPolicies(policies.map((x, k) => (k === i ? { ...x, action: e.target.value as PolicyRule['action'] } : x)))}>
+                  {(Object.keys(ACTION_LABELS) as PolicyRule['action'][]).map((a) => (
+                    <option key={a} value={a}>
+                      {ACTION_LABELS[a]}
+                    </option>
+                  ))}
+                </select>
+                <span className="policy-kinds" role="group" aria-label="Gilt für">
+                  {(Object.keys(KIND_LABELS) as (keyof typeof KIND_LABELS)[]).map((k) => (
+                    <label key={k}>
+                      <input
+                        type="checkbox"
+                        checked={!p.kinds?.length || p.kinds.includes(k)}
+                        onChange={(e) => {
+                          const all: (keyof typeof KIND_LABELS)[] = ['read', 'write', 'destructive'];
+                          const cur = p.kinds?.length ? p.kinds : all;
+                          const next = e.target.checked ? [...new Set([...cur, k])] : cur.filter((x) => x !== k);
+                          setPolicies(policies.map((x, j) => (j === i ? { ...x, kinds: next.length === 3 ? undefined : next } : x)));
+                        }}
+                      />
+                      {KIND_LABELS[k]}
+                    </label>
+                  ))}
+                </span>
+                <input aria-label="Begründung" value={p.reason ?? ''} placeholder="Begründung (wird angezeigt)" onChange={(e) => setPolicies(policies.map((x, k) => (k === i ? { ...x, reason: e.target.value || undefined } : x)))} />
+                <button type="button" className="icon-btn" aria-label="Regel entfernen" onClick={() => setPolicies(policies.filter((_, k) => k !== i))}>
+                  <Trash size={16} weight="bold" />
+                </button>
+              </div>
+            ))}
+            <button type="button" className="quiet-btn" onClick={() => setPolicies([...policies, { pattern: '', action: 'ask' }])}>
+              <Plus size={14} weight="bold" aria-hidden /> Regel hinzufügen
+            </button>
+          </div>
+
+          <div className="kb-actions">
+            <button type="button" className="btn btn-primary" disabled={state.busy} onClick={() => void save()}>
+              {state.busy ? 'Wird gespeichert …' : 'Vorgaben speichern'}
+            </button>
+            {state.ok && <span className="quiet small">Gespeichert. Gilt ab der nächsten Anmeldung bzw. dem nächsten Neuladen.</span>}
+            {state.error && <span className="error-text">{state.error}</span>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

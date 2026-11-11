@@ -1,0 +1,975 @@
+/**
+ * Zentrale Steuerung der Oberfläche: Zustand (Store), Verbindung zum Agent-Worker,
+ * Gateway-Zugriffe der Oberfläche (Wissen, Admin), Ordnerwahl und Slash-Befehle.
+ */
+import {
+  INIT_PROMPT,
+  MODE_ALIASES,
+  MODE_LABELS,
+  OUTPUT_STYLE_LABELS,
+  type OutputStyle,
+  parseSlashCommand,
+  type PermissionDecision,
+  type PermissionMode,
+  type PermissionRequest,
+  type PlanApproval,
+  type Question,
+  skillInvocationPrompt,
+} from '@bh/agent-core';
+import type { FileStat } from '@bh/fs';
+import { type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type SkillInfo } from '@bh/model-client';
+import type { HostApi, IndexProgressInfo, MountedFolder, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
+import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
+import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
+import { DB, openKV } from '../agent/stores/kv';
+import { DEFAULT_SETTINGS, type Settings, SettingsStore } from '../agent/stores/settings';
+import { buildConversation, IDLE, type LiveState, type Notice, reduceAgentEvent, sessionFromSnapshot, type SessionView } from './conversation';
+import { createStore, type Store } from './store';
+import { formatTokens } from './tool-describe';
+
+export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help';
+export type SideTab = 'todos' | 'preview' | 'changes';
+
+export type PendingRequest =
+  | { id: string; type: 'permission'; req: PermissionRequest; resolve(d: PermissionDecision): void }
+  | { id: string; type: 'ask'; questions: Question[]; resolve(a: string[][]): void }
+  | { id: string; type: 'plan'; plan: string; resolve(a: PlanApproval): void };
+
+export type Dialog =
+  | { type: 'rewind-list' }
+  | { type: 'rewind'; turn: number; text: string }
+  | { type: 'knowledge-save'; title: string; content: string; source?: string; loading?: boolean; error?: string }
+  | { type: 'skills' }
+  | { type: 'upload' };
+
+export interface Toast {
+  id: number;
+  text: string;
+  tone: 'info' | 'warning' | 'error';
+}
+
+export type KnowledgeStatus = 'idle' | 'loading' | 'ready' | 'unavailable' | 'error';
+
+export interface AppState {
+  phase: 'booting' | 'ready' | 'offline' | 'error';
+  bootMessage?: string;
+  user: GatewayUser | null;
+  config: GatewayConfig | null;
+  view: View;
+  settings: Settings;
+  settingsRemoteOk: boolean;
+  fsSupported: boolean;
+  folders: MountedFolder[];
+  recent: RecentFolder[];
+  sessions: SessionMeta[];
+  session: SessionView;
+  live: LiveState;
+  pending: PendingRequest[];
+  notices: Notice[];
+  changed: Record<string, true>;
+  tree: Record<string, FileStat[]>;
+  expanded: Record<string, boolean>;
+  fileIndex: string[];
+  skills: SkillInfo[];
+  side: { open: boolean; tab: SideTab };
+  previewPath: string | null;
+  /** zählt hoch, wenn sich Dateien ändern (Vorschau/Änderungen neu laden) */
+  filesVersion: number;
+  knowledge: { bases: KnowledgeBase[]; status: KnowledgeStatus; error?: string };
+  index: IndexProgressInfo | null;
+  outbox: (string | ContentPart[])[];
+  toast: Toast | null;
+  dialog: Dialog | null;
+  composerInsert: { text: string; nonce: number; append?: boolean } | null;
+}
+
+const EMPTY_SESSION: SessionView = {
+  id: '',
+  title: 'Neue Sitzung',
+  mode: 'ask',
+  todos: [],
+  usage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0, requests: 0 },
+  turns: [],
+  contextTokens: 0,
+  contextWindow: 32_768,
+  modelId: '',
+  messages: [],
+  tools: {},
+  folders: [],
+};
+
+const VIEW_HASH: Record<View, string> = { start: '', work: '#/arbeit', knowledge: '#/wissen', settings: '#/einstellungen', admin: '#/verwaltung', help: '#/hilfe' };
+
+export function viewFromHash(hash: string): View | null {
+  const h = hash.replace(/^#\/?/, '').split(/[/?]/)[0];
+  const found = (Object.entries(VIEW_HASH) as [View, string][]).find(([, v]) => v.replace('#/', '') === h && v);
+  return found ? found[0] : null;
+}
+
+let noticeSeq = 0;
+let toastSeq = 0;
+let reqSeq = 0;
+
+export class AppController {
+  readonly store: Store<AppState>;
+  readonly gateway = new GatewayClient();
+  private peer: RpcPeer<HostApi, WorkerApi, never, WorkerEvent> | null = null;
+  private worker: Worker | null = null;
+  private folderStore = new RecentFolderStore(openKV(DB.folders));
+  private settingsStore = new SettingsStore(openKV(DB.settings), this.gateway);
+  private fileIndexTimer: ReturnType<typeof setTimeout> | null = null;
+  private treeTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingTreeRefresh = new Set<string>();
+  private mediaQuery: MediaQueryList | null = typeof matchMedia !== 'undefined' ? matchMedia('(prefers-color-scheme: dark)') : null;
+
+  constructor() {
+    this.store = createStore<AppState>({
+      phase: 'booting',
+      user: null,
+      config: null,
+      view: 'start',
+      settings: DEFAULT_SETTINGS,
+      settingsRemoteOk: true,
+      fsSupported: typeof window !== 'undefined' && 'showDirectoryPicker' in window,
+      folders: [],
+      recent: [],
+      sessions: [],
+      session: EMPTY_SESSION,
+      live: IDLE,
+      pending: [],
+      notices: [],
+      changed: {},
+      tree: {},
+      expanded: {},
+      fileIndex: [],
+      skills: [],
+      side: { open: true, tab: 'todos' },
+      previewPath: null,
+      filesVersion: 0,
+      knowledge: { bases: [], status: 'idle' },
+      index: null,
+      outbox: [],
+      toast: null,
+      dialog: null,
+      composerInsert: null,
+    });
+    this.mediaQuery?.addEventListener('change', () => this.applyTheme());
+  }
+
+  get state(): AppState {
+    return this.store.get();
+  }
+
+  private set(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)): void {
+    this.store.set(patch);
+  }
+
+  // ───────────────────────── Start ─────────────────────────
+
+  async boot(): Promise<void> {
+    this.set({ phase: 'booting', bootMessage: undefined });
+    let user: GatewayUser | null;
+    try {
+      user = await this.gateway.me();
+    } catch (e) {
+      this.set({ phase: 'offline', bootMessage: (e as Error).message });
+      return;
+    }
+    if (!user) {
+      location.href = this.gateway.loginUrl(location.pathname + location.search + location.hash);
+      return;
+    }
+    let config: GatewayConfig;
+    try {
+      config = await this.gateway.config();
+    } catch (e) {
+      this.set({ phase: 'error', bootMessage: `Die Einstellungen des Servers konnten nicht geladen werden: ${(e as Error).message}` });
+      return;
+    }
+    const { settings, remoteOk } = await this.settingsStore.load();
+    this.set({ user, config, settings, settingsRemoteOk: remoteOk, side: { open: settings.sidePanelOpen, tab: 'todos' } });
+    this.applyTheme();
+    this.set({ recent: await this.folderStore.list().catch(() => []) });
+
+    const params = new URLSearchParams(location.search);
+    const demo = params.get('demo') === '1';
+    try {
+      await this.startWorker(config, settings, demo);
+    } catch (e) {
+      this.set({ phase: 'error', bootMessage: `Der Agent konnte nicht gestartet werden: ${(e as Error).message}` });
+      return;
+    }
+    const hashView = viewFromHash(location.hash);
+    const view: View = hashView && (hashView !== 'admin' || user.roles.includes('admin')) ? hashView : demo ? 'work' : 'start';
+    this.set({ phase: 'ready', view });
+    window.addEventListener('hashchange', () => {
+      const v = viewFromHash(location.hash);
+      if (v && v !== this.state.view) this.set({ view: v });
+      if (!location.hash && this.state.view !== 'start' && this.state.view !== 'work') this.set({ view: this.state.folders.length || this.state.session.messages.length ? 'work' : 'start' });
+    });
+    void this.loadKnowledge();
+  }
+
+  private async startWorker(config: GatewayConfig, settings: Settings, demo: boolean): Promise<void> {
+    const worker = new Worker(new URL('../agent/agent.worker.ts', import.meta.url), { type: 'module', name: 'agent' });
+    this.worker = worker;
+    const endpoint: RpcEndpoint = {
+      postMessage: (m, t) => worker.postMessage(m, t ?? []),
+      addEventListener: (type, l) => worker.addEventListener(type, l),
+      removeEventListener: (type, l) => worker.removeEventListener(type, l),
+    };
+    worker.addEventListener('error', (e) => {
+      console.error('Agent-Worker:', e.message);
+      this.toast(`Im Agenten ist ein Fehler aufgetreten: ${e.message || 'unbekannt'}`, 'error');
+    });
+    const peer = new RpcPeer<HostApi, WorkerApi, never, WorkerEvent>(endpoint, {
+      requestPermission: (req, ctx) => this.enqueue<PermissionDecision>((resolve, id) => ({ id, type: 'permission', req, resolve }), ctx.signal),
+      askUser: (a, ctx) => this.enqueue<string[][]>((resolve, id) => ({ id, type: 'ask', questions: a.questions, resolve }), ctx.signal),
+      approvePlan: (a, ctx) => this.enqueue<PlanApproval>((resolve, id) => ({ id, type: 'plan', plan: a.plan, resolve }), ctx.signal),
+    });
+    this.peer = peer;
+    peer.onEvent((e) => this.onWorkerEvent(e));
+    const [{ default: pdfWorkerSrc }] = await Promise.all([import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
+    const res = await peer.call('init', {
+      config,
+      settings: this.runtimeSettings(settings),
+      demo,
+      pyodideURL: new URL('/pyodide/', location.href).href,
+      pdfWorkerSrc: new URL(pdfWorkerSrc, location.href).href,
+    });
+    this.set({
+      session: sessionFromSnapshot(res.session),
+      sessions: res.sessions,
+      folders: res.folders,
+      skills: res.skills,
+    });
+    for (const w of res.warnings) this.toast(w, 'warning');
+    if (res.folders.length) await this.reloadTree();
+  }
+
+  /** Rückfrage aus dem Worker in die Warteschlange; Abbruch zieht sie zurück. */
+  private enqueue<T>(make: (resolve: (v: T) => void, id: string) => PendingRequest, signal: AbortSignal): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const id = `r${++reqSeq}`;
+      const done = (v: T) => {
+        signal.removeEventListener('abort', onAbort);
+        this.set((s) => ({ pending: s.pending.filter((p) => p.id !== id) }));
+        resolve(v);
+      };
+      const onAbort = () => {
+        this.set((s) => ({ pending: s.pending.filter((p) => p.id !== id) }));
+        reject(new DOMException('Abgebrochen', 'AbortError'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.set((s) => ({ pending: [...s.pending, make(done, id)] }));
+    });
+  }
+
+  private call<K extends keyof WorkerApi & string>(method: K, arg: ArgOf<WorkerApi, K>, transfer?: Transferable[]) {
+    if (!this.peer) return Promise.reject(new Error('Der Agent ist nicht gestartet.'));
+    return this.peer.call(method, arg, { transfer });
+  }
+
+  private runtimeSettings(s: Settings) {
+    return {
+      defaultMode: s.defaultMode,
+      outputStyle: s.outputStyle,
+      modelId: s.modelId,
+      personalInstructions: s.personalInstructions,
+      personalSkills: s.personalSkills,
+      knowledgeBases: this.state.knowledge.bases.map(({ id, name, description, myRole }) => ({ id, name, description, myRole })),
+    };
+  }
+
+  private onWorkerEvent(e: WorkerEvent): void {
+    switch (e.type) {
+      case 'agent': {
+        const ev = e.event;
+        const { session, live } = reduceAgentEvent(this.state.session, this.state.live, ev);
+        this.set({ session, live });
+        if (ev.type === 'error') this.notice(`Es ist ein Fehler aufgetreten: ${ev.message}`, 'error');
+        if (ev.type === 'done') {
+          if (ev.reason === 'aborted') this.notice('Abgebrochen.', 'info');
+          void this.flushOutbox();
+        }
+        if (ev.type === 'compaction') this.notice(`Der Verlauf wurde zusammengefasst (${formatTokens(ev.beforeTokens)} → ${formatTokens(ev.afterTokens)} Token).`, 'info');
+        if (ev.type === 'todos' && ev.todos.length && !this.state.side.open) this.set({ side: { open: true, tab: 'todos' } });
+        return;
+      }
+      case 'session': {
+        const prevId = this.state.session.id;
+        const session = sessionFromSnapshot(e.session);
+        this.set((s) => ({
+          session,
+          live: e.session.running ? s.live : { ...IDLE },
+          notices: prevId === session.id ? s.notices.filter((n) => n.afterIndex <= session.messages.length) : [],
+          changed: prevId === session.id ? s.changed : {},
+        }));
+        return;
+      }
+      case 'sessions':
+        this.set({ sessions: e.sessions });
+        return;
+      case 'folders':
+        this.set({ folders: e.folders });
+        void this.reloadTree();
+        return;
+      case 'files_changed':
+        this.markChanged(e.paths);
+        return;
+      case 'index':
+        this.set({ index: e.progress });
+        if (e.progress.finished) {
+          const r = e.progress.result;
+          this.notice(
+            e.progress.error
+              ? `Der Suchindex konnte nicht aufgebaut werden: ${e.progress.error}`
+              : `Suchindex aktualisiert: ${r?.indexed ?? 0} Dateien neu aufgenommen${r?.removed ? `, ${r.removed} entfernt` : ''}${r?.pending ? `, ${r.pending} stehen noch aus` : ''}.`,
+            e.progress.error ? 'error' : 'info',
+          );
+          setTimeout(() => this.set({ index: null }), 1500);
+        }
+        return;
+      case 'skills':
+        this.set({ skills: e.skills });
+        return;
+      case 'warning':
+        this.toast(e.message, 'warning');
+    }
+  }
+
+  // ───────────────────────── Darstellung ─────────────────────────
+
+  applyTheme(): void {
+    const t = this.state.settings.theme;
+    const dark = t === 'dark' || (t === 'system' && !!this.mediaQuery?.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1A1917' : '#F6F4EF');
+  }
+
+  go(view: View): void {
+    if (view === 'admin' && !this.state.user?.roles.includes('admin')) return;
+    this.set({ view });
+    const hash = VIEW_HASH[view];
+    if (location.hash !== hash) history.pushState(null, '', hash || location.pathname + location.search);
+  }
+
+  toast(text: string, tone: Toast['tone'] = 'info'): void {
+    const id = ++toastSeq;
+    this.set({ toast: { id, text, tone } });
+    setTimeout(() => {
+      if (this.state.toast?.id === id) this.set({ toast: null });
+    }, tone === 'error' ? 9000 : 5000);
+  }
+
+  notice(text: string, tone: Notice['tone'] = 'info', markdown = false): void {
+    const n: Notice = { id: `n${++noticeSeq}`, afterIndex: this.state.session.messages.length, text, tone, markdown };
+    this.set((s) => ({ notices: [...s.notices, n] }));
+  }
+
+  dismissNotice(id: string): void {
+    this.set((s) => ({ notices: s.notices.filter((n) => n.id !== id) }));
+  }
+
+  setSide(patch: Partial<AppState['side']>): void {
+    const side = { ...this.state.side, ...patch };
+    this.set({ side });
+    if (patch.open !== undefined && patch.open !== this.state.settings.sidePanelOpen) void this.updateSettings({ sidePanelOpen: patch.open });
+  }
+
+  openDialog(d: Dialog | null): void {
+    this.set({ dialog: d });
+  }
+
+  insertIntoComposer(text: string): void {
+    this.set({ composerInsert: { text, nonce: Date.now() + Math.random() } });
+  }
+
+  /** „@pfad“ an die Eingabe anhängen */
+  insertIntoComposerMention(path: string): void {
+    if (this.state.view !== 'work') this.go('work');
+    const mention = /\s/.test(path) ? `@"${path}"` : `@${path}`;
+    this.set({ composerInsert: { text: `${mention} `, nonce: Date.now() + Math.random(), append: true } });
+  }
+
+  conversation() {
+    const s = this.state;
+    return buildConversation(s.session, s.live, s.notices);
+  }
+
+  // ───────────────────────── Ordner ─────────────────────────
+
+  async pickFolder(): Promise<void> {
+    if (!this.state.fsSupported) {
+      this.openDialog({ type: 'upload' });
+      return;
+    }
+    let handle: FileSystemDirectoryHandle;
+    try {
+      const picker = (window as unknown as { showDirectoryPicker(o: unknown): Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
+      handle = await picker({ id: 'arbeitsordner', mode: 'readwrite', startIn: 'documents' });
+    } catch (e) {
+      if ((e as DOMException)?.name !== 'AbortError') this.toast(`Der Ordner konnte nicht geöffnet werden: ${(e as Error).message}`, 'error');
+      return;
+    }
+    const entry = await this.folderStore.remember(handle);
+    await this.mountNative(entry);
+  }
+
+  async openRecent(f: RecentFolder): Promise<void> {
+    try {
+      const { BrowserFs } = await import('@bh/fs/browser');
+      const ok = await BrowserFs.ensurePermission(f.handle, 'readwrite', true);
+      if (!ok) {
+        this.toast(`Ohne deine Erlaubnis kann ich „${f.name}“ nicht öffnen.`, 'warning');
+        return;
+      }
+    } catch (e) {
+      this.toast(`„${f.name}“ ist nicht mehr erreichbar (verschoben oder gelöscht?). ${(e as Error).message}`, 'error');
+      return;
+    }
+    await this.folderStore.touch(f.id);
+    await this.mountNative(f);
+  }
+
+  async forgetRecent(id: string): Promise<void> {
+    await this.folderStore.forget(id);
+    this.set({ recent: await this.folderStore.list() });
+  }
+
+  private async mountNative(f: RecentFolder): Promise<void> {
+    try {
+      const folders = await this.call('mountFolder', { id: f.id, name: f.name, kind: 'native', handle: f.handle });
+      this.set({ folders, recent: await this.folderStore.list(), view: this.state.view === 'start' ? 'work' : this.state.view });
+      if (this.state.view === 'work' && location.hash !== VIEW_HASH.work) history.replaceState(null, '', VIEW_HASH.work);
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  /** Eingeschränkter Modus (Firefox/Safari): Ordner hochladen, Änderungen herunterladen */
+  async uploadFolder(files: FileList | File[]): Promise<void> {
+    const list = [...files];
+    if (!list.length) return;
+    const total = list.reduce((n, f) => n + f.size, 0);
+    if (total > 300 * 1024 * 1024) {
+      this.toast('Der Ordner ist zu groß zum Hochladen (mehr als 300 MB).', 'error');
+      return;
+    }
+    const first = (list[0] as File & { webkitRelativePath?: string }).webkitRelativePath ?? '';
+    const name = first.split('/')[0] || 'Hochgeladener Ordner';
+    const uploaded: UploadedFile[] = [];
+    for (const f of list) {
+      const rel = ((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name).split('/').slice(first ? 1 : 0).join('/');
+      if (!rel) continue;
+      uploaded.push({ path: rel, data: await f.arrayBuffer(), mtime: f.lastModified });
+    }
+    try {
+      const folders = await this.call('mountFolder', { id: newFolderId(), name, kind: 'upload', files: uploaded }, uploaded.map((u) => u.data));
+      this.set({ folders, dialog: null, view: 'work' });
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  async startDemo(): Promise<void> {
+    try {
+      const folders = await this.call('mountFolder', { id: 'demo', name: 'Beispielordner', kind: 'demo' });
+      this.set({ folders });
+      this.go('work');
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  chatWithoutFolder(): void {
+    this.go('work');
+  }
+
+  async unmount(id: string): Promise<void> {
+    try {
+      const folders = await this.call('unmountFolder', { id });
+      this.set({ folders });
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  /** Geänderte Dateien aus einem hochgeladenen Ordner herunterladen */
+  async downloadChanges(): Promise<void> {
+    const changes = await this.call('sessionChanges', {});
+    const files = changes.filter((c) => c.change !== 'deleted' && c.change !== 'moved');
+    if (!files.length) {
+      this.toast('In dieser Sitzung wurden keine Dateien geändert.');
+      return;
+    }
+    for (const c of files) {
+      const buf = await this.call('readFile', { path: c.path });
+      const url = URL.createObjectURL(new Blob([buf]));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = c.path.split('/').pop() ?? 'datei';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }
+  }
+
+  async downloadFile(path: string): Promise<void> {
+    const buf = await this.call('readFile', { path });
+    const url = URL.createObjectURL(new Blob([buf]));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = path.split('/').pop() ?? 'datei';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
+  // ───────────────────────── Dateibaum ─────────────────────────
+
+  async loadDir(path: string): Promise<void> {
+    try {
+      const entries = await this.call('listDir', { path });
+      this.set((s) => ({ tree: { ...s.tree, [path]: entries } }));
+    } catch {
+      this.set((s) => {
+        const tree = { ...s.tree };
+        delete tree[path];
+        return { tree };
+      });
+    }
+  }
+
+  toggleDir(path: string): void {
+    const open = !this.state.expanded[path];
+    this.set((s) => ({ expanded: { ...s.expanded, [path]: open } }));
+    if (open) void this.loadDir(path);
+  }
+
+  async reloadTree(): Promise<void> {
+    const dirs = ['', ...Object.keys(this.state.expanded).filter((k) => this.state.expanded[k])];
+    this.set({ tree: {} });
+    await Promise.all(dirs.map((d) => this.loadDir(d)));
+    this.scheduleFileIndex();
+  }
+
+  private markChanged(paths: string[]): void {
+    this.set((s) => {
+      const changed = { ...s.changed };
+      for (const p of paths) changed[p] = true;
+      return { changed, filesVersion: s.filesVersion + 1 };
+    });
+    for (const p of paths) {
+      const parts = p.split('/');
+      for (let i = 0; i < parts.length; i++) this.pendingTreeRefresh.add(parts.slice(0, i).join('/'));
+    }
+    if (this.treeTimer) clearTimeout(this.treeTimer);
+    this.treeTimer = setTimeout(() => {
+      const dirs = [...this.pendingTreeRefresh].filter((d) => d === '' || this.state.tree[d]);
+      this.pendingTreeRefresh.clear();
+      void Promise.all(dirs.map((d) => this.loadDir(d)));
+    }, 250);
+    this.scheduleFileIndex();
+  }
+
+  private scheduleFileIndex(): void {
+    if (this.fileIndexTimer) clearTimeout(this.fileIndexTimer);
+    this.fileIndexTimer = setTimeout(async () => {
+      try {
+        const { paths } = await this.call('listFiles', { limit: 20_000 });
+        this.set({ fileIndex: paths });
+      } catch {
+        /* egal */
+      }
+    }, 400);
+  }
+
+  openPreview(path: string): void {
+    this.set({ previewPath: path, side: { open: true, tab: 'preview' } });
+  }
+
+  preview(path: string) {
+    return this.call('preview', { path });
+  }
+
+  sessionChanges() {
+    return this.call('sessionChanges', {});
+  }
+
+  extractText(path: string) {
+    return this.call('extractText', { path });
+  }
+
+  // ───────────────────────── Sitzungen ─────────────────────────
+
+  async newSession(): Promise<void> {
+    if (this.state.live.running) {
+      this.toast('Bitte warte, bis die aktuelle Aufgabe fertig ist, oder brich sie ab.', 'warning');
+      return;
+    }
+    try {
+      const snap = await this.call('newSession', {});
+      this.applySnapshot(snap);
+      if (this.state.view !== 'work' && this.state.view !== 'start') this.go(this.state.folders.length ? 'work' : 'start');
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  private applySnapshot(snap: SessionSnapshot): void {
+    this.set({ session: sessionFromSnapshot(snap), live: { ...IDLE, running: snap.running }, notices: [], changed: {}, outbox: [], filesVersion: this.state.filesVersion + 1 });
+  }
+
+  async loadSession(id: string): Promise<void> {
+    if (id === this.state.session.id) {
+      this.go('work');
+      return;
+    }
+    if (this.state.live.running) {
+      this.toast('Bitte warte, bis die aktuelle Aufgabe fertig ist, oder brich sie ab.', 'warning');
+      return;
+    }
+    try {
+      const snap = await this.call('loadSession', { id });
+      this.applySnapshot(snap);
+      this.go('work');
+      // Ordner der Sitzung wieder einbinden, sofern die Berechtigung noch besteht
+      const missing = snap.folders.filter((f) => !this.state.folders.some((m) => m.id === f.id));
+      for (const f of missing) {
+        if (f.kind === 'demo') {
+          await this.call('mountFolder', { id: 'demo', name: f.name, kind: 'demo' }).then((folders) => this.set({ folders }));
+          continue;
+        }
+        const recent = await this.folderStore.get(f.id);
+        if (!recent) continue;
+        const { BrowserFs } = await import('@bh/fs/browser');
+        if (await BrowserFs.ensurePermission(recent.handle, 'readwrite', false).catch(() => false)) await this.mountNative(recent);
+      }
+      const changes = await this.call('sessionChanges', {}).catch(() => []);
+      this.markChanged(changes.map((c) => c.path));
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  /** Ordner, mit denen die Sitzung gearbeitet hat, die aber nicht eingebunden sind */
+  missingSessionFolders(): { id: string; name: string; recent?: RecentFolder }[] {
+    const s = this.state;
+    return s.session.folders
+      .filter((f) => f.kind === 'native' && !s.folders.some((m) => m.id === f.id))
+      .map((f) => ({ id: f.id, name: f.name, recent: s.recent.find((r) => r.id === f.id) }));
+  }
+
+  async deleteSession(id: string): Promise<void> {
+    try {
+      const sessions = await this.call('deleteSession', { id });
+      this.set({ sessions });
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  async renameSession(id: string, title: string): Promise<void> {
+    try {
+      this.set({ sessions: await this.call('renameSession', { id, title }) });
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  // ───────────────────────── Gespräch ─────────────────────────
+
+  /** Eingabe aus dem Eingabefeld: Slash-Befehl oder Nachricht */
+  async submit(text: string, images: string[] = []): Promise<void> {
+    const trimmed = text.trim();
+    if (!trimmed && !images.length) return;
+    if (trimmed.startsWith('/') && !images.length) {
+      const cmd = parseSlashCommand(trimmed, this.state.skills);
+      if (cmd) {
+        await this.runCommand(cmd);
+        return;
+      }
+    }
+    const input: string | ContentPart[] = images.length
+      ? [{ type: 'text', text: trimmed || 'Siehe Bild.' }, ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))]
+      : trimmed;
+    await this.sendMessage(input);
+  }
+
+  async sendMessage(input: string | ContentPart[]): Promise<void> {
+    if (this.state.view !== 'work') this.go('work');
+    if (this.state.live.running) {
+      this.set((s) => ({ outbox: [...s.outbox, input] }));
+      return;
+    }
+    this.set((s) => ({ live: { ...s.live, running: true, status: null } }));
+    try {
+      await this.call('send', { input });
+    } catch (e) {
+      this.set({ live: { ...IDLE } });
+      this.notice((e as Error).message, 'error');
+    }
+  }
+
+  private async flushOutbox(): Promise<void> {
+    const [next, ...rest] = this.state.outbox;
+    if (next === undefined) return;
+    this.set({ outbox: rest });
+    await this.sendMessage(next);
+  }
+
+  removeFromOutbox(i: number): void {
+    this.set((s) => ({ outbox: s.outbox.filter((_, k) => k !== i) }));
+  }
+
+  abort(): void {
+    if (!this.state.live.running && !this.state.index) return;
+    this.set({ outbox: [] });
+    void this.call('abort', {});
+  }
+
+  async setMode(mode: PermissionMode): Promise<void> {
+    await this.call('setMode', { mode });
+    this.set((s) => ({ session: { ...s.session, mode } }));
+  }
+
+  async setModel(modelId: string): Promise<void> {
+    if (this.state.live.running) {
+      this.toast('Das Modell lässt sich wechseln, sobald die aktuelle Aufgabe fertig ist.', 'warning');
+      return;
+    }
+    await this.call('setModel', { modelId });
+    await this.updateSettings({ modelId }, false);
+  }
+
+  // ───────────────────────── Zurückspulen ─────────────────────────
+
+  rewindPreview(turn: number) {
+    return this.call('rewindPreview', { turn });
+  }
+
+  async rewind(turn: number, files: boolean, conversation: boolean): Promise<string | null> {
+    try {
+      const turnText = this.state.session.turns.find((t) => t.turn === turn)?.text ?? '';
+      const r = await this.call('rewind', { turn, files, conversation });
+      this.set({ session: sessionFromSnapshot(r.session), live: { ...IDLE }, notices: [], dialog: null });
+      if (conversation) this.insertIntoComposer(turnText);
+      const parts = [files ? (r.restored.length ? `${r.restored.length} Datei${r.restored.length === 1 ? '' : 'en'} wiederhergestellt` : 'Keine Dateien zu ändern') : 'Dateien unverändert', conversation ? 'Gespräch zurückgesetzt' : 'Gespräch unverändert'];
+      this.notice(`Zurückgespult: ${parts.join(', ')}.${r.warnings.length ? `\n${r.warnings.join('\n')}` : ''}`, r.warnings.length ? 'warning' : 'info');
+      const changes = await this.call('sessionChanges', {}).catch(() => []);
+      this.set({ changed: Object.fromEntries(changes.map((c) => [c.path, true as const])), filesVersion: this.state.filesVersion + 1 });
+      void this.reloadTree();
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+
+  // ───────────────────────── Slash-Befehle ─────────────────────────
+
+  async runCommand(cmd: NonNullable<ReturnType<typeof parseSlashCommand>>): Promise<void> {
+    if (cmd.kind === 'skill') {
+      await this.sendMessage(skillInvocationPrompt(cmd.skill, cmd.args));
+      return;
+    }
+    if (cmd.kind === 'unknown') {
+      this.notice(`Den Befehl „/${cmd.name}“ kenne ich nicht. Mit **/hilfe** siehst du alle Befehle.`, 'warning', true);
+      return;
+    }
+    const s = this.state;
+    switch (cmd.name) {
+      case 'neu':
+        await this.newSession();
+        return;
+      case 'plan': {
+        const on = s.session.mode !== 'plan';
+        await this.setMode(on ? 'plan' : this.state.settings.defaultMode);
+        this.notice(on ? 'Planmodus ist an: Ich sehe mir alles an und lege dir zuerst einen Plan vor.' : `Planmodus ist aus (${MODE_LABELS[this.state.settings.defaultMode]}).`);
+        if (on && cmd.args) await this.sendMessage(cmd.args);
+        return;
+      }
+      case 'modus': {
+        const m = MODE_ALIASES[cmd.args.toLowerCase()];
+        if (!cmd.args) {
+          this.notice(`Aktueller Modus: **${MODE_LABELS[s.session.mode]}**. Wechseln mit \`/modus lesen\`, \`/modus fragen\`, \`/modus auto\` oder \`/modus plan\` – oder unten in der Statuszeile.`, 'info', true);
+          return;
+        }
+        if (!m) {
+          this.notice(`Unbekannter Modus „${cmd.args}“. Möglich sind: lesen, fragen, auto, plan.`, 'warning');
+          return;
+        }
+        await this.setMode(m);
+        this.notice(`Modus: ${MODE_LABELS[m]}.`);
+        return;
+      }
+      case 'komprimieren':
+        if (s.live.running) {
+          this.toast('Bitte warte, bis die aktuelle Aufgabe fertig ist.', 'warning');
+          return;
+        }
+        this.set((st) => ({ live: { ...st.live, status: 'Gesprächsverlauf wird zusammengefasst …' } }));
+        try {
+          const snap = await this.call('compact', { instructions: cmd.args || undefined });
+          this.set({ session: sessionFromSnapshot(snap), live: { ...IDLE } });
+        } catch (e) {
+          this.set({ live: { ...IDLE } });
+          this.notice((e as Error).message, 'warning');
+        }
+        return;
+      case 'zurück':
+        if (!s.session.turns.length) {
+          this.notice('Es gibt noch keinen Schritt, zu dem ich zurückkehren könnte.');
+          return;
+        }
+        this.openDialog({ type: 'rewind-list' });
+        return;
+      case 'init':
+        if (!s.folders.length) {
+          this.notice('Für /init brauche ich einen freigegebenen Ordner.', 'warning');
+          return;
+        }
+        await this.sendMessage(INIT_PROMPT);
+        return;
+      case 'ordner':
+        await this.pickFolder();
+        return;
+      case 'gedächtnis':
+        this.go('settings');
+        setTimeout(() => document.getElementById('gedaechtnis')?.scrollIntoView({ behavior: 'smooth' }), 50);
+        return;
+      case 'skills':
+        this.openDialog({ type: 'skills' });
+        return;
+      case 'stil': {
+        const map: Record<string, OutputStyle> = { standard: 'standard', kurz: 'kurz', knapp: 'kurz', erklaerend: 'erklaerend', erklärend: 'erklaerend', ausfuehrlich: 'erklaerend', ausführlich: 'erklaerend' };
+        const style = map[cmd.args.toLowerCase()];
+        if (!style) {
+          this.notice(`Ausgabestil: **${OUTPUT_STYLE_LABELS[s.settings.outputStyle]}**. Wechseln mit \`/stil standard\`, \`/stil kurz\` oder \`/stil erklaerend\`.`, 'info', true);
+          return;
+        }
+        await this.updateSettings({ outputStyle: style });
+        this.notice(`Ausgabestil: ${OUTPUT_STYLE_LABELS[style]}.`);
+        return;
+      }
+      case 'kosten': {
+        const u = s.session.usage;
+        const pct = s.session.contextWindow ? Math.round((s.session.contextTokens / s.session.contextWindow) * 100) : 0;
+        this.notice(
+          `**Verbrauch dieser Sitzung**\n\n- Anfragen ans Modell: ${u.requests}\n- Eingabe: ${formatTokens(u.promptTokens)} Token${u.cachedTokens ? ` (davon ${formatTokens(u.cachedTokens)} aus dem Zwischenspeicher)` : ''}\n- Ausgabe: ${formatTokens(u.completionTokens)} Token\n- Kontext zuletzt: ${formatTokens(s.session.contextTokens)} von ${formatTokens(s.session.contextWindow)} Token (${pct} %)`,
+          'info',
+          true,
+        );
+        return;
+      }
+      case 'index':
+        if (!s.config?.features.embeddings) {
+          this.notice('Die Inhaltssuche ist auf diesem Server nicht eingerichtet (kein Embedding-Modell). Die normale Suche funktioniert trotzdem.', 'warning');
+          return;
+        }
+        if (!s.folders.length) {
+          this.notice('Gib zuerst einen Ordner frei.', 'warning');
+          return;
+        }
+        this.set({ index: { done: 0, total: 0 } });
+        void this.call('buildIndex', {}).catch(() => undefined);
+        return;
+      case 'hilfe':
+        this.go('help');
+        return;
+    }
+  }
+
+  // ───────────────────────── Einstellungen ─────────────────────────
+
+  async updateSettings(patch: Partial<Settings>, pushToWorker = true): Promise<void> {
+    const prev = this.state.settings;
+    const next = { ...prev, ...patch };
+    this.set({ settings: next });
+    if ('theme' in patch) this.applyTheme();
+    const remoteOk = await this.settingsStore.save(next, prev);
+    this.set({ settingsRemoteOk: remoteOk });
+    if (pushToWorker && this.peer) {
+      const workerPatch: Record<string, unknown> = {};
+      for (const k of ['defaultMode', 'outputStyle', 'personalInstructions', 'personalSkills', 'modelId'] as const) if (k in patch) workerPatch[k] = next[k];
+      if (Object.keys(workerPatch).length) {
+        const r = await this.call('configure', workerPatch);
+        this.set({ skills: r.skills });
+      }
+    }
+  }
+
+  memoryList() {
+    return this.call('memoryList', {});
+  }
+  memorySave(e: { name: string; description: string; content: string }) {
+    return this.call('memorySave', e);
+  }
+  memoryDelete(name: string) {
+    return this.call('memoryDelete', { name });
+  }
+
+  // ───────────────────────── Wissen ─────────────────────────
+
+  async loadKnowledge(): Promise<void> {
+    if (this.state.config && !this.state.config.features.knowledge) {
+      this.set({ knowledge: { bases: [], status: 'unavailable', error: 'Wissenssammlungen sind auf diesem Server abgeschaltet.' } });
+      return;
+    }
+    this.set((s) => ({ knowledge: { ...s.knowledge, status: s.knowledge.bases.length ? 'ready' : 'loading' } }));
+    try {
+      const { bases } = await this.gateway.knowledgeBases();
+      this.set({ knowledge: { bases, status: 'ready' } });
+      if (this.peer) await this.call('configure', { knowledgeBases: bases.map(({ id, name, description, myRole }) => ({ id, name, description, myRole })) });
+    } catch (e) {
+      const unavailable = e instanceof GatewayError && (e.status === 404 || e.status === 501);
+      this.set({
+        knowledge: {
+          bases: [],
+          status: unavailable ? 'unavailable' : 'error',
+          error: unavailable ? 'Wissenssammlungen sind auf diesem Server noch nicht verfügbar.' : `Das Wissen konnte nicht geladen werden: ${(e as Error).message}`,
+        },
+      });
+    }
+  }
+
+  /** „Als Wissen speichern“ (aus dem Chat oder dem Dateibaum) */
+  async openKnowledgeSaveForFile(path: string): Promise<void> {
+    const title = (path.split('/').pop() ?? path).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+    this.openDialog({ type: 'knowledge-save', title, content: '', source: `Datei: ${path}`, loading: true });
+    if (this.state.knowledge.status !== 'ready') void this.loadKnowledge();
+    try {
+      const { text } = await this.extractText(path);
+      const d = this.state.dialog;
+      if (d?.type === 'knowledge-save' && d.source === `Datei: ${path}`) this.openDialog({ ...d, content: text.trim(), loading: false });
+    } catch (e) {
+      const d = this.state.dialog;
+      if (d?.type === 'knowledge-save') this.openDialog({ ...d, loading: false, error: (e as Error).message });
+    }
+  }
+
+  openKnowledgeSaveForText(content: string): void {
+    const firstLine = content.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').trim() ?? 'Notiz';
+    if (this.state.knowledge.status !== 'ready') void this.loadKnowledge();
+    this.openDialog({ type: 'knowledge-save', title: firstLine.slice(0, 80), content, source: `Gespräch: ${this.state.session.title}` });
+  }
+
+  // ───────────────────────── Sonstiges ─────────────────────────
+
+  get isAdmin(): boolean {
+    return !!this.state.user?.roles.includes('admin');
+  }
+
+  /** Für Tests und Vorführungen */
+  get rpc() {
+    return this.peer;
+  }
+
+  logout(): void {
+    location.href = this.gateway.logoutUrl();
+  }
+}
+
+export const app = new AppController();

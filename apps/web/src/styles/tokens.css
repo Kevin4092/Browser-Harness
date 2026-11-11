@@ -1,0 +1,67 @@
+/* Gestaltungsgrundlagen nach DESIGN.md: Papier und Tinte, Königsblau als einzige Akzentfarbe. */
+:root {
+  --papier: #f6f4ef;
+  --papier-2: #ece8e0;
+  --papier-3: #e2ddd2;
+  --blatt: #ffffff;
+  --tinte: #1b1a17;
+  --tinte-2: #55524a;
+  --tinte-3: #8a867c;
+  --koenigsblau: #2a3fd6;
+  --koenigsblau-dunkel: #1d2ca3;
+  --koenigsblau-hell: #e3e7ff;
+  --einfuegen: #1f7a47;
+  --einfuegen-bg: #ddf2e3;
+  --loeschen: #b42318;
+  --loeschen-bg: #fbe3e0;
+  --warnung: #9a5b00;
+  --warnung-bg: #fff1d6;
+  --radius: 10px;
+  --schatten: 0 1px 2px rgb(27 26 23 / 0.06), 0 8px 24px rgb(27 26 23 / 0.08);
+
+  /* Text auf Königsblau */
+  --auf-blau: #ffffff;
+  /* Hinweise in kleiner Schrift brauchen etwas mehr Kontrast als --tinte-3 */
+  --leise: #66625a;
+  --schleier: rgb(246 244 239 / 0.78);
+
+  --font-head: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
+  --font-text: 'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', ui-sans-serif, system-ui, sans-serif;
+  --font-code: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+
+  --fs-greeting: 2.6rem;
+  --fs-page: 1.75rem;
+  --fs-section: 1.2rem;
+  --fs-text: 1rem;
+  --fs-small: 0.875rem;
+
+  --sidebar-w: 280px;
+  --side-w: 360px;
+  --chat-w: 760px;
+
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --papier: #1a1917;
+  --papier-2: #222120;
+  --papier-3: #2d2b29;
+  --blatt: #262523;
+  --tinte: #f1eee7;
+  --tinte-2: #bdb8ad;
+  --tinte-3: #8a867c;
+  --koenigsblau: #7d8cff;
+  --koenigsblau-dunkel: #a5b0ff;
+  --koenigsblau-hell: #2a2f5c;
+  --einfuegen: #6fd39a;
+  --einfuegen-bg: #1e3a2a;
+  --loeschen: #ff8a80;
+  --loeschen-bg: #4a2320;
+  --warnung: #f4b860;
+  --warnung-bg: #3d2f14;
+  --auf-blau: #11143a;
+  --leise: #a19c91;
+  --schleier: rgb(26 25 23 / 0.8);
+  --schatten: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
+  color-scheme: dark;
+}

@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/prepare-pyodide.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/prepare-pyodide.mjs",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "pyodide:voll": "node ../../packages/sandbox/scripts/fetch-pyodide.mjs public/pyodide"
   },
   "dependencies": {
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.0",

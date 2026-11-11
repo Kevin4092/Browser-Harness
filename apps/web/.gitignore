@@ -1,0 +1,3 @@
+public/pyodide/
+dist/
+screenshots/*.tmp.png
