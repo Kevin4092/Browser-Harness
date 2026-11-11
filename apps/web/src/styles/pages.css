@@ -510,3 +510,94 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Regeln, Übersichten */
+.rule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.rule-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.3rem 0.4rem 0.3rem 0.7rem;
+  border-radius: 8px;
+  background: var(--papier-2);
+}
+
+.dialog .rule-list li {
+  background: var(--papier);
+}
+
+.rule-kind {
+  font-size: 0.8rem;
+  font-weight: 650;
+  width: 6.5rem;
+  flex: none;
+  color: var(--tinte-2);
+}
+
+.rule-kind.is-allow {
+  color: var(--einfuegen);
+}
+
+.rule-kind.is-deny {
+  color: var(--loeschen);
+}
+
+.rule-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.rule-add {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 1.2rem;
+  max-width: 760px;
+}
+
+.rule-add select {
+  width: auto;
+}
+
+.overview-block + .overview-block {
+  margin-top: 0.6rem;
+}
+
+.overview-block p {
+  margin: 0.15rem 0;
+  overflow-wrap: anywhere;
+}
+
+.hbar-track span.is-free {
+  background: var(--papier-3);
+}
+
+.toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  max-width: 640px;
+  cursor: pointer;
+}
+
+.toggle input {
+  accent-color: var(--koenigsblau);
+  width: 1.05rem;
+  height: 1.05rem;
+  margin-top: 0.2rem;
+  flex: none;
+}
+
+@media (max-width: 760px) {
+  .rule-add {
+    grid-template-columns: 1fr;
+  }
+}

@@ -5,6 +5,7 @@ import { app, type Dialog as DialogState } from '../state/app';
 import { Dialog } from './Dialog';
 import { useApp, useAsync } from './hooks';
 import { Markdown } from './Markdown';
+import { OverviewDialog } from './Overview';
 
 export function Dialogs() {
   const dialog = useApp((s) => s.dialog);
@@ -21,6 +22,8 @@ export function Dialogs() {
       return <SkillsDialog onClose={close} />;
     case 'upload':
       return <UploadDialog onClose={close} />;
+    case 'overview':
+      return <OverviewDialog what={dialog.what} onClose={close} />;
   }
 }
 

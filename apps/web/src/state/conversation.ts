@@ -38,13 +38,14 @@ export interface Notice {
   /** erscheint nach so vielen Nachrichten */
   afterIndex: number;
   text: string;
-  tone: 'info' | 'warning' | 'error';
+  /** hook = leise Zeile (Hooks, geladene Werkzeuge) */
+  tone: 'info' | 'warning' | 'error' | 'hook';
   /** Markdown erlaubt */
   markdown?: boolean;
 }
 
 export type ConvItem =
-  | { kind: 'user'; key: string; index: number; turn?: number; text: string; images: string[] }
+  | { kind: 'user'; key: string; index: number; turn?: number; text: string; images: string[]; steered?: boolean }
   | { kind: 'assistant'; key: string; index: number; text: string; reasoning?: string; streaming?: boolean }
   | { kind: 'tools'; key: string; entries: ToolEntry[] }
   | { kind: 'summary'; key: string; text: string }
@@ -91,8 +92,9 @@ export function reduceAgentEvent(session: SessionView, live: LiveState, e: Agent
       const messages = [...session.messages.slice(0, e.index), e.message];
       const next = { ...session, messages };
       if (e.message.role === 'user' && !isSyntheticUser(e.message) && !session.turns.some((t) => t.index === e.index)) {
-        next.turns = [...session.turns, { turn: session.turns.length, index: e.index, text: textOf(e.message).slice(0, 200), time: Date.now() }];
-        if (next.title === 'Neue Sitzung' && textOf(e.message).trim()) next.title = textOf(e.message).trim().replace(/\s+/g, ' ').slice(0, 60);
+        const shown = e.message.display ?? textOf(e.message);
+        if (!e.message.steered) next.turns = [...session.turns, { turn: session.turns.length, index: e.index, text: shown.slice(0, 200), time: Date.now() }];
+        if (next.title === 'Neue Sitzung' && shown.trim()) next.title = shown.trim().replace(/\s+/g, ' ').slice(0, 60);
       }
       return { session: next, live: e.message.role === 'assistant' ? { ...live, streamText: '', streamReasoning: '' } : live };
     }
@@ -143,7 +145,7 @@ export function buildConversation(session: SessionView, live: LiveState, notices
         return;
       }
       if (text.startsWith(TOOL_IMAGES_PREFIX)) return;
-      items.push({ kind: 'user', key: `m:${i}`, index: i, turn: turnByIndex.get(i), text, images: imagesOf(m) });
+      items.push({ kind: 'user', key: `m:${i}`, index: i, turn: turnByIndex.get(i), text: m.display ?? text, images: imagesOf(m), steered: m.steered || undefined });
       return;
     }
     if (m.role === 'assistant') {

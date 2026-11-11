@@ -6,8 +6,11 @@ import {
   INIT_PROMPT,
   MODE_ALIASES,
   MODE_LABELS,
+  type BuiltinOutputStyle,
+  type JobView,
   OUTPUT_STYLE_LABELS,
   type OutputStyle,
+  type ThinkingMode,
   parseSlashCommand,
   type PermissionDecision,
   type PermissionMode,
@@ -18,7 +21,7 @@ import {
 } from '@bh/agent-core';
 import type { FileStat } from '@bh/fs';
 import { type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type SkillInfo } from '@bh/model-client';
-import type { HostApi, IndexProgressInfo, MountedFolder, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
+import type { ExtensionsInfo, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
 import { DB, openKV } from '../agent/stores/kv';
@@ -40,7 +43,21 @@ export type Dialog =
   | { type: 'rewind'; turn: number; text: string }
   | { type: 'knowledge-save'; title: string; content: string; source?: string; loading?: boolean; error?: string }
   | { type: 'skills' }
-  | { type: 'upload' };
+  | { type: 'upload' }
+  | { type: 'overview'; what: OverviewKind };
+
+export type OverviewKind = 'befehle' | 'agenten' | 'hooks' | 'mcp' | 'rechte' | 'aufgaben' | 'kontext';
+
+export const THINKING_LABELS: Record<ThinkingMode, string> = { auto: 'Denken: automatisch', on: 'Denken: an', off: 'Denken: aus' };
+
+export function styleLabel(style: OutputStyle): string {
+  return OUTPUT_STYLE_LABELS[style as BuiltinOutputStyle] ?? style;
+}
+
+export interface OutboxItem {
+  input: string | ContentPart[];
+  display?: string;
+}
 
 export interface Toast {
   id: number;
@@ -77,7 +94,11 @@ export interface AppState {
   filesVersion: number;
   knowledge: { bases: KnowledgeBase[]; status: KnowledgeStatus; error?: string };
   index: IndexProgressInfo | null;
-  outbox: (string | ContentPart[])[];
+  outbox: OutboxItem[];
+  /** Eingesteuerte Nachrichten, die noch nicht im Verlauf angekommen sind */
+  steering: string[];
+  extensions: ExtensionsInfo;
+  jobs: JobView[];
   toast: Toast | null;
   dialog: Dialog | null;
   composerInsert: { text: string; nonce: number; append?: boolean } | null;
@@ -149,6 +170,9 @@ export class AppController {
       knowledge: { bases: [], status: 'idle' },
       index: null,
       outbox: [],
+      steering: [],
+      extensions: { commands: [], agents: [], styles: [], resources: [] },
+      jobs: [],
       toast: null,
       dialog: null,
       composerInsert: null,
@@ -219,7 +243,7 @@ export class AppController {
       removeEventListener: (type, l) => worker.removeEventListener(type, l),
     };
     worker.addEventListener('error', (e) => {
-      console.error('Agent-Worker:', e.message);
+      console.error('Agent-Worker:', e.message, e.filename, e.lineno, e.error);
       this.toast(`Im Agenten ist ein Fehler aufgetreten: ${e.message || 'unbekannt'}`, 'error');
     });
     const peer = new RpcPeer<HostApi, WorkerApi, never, WorkerEvent>(endpoint, {
@@ -242,6 +266,7 @@ export class AppController {
       sessions: res.sessions,
       folders: res.folders,
       skills: res.skills,
+      extensions: res.extensions,
     });
     for (const w of res.warnings) this.toast(w, 'warning');
     if (res.folders.length) await this.reloadTree();
@@ -261,7 +286,9 @@ export class AppController {
         reject(new DOMException('Abgebrochen', 'AbortError'));
       };
       signal.addEventListener('abort', onAbort, { once: true });
-      this.set((s) => ({ pending: [...s.pending, make(done, id)] }));
+      const req = make(done, id);
+      this.set((s) => ({ pending: [...s.pending, req] }));
+      this.notify(req.type === 'permission' ? 'Rückfrage: Darf ich weitermachen?' : req.type === 'plan' ? 'Ein Plan wartet auf deine Freigabe' : 'Ich habe eine Frage an dich');
     });
   }
 
@@ -275,8 +302,14 @@ export class AppController {
       defaultMode: s.defaultMode,
       outputStyle: s.outputStyle,
       modelId: s.modelId,
+      planModelId: s.planModelId,
+      thinking: s.thinking,
       personalInstructions: s.personalInstructions,
       personalSkills: s.personalSkills,
+      personalCommands: s.personalCommands,
+      personalAgents: s.personalAgents,
+      personalStyles: s.personalStyles,
+      userRules: s.userRules,
       knowledgeBases: this.state.knowledge.bases.map(({ id, name, description, myRole }) => ({ id, name, description, myRole })),
     };
   }
@@ -288,8 +321,28 @@ export class AppController {
         const { session, live } = reduceAgentEvent(this.state.session, this.state.live, ev);
         this.set({ session, live });
         if (ev.type === 'error') this.notice(`Es ist ein Fehler aufgetreten: ${ev.message}`, 'error');
+        if (ev.type === 'message' && ev.message.steered) this.set((s) => ({ steering: s.steering.slice(1) }));
+        if (ev.type === 'jobs') {
+          const started = ev.jobs.some((j) => j.status === 'running' && !this.state.jobs.some((o) => o.id === j.id));
+          this.set({ jobs: ev.jobs });
+          if (started) this.set({ side: { open: true, tab: 'todos' } });
+        }
+        if (ev.type === 'hook') {
+          const text = `Hook ${ev.event}${ev.source ? ` (${ev.source})` : ''}: ${ev.outcome === 'blocked' ? 'blockiert' : ev.outcome === 'warning' ? 'Warnung' : 'ausgeführt'}${ev.message ? ` – ${ev.message}` : ''}`;
+          this.notice(text, ev.outcome === 'blocked' ? 'error' : ev.outcome === 'warning' ? 'warning' : 'hook');
+        }
+        if (ev.type === 'rules_changed') {
+          if (ev.scope === 'user') {
+            const r = this.state.settings.userRules;
+            void this.updateSettings({ userRules: { ...r, [ev.kind]: [...new Set([...(r[ev.kind] ?? []), ev.rule])] } }, false);
+          }
+          this.toast(`Regel gespeichert: ${ev.rule} – ${ev.scope === 'user' ? 'gilt für dich überall' : 'gilt in diesem Ordner'}.`);
+        }
+        if (ev.type === 'tools_activated') this.notice(`Werkzeuge geladen: ${ev.names.join(', ')}`, 'hook');
         if (ev.type === 'done') {
           if (ev.reason === 'aborted') this.notice('Abgebrochen.', 'info');
+          this.set({ steering: [] });
+          if (ev.reason === 'completed' || ev.reason === 'error') this.notify(ev.reason === 'error' ? 'Die Aufgabe wurde mit einem Fehler beendet' : 'Fertig – die Antwort ist da');
           void this.flushOutbox();
         }
         if (ev.type === 'compaction') this.notice(`Der Verlauf wurde zusammengefasst (${formatTokens(ev.beforeTokens)} → ${formatTokens(ev.afterTokens)} Token).`, 'info');
@@ -332,6 +385,9 @@ export class AppController {
         return;
       case 'skills':
         this.set({ skills: e.skills });
+        return;
+      case 'extensions':
+        this.set({ extensions: e.extensions });
         return;
       case 'warning':
         this.toast(e.message, 'warning');
@@ -683,34 +739,97 @@ export class AppController {
   // ───────────────────────── Gespräch ─────────────────────────
 
   /** Eingabe aus dem Eingabefeld: Slash-Befehl oder Nachricht */
-  async submit(text: string, images: string[] = []): Promise<void> {
+  /**
+   * Eingabe aus dem Eingabefeld: Slash-Befehl, #-Notiz oder Nachricht.
+   * Während der Arbeit wird eine Nachricht eingesteuert (fließt beim nächsten Schritt ein);
+   * mit `later` wartet sie, bis die Aufgabe fertig ist.
+   */
+  async submit(text: string, images: string[] = [], opts: { later?: boolean } = {}): Promise<void> {
     const trimmed = text.trim();
     if (!trimmed && !images.length) return;
     if (trimmed.startsWith('/') && !images.length) {
-      const cmd = parseSlashCommand(trimmed, this.state.skills);
+      const cmd = parseSlashCommand(trimmed, this.state.skills, this.state.extensions.commands);
       if (cmd) {
         await this.runCommand(cmd);
         return;
       }
     }
+    if (/^#(?!#)\s*\S/.test(trimmed) && !images.length) {
+      try {
+        const m = await this.call('quickMemory', { text: trimmed });
+        if (m) this.notice(`Gemerkt: „${m.description}“. Ändern oder löschen kannst du es in den Einstellungen unter Gedächtnis.`, 'info');
+      } catch (e) {
+        this.notice(`Die Notiz konnte nicht gespeichert werden: ${(e as Error).message}`, 'error');
+      }
+      return;
+    }
+    const withContext = await this.attachResources(trimmed);
+    const display = withContext !== trimmed ? trimmed : undefined;
     const input: string | ContentPart[] = images.length
-      ? [{ type: 'text', text: trimmed || 'Siehe Bild.' }, ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))]
-      : trimmed;
-    await this.sendMessage(input);
+      ? [{ type: 'text', text: withContext || 'Siehe Bild.' }, ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))]
+      : withContext;
+    await this.sendMessage(input, display, opts.later);
   }
 
-  async sendMessage(input: string | ContentPart[]): Promise<void> {
+  /** @server:uri-Erwähnungen von MCP-Ressourcen: Inhalt als Kontext anhängen */
+  private async attachResources(text: string): Promise<string> {
+    const res = this.state.extensions.resources;
+    if (!res.length) return text;
+    const found = res.filter((r) => text.includes(`@${r.server}:${r.uri}`));
+    if (!found.length) return text;
+    const parts: string[] = [];
+    for (const r of found.slice(0, 5)) {
+      try {
+        const content = await this.call('readMcpResource', { server: r.server, uri: r.uri });
+        parts.push(`<ressource server="${r.server}" uri="${r.uri}">\n${content.slice(0, 50_000)}\n</ressource>`);
+      } catch (e) {
+        this.notice(`${r.server}:${r.uri} konnte nicht gelesen werden: ${(e as Error).message}`, 'warning');
+      }
+    }
+    return parts.length ? `${text}\n\n${parts.join('\n\n')}` : text;
+  }
+
+  async sendMessage(input: string | ContentPart[], display?: string, later = false): Promise<void> {
     if (this.state.view !== 'work') this.go('work');
     if (this.state.live.running) {
-      this.set((s) => ({ outbox: [...s.outbox, input] }));
+      if (!later) {
+        const shown = display ?? (typeof input === 'string' ? input : (input.find((p) => p.type === 'text') as { text: string } | undefined)?.text ?? 'Bild');
+        const ok = await this.call('steer', { input, display }).catch(() => false);
+        if (ok) {
+          this.set((s) => ({ steering: [...s.steering, shown] }));
+          return;
+        }
+        if (this.state.live.running) {
+          this.set((s) => ({ outbox: [...s.outbox, { input, display }] }));
+          return;
+        }
+      } else {
+        this.set((s) => ({ outbox: [...s.outbox, { input, display }] }));
+        return;
+      }
+    }
+    this.set((s) => ({ live: { ...s.live, running: true, status: null } }));
+    try {
+      await this.call('send', { input, display });
+    } catch (e) {
+      this.set({ live: { ...IDLE } });
+      this.notice((e as Error).message, 'error');
+    }
+  }
+
+  /** Arbeit im Worker, die selbst eine Agent-Runde startet (Befehle, /prüfen) */
+  private async runAgentTask(fn: () => Promise<unknown>): Promise<void> {
+    if (this.state.view !== 'work') this.go('work');
+    if (this.state.live.running) {
+      this.toast('Bitte warte, bis die aktuelle Aufgabe fertig ist, oder brich sie ab.', 'warning');
       return;
     }
     this.set((s) => ({ live: { ...s.live, running: true, status: null } }));
     try {
-      await this.call('send', { input });
+      await fn();
     } catch (e) {
       this.set({ live: { ...IDLE } });
-      this.notice((e as Error).message, 'error');
+      this.notice((e as Error).message, 'warning');
     }
   }
 
@@ -718,7 +837,91 @@ export class AppController {
     const [next, ...rest] = this.state.outbox;
     if (next === undefined) return;
     this.set({ outbox: rest });
-    await this.sendMessage(next);
+    await this.sendMessage(next.input, next.display);
+  }
+
+  // ───────────────────────── Benachrichtigungen ─────────────────────────
+
+  /** Browser-Benachrichtigung, wenn der Tab im Hintergrund ist */
+  notify(body: string): void {
+    if (!this.state.settings.notifications || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (typeof document !== 'undefined' && !document.hidden) return;
+    try {
+      const n = new Notification('Browser Harness', { body, icon: '/icons/icon.svg', tag: 'bh-status' });
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+    } catch {
+      /* z. B. Richtlinie der IT */
+    }
+  }
+
+  async enableNotifications(on: boolean): Promise<void> {
+    if (on && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+      const p = await Notification.requestPermission();
+      if (p !== 'granted') {
+        this.toast('Der Browser erlaubt keine Benachrichtigungen für diese Seite.', 'warning');
+        await this.updateSettings({ notifications: false }, false);
+        return;
+      }
+    }
+    await this.updateSettings({ notifications: on }, false);
+  }
+
+  // ───────────────────────── Weitere Sitzungsfunktionen ─────────────────────────
+
+  async setThinking(mode: ThinkingMode): Promise<void> {
+    await this.call('setThinking', { mode });
+    await this.updateSettings({ thinking: mode }, false);
+  }
+
+  async fork(turn?: number, text?: string): Promise<void> {
+    if (this.state.live.running) {
+      this.toast('Abzweigen geht, sobald die aktuelle Aufgabe fertig ist.', 'warning');
+      return;
+    }
+    try {
+      const snap = await this.call('fork', { turn });
+      this.applySnapshot(snap);
+      this.go('work');
+      this.notice(turn !== undefined ? 'Neue Sitzung abgezweigt – das Gespräch bis vor dieser Nachricht ist übernommen.' : 'Neue Sitzung abgezweigt – das bisherige Gespräch ist übernommen. Die ursprüngliche Sitzung bleibt unverändert.');
+      if (text) this.insertIntoComposer(text);
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  async exportConversation(): Promise<void> {
+    const md = await this.call('exportMarkdown', {});
+    const name = `${this.state.session.title.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'Sitzung'}.md`;
+    const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    this.notice(`Gespräch als „${name}“ heruntergeladen.`);
+  }
+
+  overview(): Promise<Overview> {
+    return this.call('overview', {});
+  }
+
+  contextBreakdown() {
+    return this.call('contextBreakdown', {});
+  }
+
+  async editRule(scope: 'user' | 'workspace', kind: 'allow' | 'ask' | 'deny', rule: string, remove = false): Promise<Overview> {
+    const o = await this.call('editRule', { scope, kind, rule, remove });
+    if (scope === 'user') await this.updateSettings({ userRules: o.rules.user }, false);
+    return o;
+  }
+
+  stopJob(id: string): void {
+    void this.call('jobStop', { id });
   }
 
   removeFromOutbox(i: number): void {
@@ -771,8 +974,9 @@ export class AppController {
   // ───────────────────────── Slash-Befehle ─────────────────────────
 
   async runCommand(cmd: NonNullable<ReturnType<typeof parseSlashCommand>>): Promise<void> {
-    if (cmd.kind === 'skill') {
-      await this.sendMessage(skillInvocationPrompt(cmd.skill, cmd.args));
+    if (cmd.kind === 'skill' || cmd.kind === 'command') {
+      const name = cmd.kind === 'skill' ? cmd.skill : cmd.command;
+      await this.runAgentTask(() => this.call('runCommand', { name, args: cmd.args }));
       return;
     }
     if (cmd.kind === 'unknown') {
@@ -845,13 +1049,15 @@ export class AppController {
         return;
       case 'stil': {
         const map: Record<string, OutputStyle> = { standard: 'standard', kurz: 'kurz', knapp: 'kurz', erklaerend: 'erklaerend', erklärend: 'erklaerend', ausfuehrlich: 'erklaerend', ausführlich: 'erklaerend' };
-        const style = map[cmd.args.toLowerCase()];
+        const custom = s.extensions.styles.find((x) => x.name.toLowerCase() === cmd.args.toLowerCase());
+        const style = custom?.name ?? map[cmd.args.toLowerCase()];
         if (!style) {
-          this.notice(`Ausgabestil: **${OUTPUT_STYLE_LABELS[s.settings.outputStyle]}**. Wechseln mit \`/stil standard\`, \`/stil kurz\` oder \`/stil erklaerend\`.`, 'info', true);
+          const names = ['standard', 'kurz', 'erklaerend', ...s.extensions.styles.map((x) => x.name)];
+          this.notice(`Ausgabestil: **${styleLabel(s.settings.outputStyle)}**. Wechseln mit ${names.map((n) => `\`/stil ${n}\``).join(', ')}.`, 'info', true);
           return;
         }
         await this.updateSettings({ outputStyle: style });
-        this.notice(`Ausgabestil: ${OUTPUT_STYLE_LABELS[style]}.`);
+        this.notice(`Ausgabestil: ${styleLabel(style)}.`);
         return;
       }
       case 'kosten': {
@@ -878,6 +1084,67 @@ export class AppController {
         return;
       case 'hilfe':
         this.go('help');
+        return;
+      case 'kontext':
+      case 'befehle':
+      case 'agenten':
+      case 'hooks':
+      case 'rechte':
+      case 'mcp':
+      case 'aufgaben':
+        this.openDialog({ type: 'overview', what: cmd.name });
+        return;
+      case 'export':
+        if (!s.session.messages.length) {
+          this.notice('Es gibt noch nichts zu exportieren.');
+          return;
+        }
+        await this.exportConversation();
+        return;
+      case 'abzweigen':
+        if (!s.session.messages.length) {
+          this.notice('Es gibt noch kein Gespräch zum Abzweigen.');
+          return;
+        }
+        await this.fork();
+        return;
+      case 'prüfen':
+        await this.runAgentTask(() => this.call('review', {}));
+        return;
+      case 'denken': {
+        const map: Record<string, ThinkingMode> = { an: 'on', ein: 'on', on: 'on', aus: 'off', off: 'off', auto: 'auto', automatisch: 'auto' };
+        const mode = cmd.args ? map[cmd.args.toLowerCase()] : s.settings.thinking === 'on' ? 'off' : 'on';
+        if (!mode) {
+          this.notice('Möglich sind: `/denken an`, `/denken aus`, `/denken auto`.', 'warning', true);
+          return;
+        }
+        await this.setThinking(mode);
+        this.notice(`${THINKING_LABELS[mode]}.${mode === 'auto' ? ' Ich denke gründlich nach, wenn du es verlangst („denk gründlich nach“).' : ''}`);
+        return;
+      }
+      case 'modell': {
+        const models = s.config?.models ?? [];
+        const q = cmd.args.toLowerCase();
+        const m = q ? models.find((x) => x.id.toLowerCase() === q || x.label.toLowerCase() === q) ?? models.find((x) => x.id.toLowerCase().includes(q) || x.label.toLowerCase().includes(q)) : undefined;
+        if (!m) {
+          this.notice(`Modell: **${models.find((x) => x.id === s.session.modelId)?.label ?? s.session.modelId}**. Verfügbar: ${models.map((x) => `\`${x.id}\``).join(', ')}.`, 'info', true);
+          return;
+        }
+        await this.setModel(m.id);
+        this.notice(`Modell: ${m.label}.`);
+        return;
+      }
+      case 'umbenennen':
+        if (!cmd.args) {
+          this.notice('Bitte einen Titel angeben, z. B. `/umbenennen Angebot Müller`.', 'warning', true);
+          return;
+        }
+        if (!s.session.messages.length) {
+          this.notice('Die Sitzung ist noch leer; sie bekommt ihren Titel mit der ersten Nachricht.');
+          return;
+        }
+        await this.renameSession(s.session.id, cmd.args);
+        this.notice(`Sitzung heißt jetzt „${cmd.args}“.`);
         return;
     }
   }

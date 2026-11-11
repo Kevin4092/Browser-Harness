@@ -3,8 +3,8 @@
  * im Gateway (user-data), damit sie auf jedem Rechner gelten. Fällt das Gateway aus,
  * bleibt die lokale Kopie maßgeblich.
  */
-import type { OutputStyle, PermissionMode } from '@bh/agent-core';
-import type { Skill } from '@bh/model-client';
+import type { OutputStyle, PermissionMode, ThinkingMode } from '@bh/agent-core';
+import type { AgentDef, CommandDef, OutputStyleDef, PermissionRuleSet, Skill } from '@bh/model-client';
 import type { KV } from './kv';
 
 export type Theme = 'system' | 'light' | 'dark';
@@ -17,6 +17,16 @@ export interface Settings {
   modelId: string;
   personalInstructions: string;
   personalSkills: Skill[];
+  personalCommands: CommandDef[];
+  personalAgents: AgentDef[];
+  personalStyles: OutputStyleDef[];
+  /** Persönliche Berechtigungsregeln (gelten in allen Ordnern) */
+  userRules: PermissionRuleSet;
+  thinking: ThinkingMode;
+  /** '' = Vorgabe der Firma */
+  planModelId: string;
+  /** Browser-Benachrichtigung, wenn eine Antwort fertig ist oder eine Rückfrage wartet */
+  notifications: boolean;
   sidePanelOpen: boolean;
 }
 
@@ -27,6 +37,13 @@ export const DEFAULT_SETTINGS: Settings = {
   modelId: '',
   personalInstructions: '',
   personalSkills: [],
+  personalCommands: [],
+  personalAgents: [],
+  personalStyles: [],
+  userRules: {},
+  thinking: 'auto',
+  planModelId: '',
+  notifications: false,
   sidePanelOpen: true,
 };
 
@@ -39,16 +56,32 @@ export interface UserDataApi {
 const KEY = 'settings';
 const REMOTE_INSTRUCTIONS = 'personal-instructions';
 const REMOTE_SKILLS = 'personal-skills';
+/** Weitere persönliche Daten im Gateway: Befehle, Agenten, Stile, Regeln */
+const REMOTE_EXTRA = 'personal-extensions';
+type Extra = Pick<Settings, 'personalCommands' | 'personalAgents' | 'personalStyles' | 'userRules'>;
+const extraOf = (s: Settings): Extra => ({ personalCommands: s.personalCommands, personalAgents: s.personalAgents, personalStyles: s.personalStyles, userRules: s.userRules });
 
 const MODES: PermissionMode[] = ['plan', 'readonly', 'ask', 'auto'];
-const STYLES: OutputStyle[] = ['standard', 'kurz', 'erklaerend'];
+
+const named = <T extends { name: string }>(v: unknown, map: (x: T) => T): T[] =>
+  Array.isArray(v) ? (v as T[]).filter((k) => k && typeof k.name === 'string' && k.name.trim()).map(map) : [];
+
+const ruleList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()) : []);
 
 /** Unbekannte oder kaputte Werte durch Vorgaben ersetzen */
 export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
   if (!['system', 'light', 'dark'].includes(s.theme)) s.theme = 'system';
   if (!MODES.includes(s.defaultMode) || s.defaultMode === 'plan') s.defaultMode = 'ask';
-  if (!STYLES.includes(s.outputStyle)) s.outputStyle = 'standard';
+  if (typeof s.outputStyle !== 'string' || !s.outputStyle) s.outputStyle = 'standard';
+  s.personalCommands = named<CommandDef>(s.personalCommands, (c) => ({ name: skillName(c.name), description: String(c.description ?? ''), argumentHint: c.argumentHint || undefined, model: c.model || undefined, allowedTools: Array.isArray(c.allowedTools) ? c.allowedTools : undefined, content: String(c.content ?? ''), source: 'personal' }));
+  s.personalAgents = named<AgentDef>(s.personalAgents, (a) => ({ name: skillName(a.name), description: String(a.description ?? ''), tools: Array.isArray(a.tools) && a.tools.length ? a.tools : undefined, model: a.model || undefined, prompt: String(a.prompt ?? ''), source: 'personal' }));
+  s.personalStyles = named<OutputStyleDef>(s.personalStyles, (x) => ({ name: skillName(x.name), description: String(x.description ?? ''), content: String(x.content ?? ''), source: 'personal' }));
+  const r = (s.userRules ?? {}) as PermissionRuleSet;
+  s.userRules = { allow: ruleList(r.allow), ask: ruleList(r.ask), deny: ruleList(r.deny) };
+  if (!['auto', 'on', 'off'].includes(s.thinking)) s.thinking = 'auto';
+  if (typeof s.planModelId !== 'string') s.planModelId = '';
+  s.notifications = s.notifications === true;
   if (typeof s.modelId !== 'string') s.modelId = '';
   if (typeof s.personalInstructions !== 'string') s.personalInstructions = '';
   s.personalSkills = Array.isArray(s.personalSkills)
@@ -89,12 +122,14 @@ export class SettingsStore {
     const local = await this.loadLocal();
     if (!this.remote) return { settings: local, remoteOk: false };
     try {
-      const [ins, skills] = await Promise.all([
+      const [ins, skills, extra] = await Promise.all([
         this.remote.getUserData<string>(REMOTE_INSTRUCTIONS),
         this.remote.getUserData<Skill[]>(REMOTE_SKILLS),
+        this.remote.getUserData<Partial<Extra>>(REMOTE_EXTRA),
       ]);
       const merged = sanitizeSettings({
         ...local,
+        ...(extra.value && typeof extra.value === 'object' ? extra.value : {}),
         personalInstructions: typeof ins.value === 'string' ? ins.value : local.personalInstructions,
         personalSkills: Array.isArray(skills.value) ? skills.value : local.personalSkills,
       });
@@ -114,6 +149,7 @@ export class SettingsStore {
       const jobs: Promise<unknown>[] = [];
       if (!prev || prev.personalInstructions !== s.personalInstructions) jobs.push(this.remote.putUserData(REMOTE_INSTRUCTIONS, s.personalInstructions));
       if (!prev || JSON.stringify(prev.personalSkills) !== JSON.stringify(s.personalSkills)) jobs.push(this.remote.putUserData(REMOTE_SKILLS, s.personalSkills));
+      if (!prev || JSON.stringify(extraOf(sanitizeSettings(prev))) !== JSON.stringify(extraOf(s))) jobs.push(this.remote.putUserData(REMOTE_EXTRA, extraOf(s)));
       await Promise.all(jobs);
       return true;
     } catch {

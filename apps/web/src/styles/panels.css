@@ -225,3 +225,58 @@
   justify-items: start;
   margin: 0.2rem 0 0.6rem;
 }
+
+/* Hintergrundaufgaben */
+.jobs {
+  margin-top: 1.5rem;
+}
+
+.jobs .side-title {
+  padding-left: 0;
+}
+
+.jobs ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.job-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.job-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.job-status {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--tinte-2);
+}
+
+.job.is-running .job-status {
+  color: var(--koenigsblau);
+}
+
+.job.is-failed .job-status {
+  color: var(--loeschen);
+}
+
+.job p {
+  margin: 0.1rem 0 0.3rem;
+}
+
+.job-tail {
+  font-size: 0.78rem;
+  max-height: 160px;
+  white-space: pre-wrap;
+  background: var(--blatt);
+}

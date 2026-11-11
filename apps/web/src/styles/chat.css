@@ -862,7 +862,7 @@
   gap: 0.45rem;
 }
 
-.prompt-deny label {
+.prompt-deny > label {
   font-weight: 600;
 }
 
@@ -963,4 +963,78 @@
     padding-left: 1rem;
     padding-right: 1rem;
   }
+}
+
+/* ───────── Einsteuern, Hooks, Hinweise ───────── */
+
+.hook-line {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--tinte-2);
+}
+
+.hook-line svg {
+  flex: none;
+}
+
+.notice.is-error.hook {
+  font-size: 0.86rem;
+}
+
+.msg-user.is-steered .bubble {
+  background: var(--koenigsblau-hell);
+}
+
+.steer-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--koenigsblau);
+  margin-bottom: 0.2rem;
+}
+
+.composer-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0.75rem 0 auto;
+  font-size: 0.8rem;
+  color: var(--tinte-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.outbox li svg {
+  color: var(--koenigsblau);
+  flex: none;
+}
+
+.scope-choice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.5rem;
+  margin: 0.25rem 0 0.4rem;
+}
+
+.prompt .scope-choice .choice {
+  background: var(--blatt);
+}
+
+.prompt .scope-choice .choice.is-on {
+  box-shadow: inset 0 0 0 2px var(--koenigsblau);
+}
+
+.choice.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.prompt-deny input {
+  background: var(--blatt);
 }

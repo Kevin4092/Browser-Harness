@@ -1,7 +1,7 @@
 import { completeCommands } from '@bh/agent-core';
 import type { ContentPart } from '@bh/model-client';
-import { ArrowUp, At, Image as ImageIcon, Stop, X } from '@phosphor-icons/react';
-import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowBendDownRight, ArrowUp, At, Image as ImageIcon, Notebook, Stop, X } from '@phosphor-icons/react';
+import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../state/app';
 import { useApp } from './hooks';
 
@@ -13,13 +13,23 @@ export interface Suggestion {
   hint?: string;
 }
 
+/** Ordner aus der Dateiliste (mit abschließendem „/“) */
+export function folderPaths(paths: string[]): string[] {
+  const dirs = new Set<string>();
+  for (const p of paths) {
+    const parts = p.split('/');
+    for (let i = 1; i < parts.length; i++) dirs.add(`${parts.slice(0, i).join('/')}/`);
+  }
+  return [...dirs];
+}
+
 /** Dateivorschläge für „@…“: Präfix im Dateinamen zuerst, dann Teiltreffer im Pfad */
 export function fileSuggestions(paths: string[], query: string, max = 8): Suggestion[] {
   const q = query.toLowerCase();
   const scored: { p: string; s: number }[] = [];
   for (const p of paths) {
     const lower = p.toLowerCase();
-    const name = lower.split('/').pop() ?? lower;
+    const name = lower.replace(/\/$/, '').split('/').pop() ?? lower;
     let s = -1;
     if (!q) s = 1;
     else if (name.startsWith(q)) s = 3;
@@ -29,7 +39,12 @@ export function fileSuggestions(paths: string[], query: string, max = 8): Sugges
     if (scored.length > 2000) break;
   }
   scored.sort((a, b) => b.s - a.s || a.p.length - b.p.length || a.p.localeCompare(b.p));
-  return scored.slice(0, max).map(({ p }) => ({ value: p, label: p.split('/').pop() ?? p, hint: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : undefined }));
+  return scored.slice(0, max).map(({ p }) => {
+    const isDir = p.endsWith('/');
+    const clean = isDir ? p.slice(0, -1) : p;
+    const parent = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : undefined;
+    return { value: p, label: `${clean.split('/').pop() ?? clean}${isDir ? '/' : ''}`, hint: isDir ? `Ordner${parent ? ` in ${parent}` : ''}` : parent };
+  });
 }
 
 export function mentionFor(path: string): string {
@@ -40,6 +55,41 @@ function outboxText(m: string | ContentPart[]): string {
   if (typeof m === 'string') return m;
   const t = m.find((p): p is Extract<ContentPart, { type: 'text' }> => p.type === 'text');
   return t?.text ?? 'Bild';
+}
+
+/** Große Bilder vor dem Senden verkleinern (lange Seite höchstens 1600 px) */
+export async function downscaleImage(file: File, maxSide = 1600): Promise<string> {
+  const original = await readAsDataUrl(file);
+  if (typeof createImageBitmap === 'undefined') return original;
+  let bmp: ImageBitmap;
+  try {
+    bmp = await createImageBitmap(file);
+  } catch {
+    return original;
+  }
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  if (scale === 1 && file.size < 1.5 * 1024 * 1024) {
+    bmp.close();
+    return original;
+  }
+  const w = Math.round(bmp.width * scale);
+  const h = Math.round(bmp.height * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return original;
+  const png = file.type === 'image/png' || file.type === 'image/gif';
+  if (!png) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.drawImage(bmp, 0, 0, w, h);
+  bmp.close();
+  // Bildschirmfotos (PNG) bleiben scharf, solange sie nicht zu groß werden; Fotos als JPEG
+  let out = png ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.85);
+  if (png && out.length > 2_000_000) out = canvas.toDataURL('image/jpeg', 0.88);
+  return out.length < original.length ? out : original;
 }
 
 function readAsDataUrl(file: File): Promise<string> {
@@ -59,11 +109,16 @@ export function Composer() {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  /** Cursorposition, die nach dem nächsten Rendern gesetzt wird (synchron, damit schnelles Tippen nicht verrutscht) */
+  const pendingCaret = useRef<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const running = useApp((s) => s.live.running);
   const fileIndex = useApp((s) => s.fileIndex);
   const skills = useApp((s) => s.skills);
   const outbox = useApp((s) => s.outbox);
+  const steering = useApp((s) => s.steering);
+  const commands = useApp((s) => s.extensions.commands);
+  const resources = useApp((s) => s.extensions.resources);
   const insert = useApp((s) => s.composerInsert);
   const vision = useApp((s) => !!s.config?.models.find((m) => m.id === s.session.modelId)?.profile.vision);
   const hasFolder = useApp((s) => s.folders.length > 0);
@@ -82,6 +137,15 @@ export function Composer() {
     });
   }, [insert]);
 
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (el && pendingCaret.current !== null) {
+      el.focus();
+      el.setSelectionRange(pendingCaret.current, pendingCaret.current);
+      pendingCaret.current = null;
+    }
+  }, [text]);
+
   useEffect(() => {
     const el = ta.current;
     if (!el) return;
@@ -94,18 +158,24 @@ export function Composer() {
     const before = text.slice(0, caret);
     const slash = /^\/([\p{L}\p{N}_-]*)$/u.exec(before);
     if (slash) {
-      const items = completeCommands(slash[1]!, skills)
+      const items = completeCommands(slash[1]!, skills, commands)
         .filter((c) => c.name !== slash[1])
         .map((c) => ({ value: `/${c.name}${c.args ? ' ' : ''}`, label: `/${c.name}`, hint: c.args ? `${c.args} · ${c.description}` : c.description }));
       return { kind: 'command' as const, start: 0, query: slash[1]!, items };
     }
     const at = /(^|\s)@([^\s@"]*)$/.exec(before);
-    if (at && hasFolder) {
+    if (at && (hasFolder || resources.length)) {
       const start = before.length - at[2]!.length - 1;
-      return { kind: 'file' as const, start, query: at[2]!, items: fileSuggestions(fileIndex, at[2]!) };
+      const q = at[2]!;
+      const res = resources
+        .map((r) => ({ value: `${r.server}:${r.uri}`, label: r.name || r.uri, hint: `${r.server} · ${r.uri}` }))
+        .filter((r) => !q || r.value.toLowerCase().includes(q.toLowerCase()) || r.label.toLowerCase().includes(q.toLowerCase()))
+        .slice(0, 4);
+      const files = hasFolder ? fileSuggestions([...fileIndex, ...folderPaths(fileIndex)], q, 8 - res.length) : [];
+      return { kind: 'file' as const, start, query: q, items: [...files, ...res] };
     }
     return null;
-  }, [text, caret, skills, fileIndex, hasFolder]);
+  }, [text, caret, skills, commands, fileIndex, hasFolder, resources]);
 
   const key = completion ? `${completion.kind}:${completion.start}:${completion.query}` : null;
   const showCompletion = !!completion && completion.items.length > 0 && dismissed !== key;
@@ -116,20 +186,17 @@ export function Composer() {
     if (!completion) return;
     const item = completion.items[i];
     if (!item) return;
-    const insertText = completion.kind === 'file' ? `${mentionFor(item.value)} ` : item.value;
+    const insertText = completion.kind === 'file' ? (item.value.endsWith('/') ? mentionFor(item.value) : `${mentionFor(item.value)} `) : item.value;
     const next = text.slice(0, completion.start) + insertText + text.slice(caret);
     setText(next);
     const pos = completion.start + insertText.length;
-    requestAnimationFrame(() => {
-      ta.current?.focus();
-      ta.current?.setSelectionRange(pos, pos);
-      setCaret(pos);
-    });
+    pendingCaret.current = pos;
+    setCaret(pos);
   }
 
-  function submit() {
+  function submit(later = false) {
     if (!text.trim() && !images.length) return;
-    void app.submit(text, images);
+    void app.submit(text, images, { later });
     setText('');
     setImages([]);
     setCaret(0);
@@ -161,7 +228,7 @@ export function Composer() {
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      submit();
+      submit(running && (e.ctrlKey || e.metaKey));
     }
   }
 
@@ -173,11 +240,11 @@ export function Composer() {
       return;
     }
     for (const f of imgs) {
-      if (f.size > MAX_IMAGE_BYTES) {
-        app.toast(`${f.name} ist zu groß (höchstens 8 MB).`, 'warning');
+      if (f.size > MAX_IMAGE_BYTES * 4) {
+        app.toast(`${f.name} ist zu groß (höchstens 32 MB).`, 'warning');
         continue;
       }
-      const url = await readAsDataUrl(f);
+      const url = await downscaleImage(f);
       setImages((l) => [...l, url].slice(0, 6));
     }
   }
@@ -222,11 +289,21 @@ export function Composer() {
 
   return (
     <div className="composer-wrap">
+      {steering.length > 0 && (
+        <ul className="outbox" aria-label="Eingesteuerte Nachrichten" aria-live="polite">
+          {steering.map((m, i) => (
+            <li key={i}>
+              <ArrowBendDownRight size={14} weight="bold" aria-hidden />
+              <span className="quiet">Fließt beim nächsten Schritt ein:</span> {m}
+            </li>
+          ))}
+        </ul>
+      )}
       {outbox.length > 0 && (
         <ul className="outbox" aria-label="Wartende Nachrichten">
           {outbox.map((m, i) => (
             <li key={i}>
-              <span className="quiet">Wird gesendet, sobald ich fertig bin:</span> {outboxText(m)}
+              <span className="quiet">Wird gesendet, sobald ich fertig bin:</span> {m.display ?? outboxText(m.input)}
               <button type="button" className="icon-btn" aria-label="Wartende Nachricht entfernen" onClick={() => app.removeFromOutbox(i)}>
                 <X size={14} weight="bold" />
               </button>
@@ -327,12 +404,19 @@ export function Composer() {
               }}
             />
           </div>
+          {text.trim().startsWith('#') && !text.trim().startsWith('##') ? (
+            <span className="composer-hint">
+              <Notebook size={14} weight="bold" aria-hidden /> Wird als Notiz ins Gedächtnis übernommen
+            </span>
+          ) : running && text.trim() ? (
+            <span className="composer-hint">Enter: einsteuern · Strg+Enter: nach Abschluss senden</span>
+          ) : null}
           {running && !text.trim() && !images.length ? (
             <button type="button" className="send-btn is-stop" onClick={() => app.abort()} aria-label="Abbrechen (Esc)" title="Abbrechen (Esc)">
               <Stop size={18} weight="fill" />
             </button>
           ) : (
-            <button type="button" className="send-btn" onClick={submit} disabled={!text.trim() && !images.length} aria-label="Senden (Enter)" title="Senden (Enter)">
+            <button type="button" className="send-btn" onClick={() => submit()} disabled={!text.trim() && !images.length} aria-label={running ? 'Einsteuern (Enter)' : 'Senden (Enter)'} title={running ? 'Einsteuern (Enter)' : 'Senden (Enter)'}>
               <ArrowUp size={18} weight="bold" />
             </button>
           )}

@@ -43,7 +43,7 @@ export function textOf(content: ChatMessage['content'] | undefined): string {
 
 /** Entfernt eingeschleuste Systemhinweise aus der Nutzernachricht. */
 function cleanUserText(t: string): string {
-  const stripped = t.replace(/<(system-reminder|system|context|environment|anweisungen)[^>]*>[\s\S]*?<\/\1>/gi, '').trim();
+  const stripped = t.replace(/<(system-reminder|system|context|environment|anweisungen|hinweise|ressource)[^>]*>[\s\S]*?<\/\1>/gi, '').trim();
   return (stripped || t).trim();
 }
 

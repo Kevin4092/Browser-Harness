@@ -14,7 +14,21 @@ import {
   gatewaySkillSource,
   type HostCallbacks,
   InMemoryMemoryStore,
+  JobManager,
   type MemoryStore,
+  exportMarkdown,
+  expandCommand,
+  ExtensionRegistry,
+  type ExtensionSource,
+  forkState,
+  gatewayExtensionSource,
+  type ModelChoice,
+  parseQuickMemory,
+  REVIEW_PROMPT,
+  skillInvocationPrompt,
+  type ThinkingMode,
+  WORKSPACE_SETTINGS_FILE,
+  workspaceExtensionSource,
   newSessionState,
   type PermissionMode,
   type PythonService,
@@ -27,12 +41,26 @@ import {
   Workspace,
   workspaceSkillSource,
 } from '@bh/agent-core';
-import { DEFAULT_IGNORE, extname, type FileStat, type FileSystem, isTempOfficeFile, MemoryFs, MountFs } from '@bh/fs';
-import { type ContentPart, type GatewayClient, type GatewayConfig, type ModelClient, type ModelProfile, OpenAIClient, profileFor, type Skill } from '@bh/model-client';
-import { createDefaultTools, createMcpTools, makeExtractor, SemanticIndex } from '@bh/tools';
+import { DEFAULT_IGNORE, extname, type FileStat, type FileSystem, isTempOfficeFile, joinPath, MemoryFs, MountFs } from '@bh/fs';
+import { type ContentPart, type GatewayClient, type GatewayConfig, type ModelClient, type ModelProfile, OpenAIClient, type PermissionRuleSet, profileFor, type Skill } from '@bh/model-client';
+import {
+  createDefaultTools,
+  createMcpResourceTool,
+  createMcpTools,
+  expandMcpPrompt,
+  listMcpPromptCommands,
+  listMcpResources,
+  makeExtractor,
+  type McpPromptCommand,
+  type McpResourceEntry,
+  SemanticIndex,
+} from '@bh/tools';
 import { createDemoFs, DEMO_FOLDER_NAME } from './demo';
 import type {
+  CommandEntry,
+  ExtensionsInfo,
   FileChange,
+  Overview,
   FolderKind,
   IndexProgressInfo,
   InitArgs,
@@ -106,6 +134,19 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+/** Persönliche Befehle, Agenten und Stile aus den Einstellungen */
+class PersonalExtensions implements ExtensionSource {
+  constructor(private get: () => RuntimeSettings) {}
+  async load() {
+    const s = this.get();
+    return {
+      commands: (s.personalCommands ?? []).map((c) => ({ ...c, source: 'personal' as const })),
+      agents: (s.personalAgents ?? []).map((a) => ({ ...a, source: 'personal' as const })),
+      styles: (s.personalStyles ?? []).map((x) => ({ ...x, source: 'personal' as const })),
+    };
+  }
+}
+
 /** Mutierbare Skill-Quelle für persönliche Skills */
 class PersonalSkills implements SkillSource {
   skills: Skill[] = [];
@@ -133,6 +174,11 @@ export class AgentRuntime {
   private hostAbort: AbortController | null = null;
   private indexing: AbortController | null = null;
   private pdfOk = true;
+  private extensions = new ExtensionRegistry();
+  private mcpPrompts: McpPromptCommand[] = [];
+  private mcpResources: McpResourceEntry[] = [];
+  private mcpToolNames = new Map<string, string[]>();
+  private jobs = new JobManager((jobs) => this.emit({ type: 'agent', event: { type: 'jobs', jobs } }));
 
   constructor(private deps: RuntimeDeps) {
     this.memory = deps.memory ?? new GatewayMemoryStore(deps.gateway);
@@ -165,21 +211,66 @@ export class AgentRuntime {
     });
     if (f.mcp && this.config.mcpServers.length) {
       try {
-        this.tools.push(...(await createMcpTools(this.deps.gateway, this.config.mcpServers)));
+        const servers = this.config.mcpServers;
+        const [mcpTools, prompts, resources] = await Promise.all([
+          createMcpTools(this.deps.gateway, servers, { defer: true }),
+          listMcpPromptCommands(this.deps.gateway, servers),
+          listMcpResources(this.deps.gateway, servers),
+        ]);
+        this.tools.push(...mcpTools);
+        for (const t of mcpTools) {
+          const server = servers.find((sv) => t.name.startsWith(`mcp__${sv.name.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}__`))?.name ?? '?';
+          this.mcpToolNames.set(server, [...(this.mcpToolNames.get(server) ?? []), t.name]);
+        }
+        this.mcpPrompts = prompts;
+        this.mcpResources = resources;
+        if (resources.length) this.tools.push(createMcpResourceTool(this.deps.gateway, resources));
       } catch {
         warnings.push('Die Werkzeuge der angebundenen Systeme (MCP) konnten nicht geladen werden.');
       }
     }
+    this.extensions = new ExtensionRegistry([gatewayExtensionSource(this.deps.gateway, this.config), workspaceExtensionSource(this.mount), new PersonalExtensions(() => this.settings)]);
     if (args.demo) await this.mountFolder({ id: 'demo', name: DEMO_FOLDER_NAME, kind: 'demo' });
-    await this.skills.refresh();
+    await Promise.all([this.skills.refresh(), this.extensions.refresh()]);
     this.createAgent();
+    await this.agent.reloadWorkspaceSettings().catch(() => undefined);
     return {
       session: this.snapshot(),
       sessions: await this.deps.sessions.list(),
       folders: this.folders,
       skills: this.skills.list(),
+      extensions: this.extensionsInfo(),
       warnings,
     };
+  }
+
+  extensionsInfo(): ExtensionsInfo {
+    const commands: CommandEntry[] = [
+      ...this.extensions.commands.map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint, source: c.source })),
+      ...this.mcpPrompts.map((p) => ({ name: p.name, description: p.description, argumentHint: p.argumentHint, source: 'mcp' as const })),
+    ];
+    return {
+      commands,
+      agents: this.extensions.agents.map((a) => ({ name: a.name, description: a.description, source: a.source, tools: a.tools, model: a.model })),
+      styles: this.extensions.styles.map((x) => ({ name: x.name, description: x.description, source: x.source })),
+      resources: this.mcpResources,
+    };
+  }
+
+  private async refreshExtensions(): Promise<void> {
+    await this.extensions.refresh();
+    if (this.agent) await this.agent.reloadWorkspaceSettings().catch(() => undefined);
+    this.emit({ type: 'extensions', extensions: this.extensionsInfo() });
+  }
+
+  private resolveModel = (id: string): ModelChoice | undefined => {
+    const entry = this.config.models.find((m) => m.id === id || m.label.toLowerCase() === id.toLowerCase());
+    return entry ? this.modelFor(entry.id) : undefined;
+  };
+
+  private planModel(): ModelChoice | undefined {
+    const id = this.settings.planModelId || this.config.planModel;
+    return id && this.config.models.some((m) => m.id === id) ? this.modelFor(id) : undefined;
   }
 
   private emit(e: WorkerEvent): void {
@@ -238,6 +329,14 @@ export class AgentRuntime {
       services: this.services,
       host: this.hostWithAbort(),
       policies: this.config.policies,
+      rules: { company: this.config.permissions, user: this.settings.userRules },
+      hooks: (this.config.hooks ?? []).map((h) => ({ ...h, source: h.source ?? 'Firma' })),
+      planModel: this.planModel(),
+      resolveModel: this.resolveModel,
+      extensions: this.extensions,
+      jobs: this.jobs,
+      thinking: this.settings.thinking ?? 'auto',
+      deferMcpAbove: 12,
       context: this.contextOptions(),
       skills: this.skills,
       memory: this.memory,
@@ -275,6 +374,7 @@ export class AgentRuntime {
     if (e.type === 'files_changed') this.emit({ type: 'files_changed', paths: e.paths });
     if (e.type === 'compaction') this.emit({ type: 'session', session: this.snapshot() });
     if (e.type === 'mode') void this.save();
+    if (e.type === 'rules_changed' && e.scope === 'user') this.settings.userRules = this.agent.permissions.getRules('user');
   }
 
   snapshot(): SessionSnapshot {
@@ -311,6 +411,10 @@ export class AgentRuntime {
       await this.skills.refresh();
       this.emit({ type: 'skills', skills: this.skills.list() });
     }
+    if (s.personalCommands || s.personalAgents || s.personalStyles) await this.refreshExtensions();
+    if (s.userRules) this.agent.setRules('user', s.userRules);
+    if (s.thinking) this.agent.setThinking(s.thinking);
+    if (s.planModelId !== undefined) this.agent.setPlanModel(this.planModel());
     this.agent.updateContext(this.contextOptions());
     if (s.modelId !== undefined && s.modelId !== prevModel && !this.agent.running) this.setModel(s.modelId);
     return { skills: this.skills.list() };
@@ -371,6 +475,7 @@ export class AgentRuntime {
     this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
     this.emit({ type: 'folders', folders: this.folders });
     void this.skills.refresh().then((skills) => this.emit({ type: 'skills', skills }));
+    void this.refreshExtensions();
   }
 
   async listDir(path: string): Promise<FileStat[]> {
@@ -391,18 +496,161 @@ export class AgentRuntime {
 
   // ───────────────────────── Gespräch ─────────────────────────
 
-  async send(input: string | ContentPart[]): Promise<void> {
+  async send(input: string | ContentPart[], opts: import('@bh/agent-core').SendOptions = {}): Promise<void> {
     this.ensureIdle();
     this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
     this.hostAbort = new AbortController();
     void this.deps.gateway.track({ type: 'message' });
     try {
-      await this.agent.send(input);
+      await this.agent.send(input, opts);
     } finally {
       this.hostAbort = null;
       await this.save();
       this.emit({ type: 'session', session: this.snapshot() });
     }
+  }
+
+  steer(input: string | ContentPart[], display?: string): boolean {
+    return this.agent.steer(input, display);
+  }
+
+  setThinking(mode: ThinkingMode): void {
+    this.settings.thinking = mode;
+    this.agent.setThinking(mode);
+  }
+
+  /** Eigener Befehl, MCP-Prompt oder Skill */
+  async runCommand(name: string, args: string): Promise<void> {
+    const display = `/${name}${args ? ` ${args}` : ''}`;
+    const def = this.extensions.command(name);
+    if (def) {
+      const text = expandCommand(def, args);
+      await this.send(text, { display, allowTools: def.allowedTools, model: def.model ? this.resolveModel(def.model) : undefined });
+      return;
+    }
+    const mcp = this.mcpPrompts.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (mcp) {
+      const text = await expandMcpPrompt(this.deps.gateway, mcp, args);
+      await this.send(text || display, { display });
+      return;
+    }
+    if (this.skills.list().some((sk) => sk.name === name)) {
+      await this.send(skillInvocationPrompt(name, args), { display });
+      return;
+    }
+    throw new Error(`Den Befehl „/${name}“ gibt es nicht.`);
+  }
+
+  contextBreakdown() {
+    return this.agent.contextBreakdown();
+  }
+
+  exportMarkdown(): string {
+    return exportMarkdown(this.agent.state);
+  }
+
+  /** Neue Sitzung ab einem Zug abzweigen (ohne Zug: das ganze Gespräch) */
+  async fork(turn?: number): Promise<SessionSnapshot> {
+    this.ensureIdle();
+    const state = forkState(this.agent.state, turn);
+    const ids = new Set(state.messages.flatMap((m) => m.tool_calls?.map((c) => c.id) ?? []));
+    const tools = pruneTools(this.toolMap, ids);
+    if (state.messages.length) {
+      const sessions = await this.deps.sessions.save({ state, tools, folders: this.sessionFolders });
+      this.emit({ type: 'sessions', sessions });
+    }
+    this.toolMap = tools;
+    const folders = this.sessionFolders;
+    this.createAgent(state);
+    this.sessionFolders = folders;
+    const snap = this.snapshot();
+    this.emit({ type: 'session', session: snap });
+    return snap;
+  }
+
+  async review(): Promise<void> {
+    const changes = await this.sessionChanges();
+    if (!changes.length) throw new Error('In dieser Sitzung wurde noch nichts geändert.');
+    await this.send(REVIEW_PROMPT(changes.map((c) => (c.change === 'moved' ? `${c.path} → ${c.to}` : c.path))), { display: '/prüfen' });
+  }
+
+  async quickMemory(text: string): Promise<{ name: string; description: string } | null> {
+    const m = parseQuickMemory(text);
+    if (!m) return null;
+    await this.memory.save(m);
+    return { name: m.name, description: m.description };
+  }
+
+  private rulesFile(): string | null {
+    if (!this.folders.length) return null;
+    return this.mount.size > 1 ? joinPath(this.folders[0]!.name, WORKSPACE_SETTINGS_FILE) : WORKSPACE_SETTINGS_FILE;
+  }
+
+  async overview(): Promise<Overview> {
+    const ws = await this.agent.reloadWorkspaceSettings().catch(() => ({}) as Awaited<ReturnType<Agent['reloadWorkspaceSettings']>>);
+    const p = this.agent.permissions;
+    const deferred = new Set(this.agent.deferredTools().map((t) => t.name));
+    return {
+      hooks: [
+        ...(this.config.hooks ?? []).map((h) => ({ ...h, source: h.source ?? 'Firma' })),
+        ...(ws.hooks ?? []).map((h) => ({ ...h, source: h.source ?? WORKSPACE_SETTINGS_FILE })),
+      ],
+      rules: { company: p.getRules('company'), user: p.getRules('user'), workspace: p.getRules('workspace'), session: p.getRules('session') },
+      workspaceRulesFile: this.rulesFile(),
+      mcp: this.config.mcpServers.map((sv) => ({
+        name: sv.name,
+        description: sv.description,
+        tools: (this.mcpToolNames.get(sv.name) ?? []).map((n) => {
+          const t = this.tools.find((x) => x.name === n)!;
+          return { name: n, description: t.description, deferred: deferred.has(n) };
+        }),
+        resources: this.mcpResources.filter((r) => r.server === sv.name).map((r) => ({ uri: r.uri, name: r.name })),
+        prompts: this.mcpPrompts.filter((x) => x.server === sv.name).map((x) => ({ name: x.name, description: x.description })),
+      })),
+      jobs: this.jobs.list(),
+      activeTools: this.agent.activeTools().length,
+      deferredTools: deferred.size,
+    };
+  }
+
+  /** Nutzer- oder Ordnerregel hinzufügen/entfernen */
+  async editRule(scope: 'user' | 'workspace', kind: 'allow' | 'ask' | 'deny', rule: string, remove = false): Promise<Overview> {
+    const r = rule.trim();
+    if (!r) throw new Error('Bitte eine Regel angeben, z. B. Write(Berichte/**).');
+    if (scope === 'user') {
+      const cur: PermissionRuleSet = { ...this.agent.permissions.getRules('user') };
+      cur[kind] = remove ? (cur[kind] ?? []).filter((x) => x !== r) : [...new Set([...(cur[kind] ?? []), r])];
+      this.settings.userRules = cur;
+      this.agent.setRules('user', cur);
+    } else {
+      const file = this.rulesFile();
+      if (!file) throw new Error('Für Ordnerregeln muss ein Ordner freigegeben sein.');
+      let data: any = {};
+      const text = await this.mount.readText(file).catch(() => null);
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          throw new Error(`${file} enthält kein gültiges JSON und wird nicht überschrieben.`);
+        }
+      }
+      data.permissions ??= {};
+      const list: string[] = data.permissions[kind] ?? [];
+      data.permissions[kind] = remove ? list.filter((x) => x !== r) : [...new Set([...list, r])];
+      await this.mount.writeFile(file, JSON.stringify(data, null, 2) + '\n');
+      await this.agent.reloadWorkspaceSettings();
+      this.emit({ type: 'files_changed', paths: [file] });
+    }
+    return this.overview();
+  }
+
+  jobStop(id: string): boolean {
+    return this.jobs.stop(id);
+  }
+
+  async readMcpResource(server: string, uri: string): Promise<string> {
+    const r = await this.deps.gateway.mcpReadResource(server, uri);
+    return r.contents.map((c) => c.text ?? (c.blob ? `(Binärinhalt, ${c.mimeType ?? 'unbekannt'})` : '')).join('\n');
   }
 
   abort(): void {

@@ -2,6 +2,7 @@ import type { ChangePreview, PermissionRequest, Question } from '@bh/agent-core'
 import { Check } from '@phosphor-icons/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { PendingRequest } from '../state/app';
+import { useApp } from './hooks';
 import { Markdown } from './Markdown';
 import { TrackChanges } from './TrackChanges';
 
@@ -85,6 +86,10 @@ export function PromptPanel({ request, queued }: { request: PendingRequest; queu
 function PermissionPrompt({ request }: { request: Extract<PendingRequest, { type: 'permission' }> }) {
   const req = request.req;
   const [denying, setDenying] = useState(false);
+  const [always, setAlways] = useState(false);
+  const [rule, setRule] = useState(req.suggestedRule ?? req.toolName);
+  const hasFolder = useApp((s) => s.folders.length > 0);
+  const [scope, setScope] = useState<'workspace' | 'user'>(hasFolder ? 'workspace' : 'user');
   const [feedback, setFeedback] = useState('');
   const allowRef = useRef<HTMLButtonElement>(null);
   const { node, danger } = permissionHeading(req);
@@ -103,7 +108,45 @@ function PermissionPrompt({ request }: { request: Extract<PendingRequest, { type
           <PreviewBody preview={req.preview} />
         </div>
       )}
-      {!denying ? (
+      {always ? (
+        <form
+          className="prompt-deny"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (rule.trim()) request.resolve({ decision: 'allow_always', rule: rule.trim(), scope });
+          }}
+        >
+          <label htmlFor={`rule-${request.id}`}>Diese Regel künftig ohne Rückfrage erlauben:</label>
+          <input id={`rule-${request.id}`} autoFocus value={rule} onChange={(e) => setRule(e.target.value)} />
+          <p className="quiet small">
+            Muster wie <strong>Write(Berichte/**)</strong> für Pfade oder <strong>Shell(ls *)</strong> für Befehle. Löschen fragt trotzdem immer, Firmenregeln gehen vor.
+          </p>
+          <div className="scope-choice" role="radiogroup" aria-label="Gültigkeit">
+            <label className={`choice${scope === 'workspace' ? ' is-on' : ''}${!hasFolder ? ' is-disabled' : ''}`}>
+              <input type="radio" name={`scope-${request.id}`} disabled={!hasFolder} checked={scope === 'workspace'} onChange={() => setScope('workspace')} />
+              <span>
+                <span className="choice-label">In diesem Ordner</span>
+                <span className="choice-desc">Wird in .harness/einstellungen.json gespeichert und gilt für alle, die den Ordner nutzen.</span>
+              </span>
+            </label>
+            <label className={`choice${scope === 'user' ? ' is-on' : ''}`}>
+              <input type="radio" name={`scope-${request.id}`} checked={scope === 'user'} onChange={() => setScope('user')} />
+              <span>
+                <span className="choice-label">Für mich überall</span>
+                <span className="choice-desc">Gilt in allen Ordnern; änderbar in den Einstellungen.</span>
+              </span>
+            </label>
+          </div>
+          <div className="prompt-actions">
+            <button type="submit" className="btn btn-primary" disabled={!rule.trim()}>
+              Immer erlauben
+            </button>
+            <button type="button" className="btn btn-quiet" onClick={() => setAlways(false)}>
+              Zurück
+            </button>
+          </div>
+        </form>
+      ) : !denying ? (
         <div className="prompt-actions">
           <button ref={allowRef} type="button" className="btn btn-primary" onClick={() => request.resolve({ decision: 'allow' })}>
             Erlauben <kbd>Enter</kbd>
@@ -111,6 +154,11 @@ function PermissionPrompt({ request }: { request: Extract<PendingRequest, { type
           <button type="button" className="btn" onClick={() => request.resolve({ decision: 'allow_session' })}>
             Für diese Sitzung erlauben
           </button>
+          {req.kind !== 'destructive' && (
+            <button type="button" className="btn" onClick={() => setAlways(true)}>
+              Immer erlauben …
+            </button>
+          )}
           <button type="button" className="btn btn-quiet" onClick={() => setDenying(true)}>
             Ablehnen …
           </button>

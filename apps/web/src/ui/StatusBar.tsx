@@ -1,5 +1,6 @@
 import { MODE_LABELS, type PermissionMode } from '@bh/agent-core';
-import { app } from '../state/app';
+import type { ThinkingMode } from '@bh/agent-core';
+import { app, THINKING_LABELS } from '../state/app';
 import { formatTokens } from '../state/tool-describe';
 import { useApp } from './hooks';
 import { MenuSelect } from './Menu';
@@ -13,6 +14,12 @@ export const MODE_DESCRIPTIONS: Record<PermissionMode, string> = {
 
 const MODES: PermissionMode[] = ['plan', 'readonly', 'ask', 'auto'];
 
+const THINKING_HINTS: Record<ThinkingMode, string> = {
+  auto: 'Nur wenn du es verlangst, z. B. „denk gründlich nach“',
+  on: 'Das Modell denkt vor jeder Antwort nach (langsamer, gründlicher)',
+  off: 'Schnelle Antworten ohne Denkprozess',
+};
+
 export function StatusBar() {
   const mode = useApp((s) => s.session.mode);
   const modelId = useApp((s) => s.session.modelId);
@@ -21,6 +28,9 @@ export function StatusBar() {
   const windowSize = useApp((s) => s.session.contextWindow);
   const live = useApp((s) => s.live);
   const index = useApp((s) => s.index);
+  const thinking = useApp((s) => s.settings.thinking);
+  // Während der Arbeit bricht der Stopp-Knopf der Eingabe ab; bei offener Rückfrage fehlt er
+  const hasPrompt = useApp((s) => s.pending.length > 0);
   const pct = windowSize ? Math.min(100, Math.round((tokens / windowSize) * 100)) : 0;
 
   return (
@@ -39,6 +49,12 @@ export function StatusBar() {
       ) : (
         <span className="status-item">{models[0]?.label ?? modelId}</span>
       )}
+      <MenuSelect
+        label="Denkmodus"
+        value={thinking}
+        options={(['auto', 'on', 'off'] as ThinkingMode[]).map((m) => ({ value: m, label: THINKING_LABELS[m], description: THINKING_HINTS[m] }))}
+        onChange={(m) => void app.setThinking(m)}
+      />
       <span className="status-item context" title={`${tokens.toLocaleString('de-DE')} von ${windowSize.toLocaleString('de-DE')} Token im Kontext`}>
         <span className="context-bar" role="meter" aria-label="Kontextfüllung" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
           <span style={{ width: `${pct}%` }} className={pct > 80 ? 'is-full' : ''} />
@@ -55,7 +71,7 @@ export function StatusBar() {
         </span>
       )}
       <span className="status-spacer" />
-      {(live.running || (index && !index.finished)) && (
+      {((live.running && hasPrompt) || (index && !index.finished)) && (
         <button type="button" className="quiet-btn" onClick={() => app.abort()}>
           Abbrechen <kbd>Esc</kbd>
         </button>

@@ -5,7 +5,8 @@ geben einen Ordner auf ihrem Rechner frei und arbeiten mit dem firmeneigenen Mod
 (geplant: Qwen 4) an ihren Dateien — **ohne Installation**. Dazu kommen geteilte
 Wissenssammlungen und ein Office-Add-in für Word, Excel, PowerPoint und Outlook.
 
-Konzept: [PLAN.md](PLAN.md) · Gestaltung: [DESIGN.md](DESIGN.md) · Betrieb: [deploy/BETRIEB.md](deploy/BETRIEB.md)
+Konzept: [PLAN.md](PLAN.md) · Gestaltung: [DESIGN.md](DESIGN.md) · Betrieb: [deploy/BETRIEB.md](deploy/BETRIEB.md) ·
+Abgleich mit Claude Code: [docs/ABGLEICH-CLAUDE-CODE.md](docs/ABGLEICH-CLAUDE-CODE.md)
 
 ## Schnellstart (Entwicklung, ohne GPU)
 
@@ -30,13 +31,14 @@ eingetragen (Vorlage: `apps/gateway/config.example.json`).
 |---|---|---|
 | Dateisystem | `packages/fs` | File System Access API (`BrowserFs`), mehrere Arbeitsordner (`MountFs`), Speicher- und Node-Variante, Glob |
 | Modell-Client | `packages/model-client` | OpenAI-kompatibel mit Streaming, Tool-Calls, Qwen-Denkmodus, Wiederholung, Warteschlange; Gateway-Vertrag |
-| Agent-Kern | `packages/agent-core` | Agent-Schleife, Berechtigungsmodi und Richtlinien, Checkpoints/Zurückspulen, Papierkorb, Unteragenten, Planmodus, Kontext-Komprimierung, Skills, Gedächtnis, Slash-Befehle |
-| Werkzeuge | `packages/tools` | Read, Write, Edit, MultiEdit, List, Glob, Grep (auch in PDF/Word/Excel), Move, Mkdir, Delete, CreateDocument, PDF-Formulare, Python, Shell, Todo, Ask, Task, ExitPlanMode, Skill, Memory, WebSearch, WebFetch, SemanticSearch, Knowledge*, MCP |
+| Agent-Kern | `packages/agent-core` | Agent-Schleife, Berechtigungsmodi und Regeln (`Shell(ls *)`, `Write(Berichte/**)`), Hooks, eigene Befehle/Agenten/Ausgabestile (`.harness/` oder `.claude/`), Checkpoints/Zurückspulen, Papierkorb, Unteragenten, Planmodus, Einsteuern, Denkmodus, Hintergrundaufgaben, Kontext-Komprimierung, Skills, Gedächtnis, Slash-Befehle |
+| Werkzeuge | `packages/tools` | Read (auch Notebooks), Write, Edit, MultiEdit, NotebookEdit, List, Glob, Grep (auch in PDF/Word/Excel), Move, Mkdir, Delete, CreateDocument, PDF-Formulare, Python, Shell (auch im Hintergrund), JobOutput/JobStop, Todo, Ask, Task, ExitPlanMode, ToolSearch, Skill, Memory, WebSearch, WebFetch, SemanticSearch, Knowledge*, MCP-Werkzeuge und -Ressourcen |
 | Dokumente | `packages/documents` | PDF, DOCX, XLSX/XLS/ODS/CSV, PPTX, ODT, E-Mail (eml/msg), Bilder; Erzeugen von DOCX/PDF/XLSX/PPTX |
 | Sandbox | `packages/sandbox` | Python (Pyodide, Web Worker) und simulierte Bash (just-bash) auf dem freigegebenen Ordner |
 | Gateway | `apps/gateway` | Anmeldung (OIDC), Modell-Proxy mit Warteschlange und Kontingenten, Testmodell, Websuche, Webabruf mit SSRF-Schutz, OCR, Embeddings, Konvertierung, MCP-Proxy, Wissenssammlungen (FTS5 + Embeddings), Admin-Statistik |
 | Web-App | `apps/web` | Hauptoberfläche (PWA), Agent im Web Worker, Rückfragen mit Vorschau, Wissen, Einstellungen, Verwaltung |
 | Office-Add-in | `apps/office-addin` | Task Pane für Word/Excel/PowerPoint, Outlook-Add-in (nur Entwürfe, nie selbst senden) |
+| Headless | `apps/cli` | Agent ohne Oberfläche (wie `claude -p`), z. B. für automatische Läufe auf Netzlaufwerken |
 | Evaluationen | `evals` | 16 Büroaufgaben mit Musterlösungen zum Vergleich von Modellen |
 | Betrieb | `deploy` | Dockerfile, Compose (Gateway, SearXNG, Caddy, vLLM-Beispiel), Browser-Gruppenrichtlinien, Betriebshandbuch |
 
@@ -46,6 +48,7 @@ eingetragen (Vorlage: `apps/gateway/config.example.json`).
 npm test                  # alle Tests (Vitest)
 npm run typecheck         # TypeScript
 npm run build             # Web-App und Office-Add-in bauen
+npm run bh -- -p "Fasse alle PDFs zusammen" --ordner ./ablage --base-url http://gpu:8000 --modell qwen4
 npm run evals -- --reference                          # Bewertungsgerüst mit Musterlösungen prüfen
 npm run evals -- --base-url http://gpu:8000 --model qwen4   # Modell messen
 ```

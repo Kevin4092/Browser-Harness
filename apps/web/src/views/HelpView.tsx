@@ -3,10 +3,12 @@ import { app } from '../state/app';
 import { useApp } from '../ui/hooks';
 
 const SHORTCUTS: [string, string][] = [
-  ['Enter', 'Nachricht senden'],
+  ['Enter', 'Nachricht senden – während ich arbeite: einsteuern'],
+  ['Strg + Enter (während der Arbeit)', 'Nachricht erst nach Abschluss senden (Warteschlange)'],
   ['Umschalt + Enter', 'Neue Zeile'],
   ['Esc', 'Laufende Aufgabe abbrechen'],
-  ['@', 'Datei aus dem Ordner erwähnen'],
+  ['@', 'Datei, Ordner oder Ressource eines Firmensystems erwähnen'],
+  ['#', 'Am Anfang der Eingabe: Notiz direkt ins Gedächtnis'],
   ['/', 'Befehl oder Skill auswählen'],
   ['Pfeiltasten, Tab', 'Vorschlag auswählen und übernehmen'],
   ['Enter in einer Rückfrage', 'Erlauben'],
@@ -23,6 +25,7 @@ const EXAMPLES = [
 
 export function HelpView() {
   const skills = useApp((s) => s.skills);
+  const commands = useApp((s) => s.extensions.commands);
   return (
     <main className="page help" aria-labelledby="hilfe-h">
       <h1 id="hilfe-h" className="page-title">
@@ -61,6 +64,15 @@ export function HelpView() {
                 <td>{c.description}</td>
               </tr>
             ))}
+            {commands.map((c) => (
+              <tr key={`cmd-${c.name}`}>
+                <th scope="row">
+                  /{c.name}
+                  {c.argumentHint ? <span className="quiet"> {c.argumentHint}</span> : null}
+                </th>
+                <td>{c.description}</td>
+              </tr>
+            ))}
             {skills.map((s) => (
               <tr key={`skill-${s.name}`}>
                 <th scope="row">/{s.name}</th>
@@ -69,6 +81,32 @@ export function HelpView() {
             ))}
           </tbody>
         </table>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Während ich arbeite</h2>
+        <ul>
+          <li><strong>Einsteuern:</strong> Schreib einfach weiter und drück Enter. Die Nachricht fließt beim nächsten Arbeitsschritt ein („nimm lieber die Zahlen von 2025“), ohne dass ich neu anfange. Im Gespräch ist sie als „eingesteuert“ markiert.</li>
+          <li><strong>Nach Abschluss senden:</strong> Mit Strg+Enter wartet die Nachricht, bis die aktuelle Aufgabe fertig ist.</li>
+          <li><strong>Abbrechen:</strong> Esc oder der Stopp-Knopf.</li>
+          <li><strong>Hintergrundaufgaben:</strong> Lange Python- oder Shell-Läufe starte ich auf Wunsch im Hintergrund („im Hintergrund python: …“). Sie stehen rechts unter Aufgaben, mit letzter Ausgabe und „Abbrechen“; /aufgaben zeigt sie ebenfalls.</li>
+          <li><strong>Benachrichtigungen:</strong> In den Einstellungen einschalten – dann meldet sich der Browser, wenn eine Antwort fertig ist oder eine Rückfrage wartet und du gerade in einem anderen Tab bist.</li>
+        </ul>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Mehr Kontrolle</h2>
+        <ul>
+          <li><strong>Denkmodus</strong> (Statuszeile oder /denken): automatisch (nur wenn du „denk gründlich nach“ schreibst), an oder aus. Den Denkprozess kannst du über jeder Antwort aufklappen.</li>
+          <li><strong>Immer erlauben:</strong> In einer Rückfrage speicherst du eine Regel wie „Write(Berichte/**)“ für diesen Ordner (in .harness/einstellungen.json) oder für dich überall. Danach frage ich dafür nicht mehr. Alle Regeln: /rechte oder Einstellungen.</li>
+          <li><strong>Eigene Befehle, Agenten und Stile</strong> kommen von der Firma, aus dem Ordner (.harness/befehle, .harness/agenten, .harness/stile) oder aus deinen Einstellungen. Übersicht mit /befehle und /agenten.</li>
+          <li><strong>Hooks</strong> sind Prüfskripte der Firma oder des Ordners, z. B. nach dem Schreiben einer CSV-Datei. Was sie melden, erscheint als leise Zeile im Gespräch; /hooks listet sie.</li>
+          <li><strong>Firmensysteme (MCP):</strong> /mcp zeigt Werkzeuge, Ressourcen und Prompts. Ressourcen erwähnst du mit @system:adresse, Prompts startest du wie Befehle.</li>
+          <li><strong>Kontext:</strong> /kontext zeigt, was den Platz im Gespräch belegt; /komprimieren schafft Platz.</li>
+          <li><strong>Abzweigen:</strong> /abzweigen oder „Ab hier abzweigen“ an einer deiner Nachrichten beginnt eine neue Sitzung mit dem bisherigen Gespräch – die alte bleibt unverändert.</li>
+          <li><strong>Prüfen und Exportieren:</strong> /prüfen lässt mich alle Änderungen dieser Sitzung kontrollieren, /export lädt das Gespräch als Markdown-Datei herunter.</li>
+          <li><strong>#-Notiz:</strong> „# Berichte immer mit Quellenangabe“ landet sofort im Gedächtnis, ohne Modellaufruf.</li>
+        </ul>
       </section>
 
       <section className="settings-section">

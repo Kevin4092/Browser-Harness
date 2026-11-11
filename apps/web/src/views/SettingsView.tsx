@@ -1,13 +1,14 @@
-import { MODE_LABELS, type MemoryEntry, OUTPUT_STYLE_LABELS, type OutputStyle, type PermissionMode } from '@bh/agent-core';
+import { type BuiltinOutputStyle, MODE_LABELS, type MemoryEntry, OUTPUT_STYLE_LABELS, type PermissionMode, type ThinkingMode } from '@bh/agent-core';
 import type { Skill } from '@bh/model-client';
 import { Desktop, Moon, Plus, Sun } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { skillName, type Theme } from '../agent/stores/settings';
 import { app } from '../state/app';
 import { useApp, useAsync } from '../ui/hooks';
+import { Rules, SOURCE_LABELS } from '../ui/Overview';
 import { MODE_DESCRIPTIONS } from '../ui/StatusBar';
 
-const STYLE_DESCRIPTIONS: Record<OutputStyle, string> = {
+const STYLE_DESCRIPTIONS: Record<BuiltinOutputStyle, string> = {
   standard: 'Sachlich und vollständig.',
   kurz: 'Nur das Nötigste, Ergebnisse als knappe Liste.',
   erklaerend: 'Erklärt Schritte und Ergebnisse ausführlich, ohne Fachbegriffe.',
@@ -18,6 +19,7 @@ export function SettingsView() {
   const config = useApp((s) => s.config);
   const remoteOk = useApp((s) => s.settingsRemoteOk);
   const user = useApp((s) => s.user);
+  const styles = useApp((s) => s.extensions.styles);
 
   return (
     <main className="page settings" aria-labelledby="einstellungen-h">
@@ -46,12 +48,15 @@ export function SettingsView() {
 
         <fieldset className="radio-group">
           <legend className="field-legend">Ausgabestil</legend>
-          {(Object.keys(OUTPUT_STYLE_LABELS) as OutputStyle[]).map((s) => (
-            <label key={s} className={`choice${settings.outputStyle === s ? ' is-on' : ''}`}>
-              <input type="radio" name="style" checked={settings.outputStyle === s} onChange={() => void app.updateSettings({ outputStyle: s })} />
+          {[
+            ...(Object.keys(OUTPUT_STYLE_LABELS) as BuiltinOutputStyle[]).map((s) => ({ name: s as string, label: OUTPUT_STYLE_LABELS[s], desc: STYLE_DESCRIPTIONS[s] })),
+            ...styles.map((x) => ({ name: x.name, label: x.name, desc: `${x.description || 'Eigener Stil'} · ${SOURCE_LABELS[x.source] ?? x.source}` })),
+          ].map((s) => (
+            <label key={s.name} className={`choice${settings.outputStyle === s.name ? ' is-on' : ''}`}>
+              <input type="radio" name="style" checked={settings.outputStyle === s.name} onChange={() => void app.updateSettings({ outputStyle: s.name })} />
               <span>
-                <span className="choice-label">{OUTPUT_STYLE_LABELS[s]}</span>
-                <span className="choice-desc">{STYLE_DESCRIPTIONS[s]}</span>
+                <span className="choice-label">{s.label}</span>
+                <span className="choice-desc">{s.desc}</span>
               </span>
             </label>
           ))}
@@ -70,6 +75,40 @@ export function SettingsView() {
             </select>
           </label>
         )}
+
+        {config && config.models.length > 0 && (
+          <label className="field">
+            <span>Modell im Planmodus</span>
+            <select value={settings.planModelId} onChange={(e) => void app.updateSettings({ planModelId: e.target.value })}>
+              <option value="">{config.planModel ? `Vorgabe der Firma (${config.models.find((m) => m.id === config.planModel)?.label ?? config.planModel})` : 'Wie das normale Modell'}</option>
+              {config.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <label className="field">
+          <span>Denkmodus</span>
+          <select value={settings.thinking} onChange={(e) => void app.setThinking(e.target.value as ThinkingMode)}>
+            <option value="auto">Automatisch – nur wenn ich darum bitte („denk gründlich nach“)</option>
+            <option value="on">An – gründlicher, aber langsamer</option>
+            <option value="off">Aus – schnelle Antworten</option>
+          </select>
+        </label>
+      </section>
+
+      <section className="settings-section" aria-labelledby="benachrichtigungen-h">
+        <h2 id="benachrichtigungen-h" className="section-title">
+          Benachrichtigungen
+        </h2>
+        <label className="toggle">
+          <input type="checkbox" checked={settings.notifications} onChange={(e) => void app.enableNotifications(e.target.checked)} />
+          <span>Benachrichtigen, wenn eine Antwort fertig ist oder eine Rückfrage wartet – nur, wenn dieser Tab im Hintergrund ist.</span>
+        </label>
+        {typeof Notification !== 'undefined' && Notification.permission === 'denied' && <p className="warning-text small">Der Browser blockiert Benachrichtigungen für diese Seite. Du kannst das in den Website-Einstellungen des Browsers ändern.</p>}
       </section>
 
       <section className="settings-section" aria-labelledby="darstellung-h">
@@ -93,6 +132,51 @@ export function SettingsView() {
 
       <Instructions />
       <PersonalSkills />
+      <PersonalList
+        id="befehle"
+        title="Eigene Befehle"
+        intro="Gespeicherte Aufträge, die du mit /name startest. $ARGUMENTS wird durch das ersetzt, was du hinter den Befehl schreibst ($1, $2 … für einzelne Wörter)."
+        items={settings.personalCommands as unknown as Item[]}
+        fields={[
+          { key: 'description', label: 'Beschreibung', placeholder: 'z. B. Fasst eine Besprechung als Protokoll zusammen' },
+          { key: 'argumentHint', label: 'Hinweis zu den Angaben (optional)', placeholder: 'z. B. <Datei>' },
+          { key: 'allowedTools', label: 'Ohne Rückfrage erlaubt (optional, durch Kommas getrennt)', placeholder: 'z. B. Read, Grep', list: true },
+          { key: 'content', label: 'Auftrag', placeholder: 'Schreib aus $ARGUMENTS ein Protokoll mit Teilnehmern, Beschlüssen und Aufgaben.', area: true },
+        ]}
+        empty={{ name: '', description: '', content: '', source: 'personal' }}
+        onSave={(list) => app.updateSettings({ personalCommands: list as unknown as typeof settings.personalCommands })}
+      />
+      <PersonalList
+        id="agenten"
+        title="Eigene Agenten"
+        intro="Spezialisierte Unteragenten mit eigener Anleitung. Ich setze sie ein, wenn ihre Beschreibung zur Aufgabe passt."
+        items={settings.personalAgents.map((a) => ({ ...a, content: a.prompt })) as unknown as Item[]}
+        fields={[
+          { key: 'description', label: 'Wann einsetzen?', placeholder: 'z. B. Prüft Texte auf Rechtschreibung und Verständlichkeit' },
+          { key: 'tools', label: 'Werkzeuge (optional, durch Kommas getrennt; leer = alle)', placeholder: 'z. B. Read, Grep, Glob', list: true },
+          { key: 'content', label: 'Anleitung für den Agenten', placeholder: 'Du bist ein sorgfältiger Korrekturleser …', area: true },
+        ]}
+        empty={{ name: '', description: '', content: '', source: 'personal' }}
+        onSave={(list) => app.updateSettings({ personalAgents: list.map(({ content, ...a }) => ({ ...a, prompt: String(content ?? '') })) as unknown as typeof settings.personalAgents })}
+      />
+      <PersonalList
+        id="stile"
+        title="Eigene Ausgabestile"
+        intro="Wie ich antworten soll, z. B. „immer mit Tabelle“ oder „in einfacher Sprache“. Auswählbar oben unter Ausgabestil oder mit /stil name."
+        items={settings.personalStyles as unknown as Item[]}
+        fields={[
+          { key: 'description', label: 'Beschreibung', placeholder: 'z. B. Einfache Sprache ohne Fachbegriffe' },
+          { key: 'content', label: 'Anweisung', placeholder: 'Antworte in kurzen Sätzen …', area: true },
+        ]}
+        empty={{ name: '', description: '', content: '', source: 'personal' }}
+        onSave={(list) => app.updateSettings({ personalStyles: list as unknown as typeof settings.personalStyles })}
+      />
+      <section className="settings-section" id="regeln" aria-labelledby="regeln-h">
+        <h2 id="regeln-h" className="section-title">
+          Berechtigungsregeln
+        </h2>
+        <Rules />
+      </section>
       <MemorySection />
 
       <section className="settings-section" aria-labelledby="datenschutz-h">
@@ -355,6 +439,110 @@ function MemorySection() {
       ) : (
         <button type="button" className="quiet-btn" onClick={() => setEdit({ name: '', description: '', content: '' })}>
           <Plus size={14} weight="bold" aria-hidden /> Eintrag hinzufügen
+        </button>
+      )}
+    </section>
+  );
+}
+
+interface FieldSpec {
+  key: string;
+  label: string;
+  placeholder?: string;
+  area?: boolean;
+  /** Komma-Liste ↔ string[] */
+  list?: boolean;
+}
+
+type Item = { name: string; [k: string]: unknown };
+
+/** Liste persönlicher Erweiterungen (Befehle, Agenten, Stile) mit Bearbeiten */
+function PersonalList({ id, title, intro, items, fields, empty, onSave }: { id: string; title: string; intro: string; items: Item[]; fields: FieldSpec[]; empty: Item; onSave(list: Item[]): Promise<void> }) {
+  const [editing, setEditing] = useState<{ index: number; item: Item } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const val = (it: Item, f: FieldSpec) => (f.list ? ((it[f.key] as string[] | undefined) ?? []).join(', ') : String(it[f.key] ?? ''));
+  const set = (f: FieldSpec, v: string) =>
+    editing && setEditing({ ...editing, item: { ...editing.item, [f.key]: f.list ? v.split(',').map((x) => x.trim()).filter(Boolean) : v } });
+
+  const save = async () => {
+    if (!editing) return;
+    const name = skillName(editing.item.name);
+    if (!name) return setErr('Bitte gib einen Namen an.');
+    if (items.some((s, i) => s.name === name && i !== editing.index)) return setErr(`„${name}“ gibt es schon.`);
+    const next = [...items];
+    const it = { ...editing.item, name };
+    if (editing.index >= 0) next[editing.index] = it;
+    else next.push(it);
+    await onSave(next);
+    setEditing(null);
+    setErr(null);
+  };
+
+  return (
+    <section className="settings-section" id={id} aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`} className="section-title">
+        {title}
+      </h2>
+      <p className="quiet">{intro}</p>
+      {items.length > 0 && (
+        <ul className="plain-list">
+          {items.map((s, i) => (
+            <li key={s.name} className="plain-item">
+              <span>
+                <strong>{id === 'befehle' ? `/${s.name}` : s.name}</strong>
+                <span className="quiet"> – {String(s.description ?? '') || 'ohne Beschreibung'}</span>
+              </span>
+              <span className="row-actions is-visible">
+                <button type="button" className="quiet-btn" onClick={() => setEditing({ index: i, item: { ...s } })}>
+                  Bearbeiten
+                </button>
+                <button
+                  type="button"
+                  className="quiet-btn"
+                  onClick={() => {
+                    if (confirm(`„${s.name}“ löschen?`)) void onSave(items.filter((_, k) => k !== i));
+                  }}
+                >
+                  Löschen
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {editing ? (
+        <div className="form skill-form">
+          <label className="field">
+            <span>Name</span>
+            <input value={editing.item.name} onChange={(e) => setEditing({ ...editing, item: { ...editing.item, name: e.target.value } })} />
+            {editing.item.name && id === 'befehle' && <span className="quiet small">Befehl: /{skillName(editing.item.name)}</span>}
+          </label>
+          {fields.map((f) => (
+            <label key={f.key} className="field">
+              <span>{f.label}</span>
+              {f.area ? <textarea rows={7} value={val(editing.item, f)} placeholder={f.placeholder} onChange={(e) => set(f, e.target.value)} /> : <input value={val(editing.item, f)} placeholder={f.placeholder} onChange={(e) => set(f, e.target.value)} />}
+            </label>
+          ))}
+          {err && <p className="error-text">{err}</p>}
+          <div className="kb-actions">
+            <button type="button" className="btn btn-primary" onClick={() => void save()}>
+              Speichern
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => {
+                setEditing(null);
+                setErr(null);
+              }}
+            >
+              Abbrechen
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="quiet-btn" onClick={() => setEditing({ index: -1, item: { ...empty } })}>
+          <Plus size={14} weight="bold" aria-hidden /> Hinzufügen
         </button>
       )}
     </section>

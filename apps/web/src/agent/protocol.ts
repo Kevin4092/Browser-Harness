@@ -16,7 +16,8 @@ import type {
   ToolResultView,
 } from '@bh/agent-core';
 import type { FileStat } from '@bh/fs';
-import type { ContentPart, GatewayConfig, KnowledgeBase, Skill, SkillInfo } from '@bh/model-client';
+import type { AgentDef, CommandDef, ContentPart, GatewayConfig, HookDef, KnowledgeBase, McpResourceInfo, OutputStyleDef, PermissionRuleSet, Skill, SkillInfo } from '@bh/model-client';
+import type { ContextBreakdown, JobView, ThinkingMode } from '@bh/agent-core';
 
 export type FolderKind = 'native' | 'upload' | 'demo';
 
@@ -73,9 +74,44 @@ export interface RuntimeSettings {
   defaultMode: PermissionMode;
   outputStyle: OutputStyle;
   modelId: string;
+  /** Modell für den Planmodus ('' = Vorgabe der Firma) */
+  planModelId: string;
+  thinking: ThinkingMode;
   personalInstructions: string;
   personalSkills: Skill[];
+  personalCommands: CommandDef[];
+  personalAgents: AgentDef[];
+  personalStyles: OutputStyleDef[];
+  /** Persönliche Berechtigungsregeln */
+  userRules: PermissionRuleSet;
   knowledgeBases: Pick<KnowledgeBase, 'id' | 'name' | 'description' | 'myRole'>[];
+}
+
+/** Ein Slash-Befehl für die Vervollständigung (eigener Befehl oder MCP-Prompt) */
+export interface CommandEntry {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  source: 'company' | 'workspace' | 'personal' | 'mcp';
+}
+
+export interface ExtensionsInfo {
+  commands: CommandEntry[];
+  agents: { name: string; description: string; source: string; tools?: string[]; model?: string }[];
+  styles: { name: string; description: string; source: string }[];
+  /** MCP-Ressourcen für @server:uri */
+  resources: (McpResourceInfo & { server: string })[];
+}
+
+export interface Overview {
+  hooks: (HookDef & { source: string })[];
+  rules: { company: PermissionRuleSet; user: PermissionRuleSet; workspace: PermissionRuleSet; session: PermissionRuleSet };
+  /** Ordner, in den Ordnerregeln geschrieben werden */
+  workspaceRulesFile: string | null;
+  mcp: { name: string; description: string; tools: { name: string; description: string; deferred: boolean }[]; resources: { uri: string; name: string }[]; prompts: { name: string; description: string }[] }[];
+  jobs: JobView[];
+  activeTools: number;
+  deferredTools: number;
 }
 
 export interface InitArgs {
@@ -93,6 +129,7 @@ export interface InitResult {
   sessions: SessionMeta[];
   folders: MountedFolder[];
   skills: SkillInfo[];
+  extensions: ExtensionsInfo;
   warnings: string[];
 }
 
@@ -135,7 +172,21 @@ export interface WorkerApi {
   unmountFolder(arg: { id: string }): Promise<MountedFolder[]>;
   listDir(arg: { path: string }): Promise<FileStat[]>;
   listFiles(arg: { limit?: number }): Promise<{ paths: string[]; truncated: boolean }>;
-  send(arg: { input: string | ContentPart[] }): Promise<void>;
+  send(arg: { input: string | ContentPart[]; display?: string }): Promise<void>;
+  /** Nachricht während der Arbeit einsteuern; false, wenn der Agent nicht (mehr) arbeitet */
+  steer(arg: { input: string | ContentPart[]; display?: string }): boolean;
+  /** Eigener Befehl, MCP-Prompt oder Skill */
+  runCommand(arg: { name: string; args: string }): Promise<void>;
+  setThinking(arg: { mode: ThinkingMode }): void;
+  contextBreakdown(arg: Record<string, never>): Promise<ContextBreakdown>;
+  exportMarkdown(arg: Record<string, never>): string;
+  fork(arg: { turn?: number }): Promise<SessionSnapshot>;
+  review(arg: Record<string, never>): Promise<void>;
+  quickMemory(arg: { text: string }): Promise<{ name: string; description: string } | null>;
+  overview(arg: Record<string, never>): Promise<Overview>;
+  editRule(arg: { scope: 'user' | 'workspace'; kind: 'allow' | 'ask' | 'deny'; rule: string; remove?: boolean }): Promise<Overview>;
+  jobStop(arg: { id: string }): boolean;
+  readMcpResource(arg: { server: string; uri: string }): Promise<string>;
   abort(arg: Record<string, never>): void;
   setMode(arg: { mode: PermissionMode }): void;
   setModel(arg: { modelId: string }): void;
@@ -172,4 +223,5 @@ export type WorkerEvent =
   | { type: 'files_changed'; paths: string[] }
   | { type: 'index'; progress: IndexProgressInfo }
   | { type: 'skills'; skills: SkillInfo[] }
+  | { type: 'extensions'; extensions: ExtensionsInfo }
   | { type: 'warning'; message: string };

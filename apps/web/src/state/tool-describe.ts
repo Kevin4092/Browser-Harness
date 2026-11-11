@@ -6,7 +6,7 @@ import type { ToolEntry } from '../agent/protocol';
 
 export type ToolIcon =
   | 'read' | 'list' | 'find' | 'search' | 'edit' | 'write' | 'move' | 'mkdir' | 'delete' | 'document' | 'form'
-  | 'python' | 'shell' | 'todo' | 'ask' | 'task' | 'plan' | 'skill' | 'memory' | 'web' | 'fetch' | 'knowledge' | 'mcp' | 'other';
+  | 'python' | 'shell' | 'todo' | 'ask' | 'task' | 'plan' | 'skill' | 'memory' | 'web' | 'fetch' | 'knowledge' | 'mcp' | 'toolsearch' | 'job' | 'other';
 
 export interface ToolDescription {
   icon: ToolIcon;
@@ -67,15 +67,25 @@ export function describeTool(entry: ToolEntry): ToolDescription {
     case 'PdfFormFill':
       return { icon: 'form', verb: 'Füllt das Formular', object: base(i.path), suffix: 'aus' };
     case 'Python':
-      return str(i.description) ? { icon: 'python', verb: 'Python:', object: str(i.description) } : { icon: 'python', verb: 'Führt Python aus' };
+      return { icon: 'python', verb: i.run_in_background ? 'Python im Hintergrund:' : 'Python:', object: str(i.description) || str(i.code).split('\n')[0]!.slice(0, 60) || '…' };
     case 'Shell':
-      return { icon: 'shell', verb: 'Befehl:', object: str(i.description) || str(i.command).slice(0, 60) || '…' };
+      return { icon: 'shell', verb: i.run_in_background ? 'Befehl im Hintergrund:' : 'Befehl:', object: str(i.description) || str(i.command).slice(0, 60) || '…' };
+    case 'ToolSearch':
+      return { icon: 'toolsearch', verb: 'Lädt Werkzeuge für', object: str(i.query) || '…' };
+    case 'JobOutput':
+      return { icon: 'job', verb: 'Holt die Ausgabe der Hintergrundaufgabe', object: str(i.id) };
+    case 'JobStop':
+      return { icon: 'job', verb: 'Beendet die Hintergrundaufgabe', object: str(i.id) };
+    case 'NotebookEdit':
+      return { icon: 'edit', verb: 'Ändert das Notebook', object: base(i.path ?? i.notebook_path) };
+    case 'McpResource':
+      return i.action === 'read' ? { icon: 'mcp', verb: 'Liest', object: `${str(i.server)}: ${str(i.uri)}` } : { icon: 'mcp', verb: 'Listet die Ressourcen', suffix: i.server ? `von ${str(i.server)}` : 'der Firmensysteme' };
     case 'Todo':
       return { icon: 'todo', verb: 'Aktualisiert die Aufgabenliste' };
     case 'Ask':
       return { icon: 'ask', verb: 'Fragt nach' };
     case 'Task':
-      return { icon: 'task', verb: 'Unteragent', object: str(i.description) };
+      return i.agent ? { icon: 'task', verb: `Agent ${str(i.agent)}:`, object: str(i.description) } : { icon: 'task', verb: 'Unteragent', object: str(i.description) };
     case 'ExitPlanMode':
       return { icon: 'plan', verb: 'Legt einen Plan zur Freigabe vor' };
     case 'Skill':

@@ -23,6 +23,8 @@ import {
   Trash,
   UsersThree,
   Wrench,
+  Toolbox,
+  Gauge,
   Files,
   FileXls,
   FilePdf,
@@ -57,6 +59,8 @@ export const TOOL_ICONS: Record<ToolIcon, Icon> = {
   fetch: LinkSimple,
   knowledge: Books,
   mcp: Plug,
+  toolsearch: Toolbox,
+  job: Gauge,
   other: Wrench,
 };
 

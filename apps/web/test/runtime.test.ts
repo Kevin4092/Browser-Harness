@@ -60,7 +60,7 @@ describe('AgentRuntime', () => {
       { tools: [{ name: 'Edit', arguments: { path: 'notiz.txt', old_string: 'Dienstag', new_string: 'Mittwoch' } }] },
       'Erledigt.',
     ]);
-    await rt.init({ config, settings: { defaultMode: 'ask', outputStyle: 'standard', modelId: '', personalInstructions: '', personalSkills: [], knowledgeBases: [] }, pyodideURL: '', pdfWorkerSrc: '' });
+    await rt.init({ config, settings: { defaultMode: 'ask', outputStyle: 'standard', modelId: '', personalInstructions: '', personalSkills: [], personalCommands: [], personalAgents: [], personalStyles: [], userRules: {}, thinking: 'auto', planModelId: '', knowledgeBases: [] }, pyodideURL: '', pdfWorkerSrc: '' });
     const folders = await rt.mountFolder({ id: 'f1', name: 'Kunden', kind: 'upload', files: upload({ 'notiz.txt': 'Termin am Dienstag\n', 'Protokolle/a.md': '# A' }) });
     expect(folders).toEqual([{ id: 'f1', name: 'Kunden', kind: 'upload', readOnly: false }]);
     expect((await rt.listDir('')).map((f) => f.name)).toEqual(['Protokolle', 'notiz.txt']);
@@ -90,7 +90,7 @@ describe('AgentRuntime', () => {
 
   it('Ablehnen schreibt nichts; Sitzungen laden und Vorschau', async () => {
     const { rt } = setup([{ tools: [{ name: 'Write', arguments: { path: 'neu.md', content: '# Neu' } }] }, 'Gut, dann nicht.'], () => 'deny');
-    await rt.init({ config, settings: { defaultMode: 'ask', outputStyle: 'kurz', modelId: '', personalInstructions: 'Immer duzen.', personalSkills: [], knowledgeBases: [] }, pyodideURL: '', pdfWorkerSrc: '' });
+    await rt.init({ config, settings: { defaultMode: 'ask', outputStyle: 'kurz', modelId: '', personalInstructions: 'Immer duzen.', personalSkills: [], personalCommands: [], personalAgents: [], personalStyles: [], userRules: {}, thinking: 'auto', planModelId: '', knowledgeBases: [] }, pyodideURL: '', pdfWorkerSrc: '' });
     await rt.mountFolder({ id: 'f1', name: 'Ordner', kind: 'upload', files: upload({ 'liesmich.md': '# Hallo\n\nText' }) });
     const sys = await rt.current.buildSystemPrompt();
     expect(sys).toContain('Firma Beispiel GmbH');
@@ -122,7 +122,7 @@ describe('Gesprächsdarstellung', () => {
       { text: 'Ich sehe nach.', tools: [{ name: 'Read', arguments: { path: 'a.txt' } }, { name: 'Read', arguments: { path: 'b.txt' } }] },
       'Beide gelesen.',
     ]);
-    await rt.init({ config, settings: { defaultMode: 'auto', outputStyle: 'standard', modelId: '', personalInstructions: '', personalSkills: [], knowledgeBases: [] }, pyodideURL: '', pdfWorkerSrc: '' });
+    await rt.init({ config, settings: { defaultMode: 'auto', outputStyle: 'standard', modelId: '', personalInstructions: '', personalSkills: [], personalCommands: [], personalAgents: [], personalStyles: [], userRules: {}, thinking: 'auto', planModelId: '', knowledgeBases: [] }, pyodideURL: '', pdfWorkerSrc: '' });
     await rt.mountFolder({ id: 'f', name: 'O', kind: 'upload', files: upload({ 'a.txt': 'A', 'b.txt': 'B' }) });
     const start = sessionFromSnapshot(rt.snapshot());
     events.length = 0;

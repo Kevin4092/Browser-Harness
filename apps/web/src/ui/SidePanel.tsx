@@ -1,5 +1,6 @@
 import { At, BookmarkSimple, Check, DownloadSimple, X } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
+import type { JobView } from '@bh/agent-core';
 import type { FileChange, PreviewData } from '../agent/protocol';
 import { app, type SideTab } from '../state/app';
 import { useApp, useAsync } from './hooks';
@@ -16,6 +17,7 @@ export function SidePanel() {
   const side = useApp((s) => s.side);
   const todos = useApp((s) => s.session.todos);
   const changedCount = useApp((s) => Object.keys(s.changed).length);
+  const runningJobs = useApp((s) => s.jobs.filter((j) => j.status === 'running').length);
   if (!side.open) return null;
   return (
     <aside className="sidepanel" aria-label="Seitenbereich">
@@ -34,6 +36,9 @@ export function SidePanel() {
             >
               {t.label}
               {t.id === 'todos' && todos.length > 0 && <span className="tab-count">{todos.filter((x) => x.status === 'completed').length}/{todos.length}</span>}
+              {t.id === 'todos' && runningJobs > 0 && <span className="tab-count" title={`${runningJobs} Hintergrundaufgabe${runningJobs === 1 ? '' : 'n'} läuft`}>
+                  · {runningJobs} läuft
+                </span>}
               {t.id === 'changes' && changedCount > 0 && <span className="tab-count">{changedCount}</span>}
             </button>
           ))}
@@ -51,17 +56,57 @@ export function SidePanel() {
   );
 }
 
+const JOB_STATUS: Record<JobView['status'], string> = { running: 'läuft', done: 'fertig', failed: 'fehlgeschlagen', stopped: 'abgebrochen' };
+
+export function Jobs() {
+  const jobs = useApp((s) => s.jobs);
+  if (!jobs.length) return null;
+  return (
+    <section className="jobs" aria-labelledby="jobs-h">
+      <h2 id="jobs-h" className="side-title">
+        Hintergrundaufgaben
+      </h2>
+      <ul>
+        {[...jobs].reverse().map((j) => (
+          <li key={j.id} className={`job is-${j.status}`}>
+            <div className="job-head">
+              <span className="job-title">{j.title}</span>
+              <span className="job-status">{JOB_STATUS[j.status]}</span>
+              {j.status === 'running' && (
+                <button type="button" className="quiet-btn" onClick={() => app.stopJob(j.id)}>
+                  Abbrechen
+                </button>
+              )}
+            </div>
+            <p className="quiet small">
+              {j.id} · {j.kind === 'python' ? 'Python' : 'Shell'} · seit {new Date(j.started).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}
+            </p>
+            {j.tail.trim() && <pre className="code job-tail">{j.tail.trim().split('\n').slice(-8).join('\n')}</pre>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Todos() {
   const todos = useApp((s) => s.session.todos);
+  const hasJobs = useApp((s) => s.jobs.length > 0);
   if (!todos.length) {
     return (
-      <div className="empty-panel">
-        <p>Noch keine Aufgaben.</p>
-        <p className="quiet small">Bei größeren Arbeiten lege ich hier eine Liste an und hake ab, was erledigt ist.</p>
-      </div>
+      <>
+        {!hasJobs && (
+          <div className="empty-panel">
+            <p>Noch keine Aufgaben.</p>
+            <p className="quiet small">Bei größeren Arbeiten lege ich hier eine Liste an und hake ab, was erledigt ist.</p>
+          </div>
+        )}
+        <Jobs />
+      </>
     );
   }
   return (
+    <>
     <ul className="todos">
       {todos.map((t, i) => (
         <li key={i} className={`todo is-${t.status}`}>
@@ -75,6 +120,8 @@ function Todos() {
         </li>
       ))}
     </ul>
+    <Jobs />
+    </>
   );
 }
 
