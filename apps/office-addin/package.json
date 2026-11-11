@@ -1,0 +1,14 @@
+{
+  "name": "@bh/office-addin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@types/office-js": "^1.0.617",
+    "vite": "^8.3.8"
+  }
+}
