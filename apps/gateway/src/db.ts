@@ -38,6 +38,14 @@ export function openDb(dataDir: string): Db {
       source TEXT, author_id TEXT NOT NULL, author_name TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS kb_entries_base ON kb_entries(base_id);
+    -- Volltextindex der Wissenseinträge (Umlaute/Groß-Klein vor dem Einfügen gefaltet, siehe knowledge-search.ts)
+    CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(entry_id UNINDEXED, base_id UNINDEXED, title, content, tags, tokenize='unicode61 remove_diacritics 2');
+    -- Vektoren je Textabschnitt (Float32-BLOB, normalisiert); start/len verweisen in den Eintragstext
+    CREATE TABLE IF NOT EXISTS kb_chunks (
+      entry_id TEXT NOT NULL, base_id TEXT NOT NULL, idx INTEGER NOT NULL, start INTEGER NOT NULL, len INTEGER NOT NULL, vec BLOB NOT NULL,
+      PRIMARY KEY (entry_id, idx)
+    );
+    CREATE INDEX IF NOT EXISTS kb_chunks_base ON kb_chunks(base_id);
     -- Verbrauch je Nutzer und Tag: dient nur der Kontingentprüfung; wird nie einzeln ausgegeben.
     CREATE TABLE IF NOT EXISTS usage (
       day TEXT NOT NULL, user_id TEXT NOT NULL, model TEXT NOT NULL, department TEXT NOT NULL DEFAULT '',

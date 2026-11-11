@@ -19,6 +19,7 @@ import type {
 } from '@bh/model-client';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
+import { backfillVectors, findHit, fold, ftsIndex, ftsRemove, ftsSearch, ftsSync, removeVectors, rrf, scheduleIndexing, searchTerms, snippetAt, vectorSearch } from './knowledge-search.js';
 
 const VIS: KnowledgeVisibility[] = ['private', 'shared', 'department', 'company'];
 const RANK: Record<KnowledgeRole, number> = { reader: 1, editor: 2, owner: 3 };
@@ -48,16 +49,6 @@ interface EntryRow {
   updated: number;
 }
 
-const fold = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/ä/g, 'ae')
-    .replace(/ö/g, 'oe')
-    .replace(/ü/g, 'ue')
-    .replace(/ß/g, 'ss')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '');
-
 /** Merkt sich Nutzer für die Kollegensuche (höchstens stündlich je Nutzer, wenn sich nichts ändert). */
 export function touchUser(ctx: Ctx, seen: Map<string, string>, u: GatewayUser): void {
   if (u.roles.includes('service')) return;
@@ -73,6 +64,13 @@ export function touchUser(ctx: Ctx, seen: Map<string, string>, u: GatewayUser): 
 export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const db = ctx.db;
+  ftsSync(db);
+  setTimeout(() => backfillVectors(ctx), 500).unref(); // fehlende Vektoren im Hintergrund nachziehen
+  const reindex = (id: string) => {
+    const row = db.prepare('SELECT id, base_id, title, content, tags FROM kb_entries WHERE id = ?').get(id) as unknown as Parameters<typeof ftsIndex>[1];
+    ftsIndex(db, row);
+    scheduleIndexing(ctx, row);
+  };
   const json = bodyLimit({ maxSize: ctx.config.limits.jsonBodyBytes, onError: (c) => c.json(errorBody('Die Anfrage ist zu groß.'), 413) });
 
   const membersOf = (id: string): KnowledgeMember[] =>
@@ -219,6 +217,8 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
   r.delete('/:id', (c) => {
     const a = access(c, 'owner');
     if (a instanceof Response) return a;
+    db.prepare('DELETE FROM kb_fts WHERE base_id = ?').run(a.b.id);
+    db.prepare('DELETE FROM kb_chunks WHERE base_id = ?').run(a.b.id);
     db.prepare('DELETE FROM kb_entries WHERE base_id = ?').run(a.b.id);
     db.prepare('DELETE FROM kb_members WHERE base_id = ?').run(a.b.id);
     db.prepare('DELETE FROM kb WHERE id = ?').run(a.b.id);
@@ -226,50 +226,34 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
   });
 
   // ---------------------------------------------------------------- Suche über alle Sammlungen
-  const terms = (q: string) => fold(q).split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1);
-  function scoreEntry(e: EntryRow, ts: string[]): { score: number; at: number } {
-    const title = fold(e.title);
-    const tags = fold(e.tags);
-    const content = fold(e.content);
-    let score = 0;
-    let at = -1;
-    for (const t of ts) {
-      if (title.includes(t)) score += 3;
-      if (tags.includes(t)) score += 2;
-      let n = 0;
-      let i = -1;
-      while (n < 5 && (i = content.indexOf(t, i + 1)) >= 0) {
-        if (at < 0) at = i;
-        n++;
-      }
-      score += n;
-    }
-    return { score: score / (ts.length * 6 || 1), at };
-  }
-  const snippetOf = (content: string, at: number): string => {
-    const start = Math.max(0, (at < 0 ? 0 : at) - 80);
-    const s = content.slice(start, start + 240).replace(/\s+/g, ' ').trim();
-    return (start > 0 ? '… ' : '') + s + (start + 240 < content.length ? ' …' : '');
-  };
-
+  // Rechte werden zuerst geprüft: gesucht wird nur in Sammlungen, die der Nutzer lesen darf.
   r.post('/search', json, async (c) => {
     const u = c.get('user')!;
     const b = await readJson(c);
     const query = typeof b?.query === 'string' ? b.query : '';
-    const ts = terms(query);
+    const ts = searchTerms(query);
     if (!ts.length) return c.json(errorBody('"query" fehlt.'), 400);
     const limit = Math.min(Math.max(Number(b?.limit) || 8, 1), 25);
     const only = Array.isArray(b?.baseIds) ? new Set(b.baseIds.map(String)) : null;
-    const results: KnowledgeSearchResult[] = [];
+    const names = new Map<string, string>();
     for (const base of db.prepare('SELECT * FROM kb').all() as unknown as KbRow[]) {
-      if ((only && !only.has(base.id)) || !roleOf(base, u)) continue;
-      for (const e of db.prepare('SELECT * FROM kb_entries WHERE base_id = ?').all(base.id) as unknown as EntryRow[]) {
-        const { score, at } = scoreEntry(e, ts);
-        if (score > 0) results.push({ baseId: base.id, baseName: base.name, entryId: e.id, title: e.title, snippet: snippetOf(e.content, at), score: Math.round(score * 1000) / 1000 });
-      }
+      if ((!only || only.has(base.id)) && roleOf(base, u)) names.set(base.id, base.name);
     }
-    results.sort((x, y) => y.score - x.score);
-    return c.json({ results: results.slice(0, limit) });
+    const ids = [...names.keys()];
+    const fts = ftsSearch(db, ts, ids, 50);
+    const vec = await vectorSearch(ctx, query, ids, 50); // leer ohne Embedding-Dienst oder bei Fehler
+    const fused = rrf([fts.map((h) => h.entryId), vec.map((h) => h.entryId)]);
+    const vecByEntry = new Map(vec.map((h) => [h.entryId, h]));
+    const top = [...fused.entries()].sort((x, y) => y[1] - x[1]).slice(0, limit);
+    const results: KnowledgeSearchResult[] = [];
+    for (const [entryId, score] of top) {
+      const e = db.prepare('SELECT * FROM kb_entries WHERE id = ?').get(entryId) as EntryRow | undefined;
+      if (!e || !names.has(e.base_id)) continue;
+      let at = findHit(e.content, query);
+      if (at < 0) at = vecByEntry.get(entryId)?.start ?? 0;
+      results.push({ baseId: e.base_id, baseName: names.get(e.base_id)!, entryId, title: e.title, snippet: snippetAt(e.content, at), score: Math.round(score * 10000) / 10000 });
+    }
+    return c.json({ results });
   });
 
   // ---------------------------------------------------------------- Einträge
@@ -287,15 +271,16 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     const a = access(c, 'reader');
     if (a instanceof Response) return a;
     const q = c.req.query('q')?.trim();
-    const ts = q ? terms(q) : [];
-    let rows = db.prepare('SELECT * FROM kb_entries WHERE base_id = ? ORDER BY updated DESC').all(a.b.id) as unknown as EntryRow[];
+    const ts = q ? searchTerms(q) : [];
     const out: KnowledgeEntrySummary[] = [];
     if (ts.length) {
-      const scored = rows.map((e) => ({ e, ...scoreEntry(e, ts) })).filter((x) => x.score > 0).sort((x, y) => y.score - x.score);
-      for (const x of scored) out.push(summary(x.e, snippetOf(x.e.content, x.at)));
+      for (const h of ftsSearch(db, ts, [a.b.id], 200)) {
+        const e = db.prepare('SELECT * FROM kb_entries WHERE id = ?').get(h.entryId) as EntryRow | undefined;
+        if (e) out.push(summary(e, snippetAt(e.content, Math.max(0, findHit(e.content, q!)))));
+      }
     } else {
-      rows = rows.slice(0, 500);
-      for (const e of rows) out.push(summary(e, snippetOf(e.content, 0)));
+      const rows = db.prepare('SELECT * FROM kb_entries WHERE base_id = ? ORDER BY updated DESC LIMIT 500').all(a.b.id) as unknown as EntryRow[];
+      for (const e of rows) out.push(summary(e, snippetAt(e.content, 0)));
     }
     return c.json({ entries: out });
   });
@@ -343,6 +328,7 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     const id = crypto.randomUUID();
     const now = Date.now();
     db.prepare('INSERT INTO kb_entries(id,base_id,title,content,tags,source,author_id,author_name,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, a.b.id, e.title, e.content, JSON.stringify(e.tags), e.source ?? null, u.id, u.name, now, now);
+    reindex(id);
     return c.json(fullEntry(db.prepare('SELECT * FROM kb_entries WHERE id = ?').get(id) as unknown as EntryRow), 201);
   });
 
@@ -354,6 +340,7 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     const e = cleanEntry(await readJson(c));
     if (typeof e === 'string') return c.json(errorBody(e), 400);
     db.prepare('UPDATE kb_entries SET title=?, content=?, tags=?, source=?, updated=? WHERE id=?').run(e.title, e.content, JSON.stringify(e.tags), e.source ?? old.source, Date.now(), old.id);
+    reindex(old.id);
     return c.json(fullEntry(db.prepare('SELECT * FROM kb_entries WHERE id = ?').get(old.id) as unknown as EntryRow));
   });
 
@@ -363,6 +350,8 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     const old = entryOf(c, a.b.id);
     if (!old) return c.json(errorBody('Eintrag nicht gefunden.'), 404);
     db.prepare('DELETE FROM kb_entries WHERE id = ?').run(old.id);
+    ftsRemove(db, old.id);
+    removeVectors(db, old.id);
     return c.json({ ok: true });
   });
 
