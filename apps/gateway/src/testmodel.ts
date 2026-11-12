@@ -54,6 +54,7 @@ type Intent =
   | { kind: 'python'; code: string; background?: boolean }
   | { kind: 'shell'; command: string; background?: boolean }
   | { kind: 'toolsearch'; query: string }
+  | { kind: 'image'; prompt: string }
   | { kind: 'websearch'; query: string }
   | { kind: 'ask'; rest: string }
   | { kind: 'document'; path: string; format: string; markdown: string }
@@ -72,6 +73,7 @@ export function detectIntent(text: string): Intent {
   const t = text.trim();
   let m: RegExpMatchArray | null;
 
+  if ((m = t.match(/^(?:male|zeichne|erstelle|generiere|erzeuge)\s+(?:mir\s+)?(?:ein(?:en)?\s+)?(?:bild|foto|grafik|illustration)\s+(?:von|mit|zu|über)\s+([\s\S]+)$/i))) return { kind: 'image', prompt: unq(m[1]!.replace(/[.!]$/, '')) };
   if ((m = t.match(/^im\s+hintergrund\s+(python|shell|bash)\s*:\s*([\s\S]+)$/i))) {
     return m[1]!.toLowerCase() === 'python' ? { kind: 'python', code: m[2]!.trim(), background: true } : { kind: 'shell', command: m[2]!.trim(), background: true };
   }
@@ -198,7 +200,7 @@ function describe(r: HistoryResult): string {
     case 'Grep':
       return ls.length ? `Die Suche hat ${ls.length} Treffer ergeben:\n${bullets(ls, 8)}` : 'Die Suche hat keine Treffer ergeben.';
     case 'Read':
-      return `Ich habe ${path || 'die Datei'} gelesen (${ls.length} Zeilen). Der Anfang lautet:\n\n> ${ls.slice(0, 3).map((l) => l.trim()).join('\n> ') || '(leer)'}`;
+      return `Laut ${path ? `[[${path}]]` : 'der Datei'} (${ls.length} Zeilen) lautet der Anfang:\n\n> ${ls.slice(0, 3).map((l) => l.trim()).join('\n> ') || '(leer)'}`;
     case 'Write':
       return `Fertig, ${path ? `\`${path}\` ist` : 'die Datei ist'} geschrieben.`;
     case 'Edit':
@@ -219,6 +221,8 @@ function describe(r: HistoryResult): string {
       return `Das Dokument ${path ? `\`${path}\`` : ''} wurde erstellt.`;
     case 'ExitPlanMode':
       return `Ich habe den Plan vorgelegt. Rückmeldung: ${excerpt(text, 200) || 'keine'}`;
+    case 'GenerateImage':
+      return `Das Bild ist fertig${path ? ` und liegt als \`${path}\` im Ordner` : ''}.`;
     case 'ToolSearch':
       return `Die Werkzeugsuche liefert:\n${bullets(ls, 6) || 'keine Treffer'}`;
     case 'Task':
@@ -339,6 +343,8 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
       return has('WebSearch') ? call('WebSearch', { query: intent.query }, `Ich suche im Web nach „${intent.query}“.`) : unavailable('WebSearch');
     case 'task':
       return has('Task') ? call('Task', { description: intent.prompt.slice(0, 50), prompt: intent.prompt, ...(intent.agent ? { agent: intent.agent } : {}) }, intent.agent ? `Ich übergebe das an den Agenten ${intent.agent}.` : 'Ich übergebe das an einen Unteragenten.') : unavailable('Task');
+    case 'image':
+      return has('GenerateImage') ? call('GenerateImage', { prompt: intent.prompt, path: 'bild.png' }, `Ich erzeuge ein Bild: ${intent.prompt}.`) : unavailable('GenerateImage');
     case 'toolsearch':
       return has('ToolSearch') ? call('ToolSearch', { query: intent.query }, `Ich suche passende Werkzeuge für „${intent.query}“.`) : unavailable('ToolSearch');
     case 'ask':

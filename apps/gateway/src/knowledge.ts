@@ -49,6 +49,25 @@ interface EntryRow {
   updated: number;
 }
 
+/** Rolle des Nutzers in einer Sammlung oder null, wenn sie ihm verborgen bleibt. */
+export function kbRole(db: Ctx['db'], b: { id: string; owner_id: string; visibility: string; department: string; default_role: 'reader' | 'editor' }, u: GatewayUser): KnowledgeRole | null {
+  if (b.owner_id === u.id) return 'owner';
+  let best: KnowledgeRole | null = null;
+  const bump = (x: KnowledgeRole) => {
+    if (!best || RANK[x] > RANK[best]) best = x;
+  };
+  const m = db.prepare('SELECT role FROM kb_members WHERE base_id = ? AND user_id = ?').get(b.id, u.id) as { role: 'editor' | 'reader' } | undefined;
+  if (m) bump(m.role);
+  if (b.visibility === 'company') bump(b.default_role);
+  if (b.visibility === 'department' && b.department && u.department === b.department) bump(b.default_role);
+  return best;
+}
+
+/** Lesbare Sammlungen (ID und Name), z. B. zum Auflösen von Verweisen in Assistenten. */
+export function readableBases(db: Ctx['db'], u: GatewayUser): { id: string; name: string }[] {
+  return (db.prepare('SELECT * FROM kb').all() as any[]).filter((b) => kbRole(db, b, u)).map((b) => ({ id: b.id, name: b.name }));
+}
+
 /** Merkt sich Nutzer für die Kollegensuche (höchstens stündlich je Nutzer, wenn sich nichts ändert). */
 export function touchUser(ctx: Ctx, seen: Map<string, string>, u: GatewayUser): void {
   if (u.roles.includes('service')) return;
@@ -76,18 +95,7 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
   const membersOf = (id: string): KnowledgeMember[] =>
     (db.prepare('SELECT user_id, name, role FROM kb_members WHERE base_id = ? ORDER BY name').all(id) as any[]).map((m) => ({ userId: m.user_id, name: m.name || undefined, role: m.role }));
 
-  function roleOf(b: KbRow, u: GatewayUser): KnowledgeRole | null {
-    if (b.owner_id === u.id) return 'owner';
-    let best: KnowledgeRole | null = null;
-    const bump = (x: KnowledgeRole) => {
-      if (!best || RANK[x] > RANK[best]) best = x;
-    };
-    const m = db.prepare('SELECT role FROM kb_members WHERE base_id = ? AND user_id = ?').get(b.id, u.id) as { role: 'editor' | 'reader' } | undefined;
-    if (m) bump(m.role);
-    if (b.visibility === 'company') bump(b.default_role);
-    if (b.visibility === 'department' && b.department && u.department === b.department) bump(b.default_role);
-    return best;
-  }
+  const roleOf = (b: KbRow, u: GatewayUser): KnowledgeRole | null => kbRole(db, b, u);
 
   function view(b: KbRow, role: KnowledgeRole): KnowledgeBase {
     const n = (db.prepare('SELECT COUNT(*) AS n FROM kb_entries WHERE base_id = ?').get(b.id) as { n: number }).n;

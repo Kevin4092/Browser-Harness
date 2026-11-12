@@ -48,6 +48,33 @@ describe('Entwicklungsmodus und Konfiguration', () => {
     expect(res.headers.get('access-control-allow-origin')).toBeNull();
   });
 
+  it('App-CSP erlaubt Inline-Styles, aber keine Inline-Skripte', async () => {
+    const { app } = makeApp();
+    const csp = (await app.request(`${BASE}/healthz`)).headers.get('content-security-policy')!;
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(csp).toMatch(/script-src 'self' 'wasm-unsafe-eval'(;|$)/);
+    expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
+    expect(csp).toContain("font-src 'self' data:");
+    expect(csp).toContain("frame-ancestors 'none'");
+  });
+
+  it('/sandbox/html: eigene CSP, ohne Anmeldung, einbettbar nur vom eigenen Ursprung', async () => {
+    const { app } = makeApp({ auth: { mode: 'oidc', issuer: 'https://i.test', clientId: 'c' } });
+    const res = await app.request(`${BASE}/sandbox/html`);
+    expect(res.status).toBe(200); // kein Cookie nötig
+    expect(res.headers.get('content-type')).toContain('text/html');
+    const csp = res.headers.get('content-security-policy')!;
+    expect(csp).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
+    expect(csp).not.toMatch(/unsafe-eval|https:|'self'; /);
+    expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    const html = await res.text();
+    expect(html).toContain("type: 'height'");
+    expect(html).toContain("d.type !== 'render'");
+    expect(html).toContain('document.write');
+    // andere Routen behalten die strenge App-CSP
+    expect((await app.request(`${BASE}/healthz`)).headers.get('content-security-policy')).toContain("default-src 'self'");
+  });
+
   it('lehnt fremde Ursprünge bei schreibenden Anfragen ab', async () => {
     const { app } = makeApp();
     const res = await post(app, '/api/events', { type: 'x' }, { Origin: 'https://boese.example' });

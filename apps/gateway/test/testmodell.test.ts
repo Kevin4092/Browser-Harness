@@ -138,6 +138,18 @@ describe('Testmodell über OpenAIClient', () => {
     expect(none.res.message.tool_calls).toBeUndefined(); // ToolSearch nicht angeboten
   });
 
+  it('Bildauftrag und Quellenangabe', async () => {
+    const { model } = client();
+    const img = await ask(model, [{ role: 'user', content: 'male ein bild von einem Hund am Strand' }], [...ALL_TOOLS, tool('GenerateImage')]);
+    expect(img.res.message.tool_calls![0]!.function.name).toBe('GenerateImage');
+    expect(JSON.parse(img.res.message.tool_calls![0]!.function.arguments)).toEqual({ prompt: 'einem Hund am Strand', path: 'bild.png' });
+    const img2 = await ask(model, [{ role: 'user', content: 'Erstelle ein Bild von Bergen' }], [tool('GenerateImage')]);
+    expect(JSON.parse(img2.res.message.tool_calls![0]!.function.arguments).prompt).toBe('Bergen');
+    expect((await ask(model, [{ role: 'user', content: 'male ein bild von x' }])).res.message.tool_calls).toBeUndefined(); // nicht angeboten
+    const out = await run(model, 'lies notiz.txt', { Read: 'Erste Zeile\nZweite' });
+    expect(out.text).toContain('[[notiz.txt]]');
+  });
+
   it('Planmodus: nur Lesewerkzeuge + ExitPlanMode → ExitPlanMode', async () => {
     const { model } = client();
     const { res } = await ask(model, [{ role: 'user', content: 'Räume den Ordner auf' }], ['List', 'Read', 'Glob', 'Grep', 'ExitPlanMode'].map(tool));

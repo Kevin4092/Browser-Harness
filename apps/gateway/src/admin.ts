@@ -5,11 +5,12 @@
  */
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import type { PolicyRule } from '@bh/model-client';
+import type { Announcement, PolicyRule } from '@bh/model-client';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
 import { dayKey, kvGet, kvSet } from './db.js';
 import { readTextFile } from './config.js';
+import { validateAnnouncements } from './announcements.js';
 import { loadExtensions } from './extensions.js';
 
 export interface InstructionOverrides {
@@ -29,6 +30,12 @@ export function effectiveInstructions(ctx: Ctx): { company?: string; departments
   Object.assign(departments, c.departments);
   Object.assign(departments, o?.departments ?? {});
   return { company: o?.company ?? c.company ?? readTextFile(c.companyFile), departments };
+}
+
+/** Aktive Ankündigungen: in SQLite gesetzte Liste hat Vorrang vor der Konfigurationsdatei; abgelaufene entfallen. */
+export function activeAnnouncements(ctx: Ctx): Announcement[] {
+  const list = kvGet<Announcement[]>(ctx.db, 'announcements') ?? ctx.config.announcements;
+  return list.filter((a) => a.until === undefined || a.until > Date.now());
 }
 
 export function effectivePolicies(ctx: Ctx): PolicyRule[] {
@@ -113,6 +120,14 @@ export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
       byTool,
       events,
     });
+  });
+
+  r.put('/announcements', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json(errorBody('Die Anfrage ist zu groß.'), 413) }), async (c) => {
+    const b: any = await c.req.json().catch(() => null);
+    const list = validateAnnouncements(b?.announcements);
+    if (!list) return c.json(errorBody('"announcements" muss eine Liste (höchstens 20) von Einträgen mit "text" (höchstens 1000 Zeichen) sein.'), 400);
+    kvSet(ctx.db, 'announcements', list);
+    return c.json({ ok: true });
   });
 
   r.get('/config', (c) =>

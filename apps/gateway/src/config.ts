@@ -8,9 +8,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { profileFor, type HookDef, type ModelProfile, type PermissionRuleSet, type PolicyRule } from '@bh/model-client';
+import { profileFor, type Announcement, type HookDef, type ModelProfile, type PermissionRuleSet, type PolicyRule } from '@bh/model-client';
 
 import { validateHooks, validatePermissions } from './extensions.js';
+import { validateAnnouncements } from './announcements.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** Ordner apps/gateway */
@@ -95,6 +96,10 @@ export interface ResolvedConfig {
     url?: string;
     headers: Record<string, string>;
   };
+  images?: { baseUrl: string; apiKey?: string; model: string; size: string; tokenCost: number; headers: Record<string, string> };
+  stt?: { baseUrl: string; apiKey?: string; model: string; headers: Record<string, string> };
+  tts?: { baseUrl: string; apiKey?: string; model: string; voice: string; headers: Record<string, string> };
+  announcements: Announcement[];
   libreOfficePath: string;
   webFetch: { allowlist: string[]; blocklist: string[]; maxBytes: number; timeoutMs: number; maxRedirects: number };
   quotas: {
@@ -141,6 +146,8 @@ function strMap(v: unknown): Record<string, string> {
   if (!v || typeof v !== 'object') return {};
   return Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'string')) as Record<string, string>;
 }
+
+const svc = (v: any): boolean => !!v && typeof v === 'object' && !!str(v.baseUrl);
 
 function resolvePath(base: string, p: unknown, fallback: string): string {
   const s = str(p);
@@ -255,6 +262,10 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
             headers: strMap(ocrRaw.headers),
           }
         : undefined,
+    images: svc(raw.images) ? { baseUrl: str(raw.images.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.images.apiKey), model: str(raw.images.model) ?? 'image', size: str(raw.images.size) ?? '1024x1024', tokenCost: num(raw.images.tokenCost, 1000), headers: strMap(raw.images.headers) } : undefined,
+    stt: svc(raw.stt) ? { baseUrl: str(raw.stt.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.stt.apiKey), model: str(raw.stt.model) ?? 'whisper-1', headers: strMap(raw.stt.headers) } : undefined,
+    tts: svc(raw.tts) ? { baseUrl: str(raw.tts.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.tts.apiKey), model: str(raw.tts.model) ?? 'tts-1', voice: str(raw.tts.voice) ?? 'alloy', headers: strMap(raw.tts.headers) } : undefined,
+    announcements: validateAnnouncements(raw.announcements) ?? [],
     libreOfficePath: env.BH_LIBREOFFICE || str(raw.libreOfficePath) || 'soffice',
     webFetch: {
       allowlist: strList(wf.allowlist),

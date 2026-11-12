@@ -65,6 +65,13 @@
     "model": "Qwen/Qwen2.5-VL-7B-Instruct"
   },
 
+  "images": { "baseUrl": "http://bilder:8080/v1", "apiKey": "", "model": "stablediffusion", "size": "512x512" },
+  "stt": { "baseUrl": "http://whisper:8000/v1", "apiKey": "", "model": "Systran/faster-whisper-small" },
+  "tts": { "baseUrl": "http://tts:8880/v1", "apiKey": "", "model": "kokoro", "voice": "af_heart" },
+  "announcements": [
+    { "id": "wartung-1", "text": "Am Freitag ab 18 Uhr gibt es eine kurze Wartung.", "level": "info", "until": 1893456000000 }
+  ],
+
   "libreOfficePath": "soffice",
 
   "webFetch": {

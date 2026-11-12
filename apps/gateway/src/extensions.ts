@@ -17,6 +17,19 @@ import { parseFrontmatter } from './skills.js';
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u;
 const EVENTS: HookEvent[] = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop', 'SessionStart'];
 
+export interface ExtAssistant {
+  id: string;
+  name: string;
+  description: string;
+  icon?: string;
+  systemPrompt: string;
+  /** Sammlungs-IDs oder -Namen; werden pro Nutzer aufgelöst */
+  knowledge: string[];
+  tools?: string[];
+  starters?: string[];
+  outputStyle?: string;
+}
+
 export interface Extension {
   name: string;
   description: string;
@@ -25,6 +38,7 @@ export interface Extension {
   commands: CommandDef[];
   agents: AgentDef[];
   styles: OutputStyleDef[];
+  assistants: ExtAssistant[];
   skillsDir: string;
   hooks: HookDef[];
   permissions: PermissionRuleSet;
@@ -134,6 +148,20 @@ export function loadExtensions(dir: string): Extension[] {
       styles: mdFiles(path.join(root, 'stile')).map((f) => {
         const { meta: m, body } = parseFrontmatter(f.text);
         return { name: m.name || f.name, description: m.description ?? '', content: body.trim(), source: 'company' as const };
+      }),
+      assistants: mdFiles(path.join(root, 'assistenten')).map((f) => {
+        const { meta: m, body } = parseFrontmatter(f.text);
+        return {
+          id: `erweiterung:${name}:${f.name}`,
+          name: m.name || f.name,
+          description: m.description ?? '',
+          ...(m.icon ? { icon: m.icon } : {}),
+          systemPrompt: body.trim(),
+          knowledge: list(m.knowledge) ?? [],
+          ...(list(m.tools) ? { tools: list(m.tools) } : {}),
+          ...(m.starters ? { starters: m.starters.split('|').map((x) => x.trim()).filter(Boolean) } : {}),
+          ...(m.outputStyle ? { outputStyle: m.outputStyle } : {}),
+        };
       }),
       skillsDir: path.join(root, 'skills'),
       hooks: validateHooks(readJson(path.join(root, 'hooks.json')), label),

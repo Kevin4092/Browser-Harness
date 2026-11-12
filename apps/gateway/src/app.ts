@@ -5,18 +5,21 @@ import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import type { GatewayConfig } from '@bh/model-client';
 import { activeExtensions, loadExtensions, mergePermissions, uniqueByName } from './extensions.js';
-import { adminRoutes, effectiveInstructions, effectivePolicies } from './admin.js';
+import { activeAnnouncements, adminRoutes, effectiveInstructions, effectivePolicies } from './admin.js';
 import { authRoutes, resolveUser, SESSION_COOKIE } from './auth.js';
 import { chatRoutes } from './chat.js';
 import { loadConfig, type ResolvedConfig } from './config.js';
 import { errorBody, type AppEnv, type Ctx } from './context.js';
 import { openDb, recordEvent } from './db.js';
 import { knowledgeRoutes, touchUser, userDirectoryRoute } from './knowledge.js';
+import { assistantRoutes, listAssistants } from './assistants.js';
+import { imagesAvailable, mediaRoutes, sttAvailable, ttsAvailable } from './media.js';
 import { mcpRoutes } from './mcp.js';
 import { Metrics } from './metrics.js';
 import { fetchPublic } from './netguard.js';
 import { PriorityLimiter } from './queue.js';
 import { listSkills, loadSkill } from './skills.js';
+import { SANDBOX_CSP, SANDBOX_HTML } from './sandbox-page.js';
 import { serveFile } from './static.js';
 import { detectLibreOffice, toolRoutes } from './tools.js';
 
@@ -87,13 +90,16 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   // Sicherheitsheader
   app.use('*', async (c, next) => {
     await next();
-    const office = new URL(c.req.url).pathname.startsWith('/office/');
+    const pathname = new URL(c.req.url).pathname;
+    const office = pathname.startsWith('/office/');
+    const sandbox = pathname === '/sandbox/html';
     const h = c.res.headers;
-    h.set('Content-Security-Policy', csp(office ? config.security.officeScriptSrc : null));
+    h.set('Content-Security-Policy', sandbox ? SANDBOX_CSP : csp(office ? config.security.officeScriptSrc : null));
     h.set('X-Content-Type-Options', 'nosniff');
     h.set('Referrer-Policy', 'same-origin');
     h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-    if (!office) h.set('X-Frame-Options', 'DENY');
+    if (sandbox) h.set('X-Frame-Options', 'SAMEORIGIN');
+    else if (!office) h.set('X-Frame-Options', 'DENY');
     if (https) h.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   });
 
@@ -179,6 +185,8 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
       instructions: { ...(ins.company ? { company: ins.company } : {}), ...(user.department && ins.departments[user.department] ? { department: ins.departments[user.department] } : {}) },
       policies: effectivePolicies(ctx),
       skills: uniqueByName([...listSkills(config.skillsDir), ...extSkills]),
+      announcements: activeAnnouncements(ctx),
+      assistants: listAssistants(ctx, user),
       commands,
       agents,
       outputStyles,
@@ -186,7 +194,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
       ...(Object.keys(permissions).length ? { permissions } : {}),
       ...(config.planModel ? { planModel: config.planModel } : {}),
       mcpServers: config.mcpServers.map((s) => ({ name: s.name, description: s.description })),
-      features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, convert, mcp: config.mcpServers.length > 0, knowledge: true },
+      features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, convert, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config) },
       ...(config.webFetch.allowlist.length ? { fetchAllowlist: config.webFetch.allowlist } : {}),
     };
     return c.json(body);
@@ -217,6 +225,8 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   app.get('/api/output-styles/:name', extItem('styles'));
 
   app.route('/api/tools', toolRoutes(ctx));
+  app.route('/api/tools', mediaRoutes(ctx));
+  app.route('/api/assistants', assistantRoutes(ctx));
   app.route('/api/mcp', mcpRoutes(ctx));
   app.route('/api/admin', adminRoutes(ctx));
   app.route('/api/knowledge', knowledgeRoutes(ctx));
@@ -272,6 +282,9 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
     if (b.tool) metrics.inc('bh_tool_events_total', 'Werkzeugaufrufe der Clients', { tool: b.tool, ok: String(b.ok !== false) });
     return c.body(null, 204);
   });
+
+  // ---- Vorschau-Sandbox (öffentlich, ohne Cookie-Zwang)
+  app.get('/sandbox/html', (c) => c.body(SANDBOX_HTML, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }));
 
   // ---- Statische Dateien
   app.get('/office', (c) => c.redirect('/office/'));

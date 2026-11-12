@@ -115,6 +115,39 @@ extensions/<erweiterung>/
   aufgelistet; geändert werden sie als Dateien.
 - MCP-Server liefern zusätzlich Ressourcen und Prompts (`/api/mcp/:server/resources/list|read`, `prompts/list|get`).
 
+## Assistenten, Ankündigungen, Bilder und Sprache
+
+**Assistenten** sind eigene Systemprompts (Rolle, Ton, Vorgehen) mit optionalen Wissenssammlungen, Werkzeugen und Startvorschlägen.
+- Nutzer legen eigene (`private`) oder Abteilungsassistenten (`department`, Abteilung des Besitzers) an; Firmenassistenten (`company`) nur Administratoren.
+  Ändern und Löschen dürfen nur der Besitzer und bei Firmenassistenten jeder Administrator. Gespeichert wird in SQLite (`/api/assistants`).
+- Aus Erweiterungen kommen Assistenten als `<erweiterung>/assistenten/*.md` (Frontmatter `name`, `description`, `icon`, `knowledge`, `tools`,
+  `starters` mit `|` getrennt, `outputStyle`; Rest = Systemprompt). Sie sind nicht editierbar. `knowledge` nennt Sammlungen per ID oder Name;
+  aufgelöst werden nur Sammlungen, die der jeweilige Nutzer lesen darf. Beispiele: „Vertragsprüfer“ und „Briefe & E-Mails“ in `buero-grundlagen`.
+
+**Ankündigungen** (Banner für alle): Schlüssel `announcements` in der Konfiguration (`id`, `text`, `level` = info|warnung|wichtig, `until` in ms seit 1970,
+`dismissible`). Administratoren überschreiben die Liste mit `PUT /api/admin/announcements` (`{ "announcements": [...] }`, in SQLite, hat Vorrang;
+eine leere Liste blendet alles aus). Abgelaufene Einträge werden nicht ausgeliefert.
+
+**Bildgenerierung** (`images`: `baseUrl`, `apiKey`, `model`, `size`, `tokenCost`): Das Gateway ruft `POST {baseUrl}/images/generations` mit
+`response_format: b64_json` auf. Geeignet sind OpenAI-kompatible Server wie LocalAI, vLLM-Omni oder ein Proxy vor ComfyUI. Der Dienst muss
+`b64_json` unterstützen. Jedes Bild zählt pauschal `tokenCost` (Standard 1000) zum Tageskontingent. Zeitlimit 180 s. Ohne Konfiguration: 501.
+
+**Sprache**
+- Spracheingabe (`stt`: `baseUrl`, `apiKey`, `model`): `POST {baseUrl}/audio/transcriptions` (multipart: `file`, `model`, `language`). Passt zu
+  speaches (faster-whisper-server) und anderen Whisper-Servern mit OpenAI-Schnittstelle. Aufnahmen bis 25 MB.
+- Sprachausgabe (`tts`: `baseUrl`, `apiKey`, `model`, `voice`): `POST {baseUrl}/audio/speech` mit `response_format: mp3`. Piper oder Kokoro laufen über
+  OpenAI-kompatible Server (z. B. Kokoro-FastAPI, speaches). Text bis 4000 Zeichen. Ohne `tts` nutzt die Web-App die Stimmen des Browsers.
+- Audio und Texte werden weder gespeichert noch protokolliert.
+- Beispieldienste stehen auskommentiert in `docker-compose.yml`.
+
+**Testbetrieb ohne Server:** Ist nur das Testmodell aktiv (kein echter Modell-Upstream), liefern Bild, Transkription und Sprache Attrappen
+(blaues Testbild, „(Testtranskript) Bitte liste die Dateien.“, stille WAV-Datei) mit dem Header `X-BH-Test: 1`; die Funktionen erscheinen dann als verfügbar.
+Sobald ein echtes Modell konfiguriert ist, gibt es keine Attrappen mehr und nicht eingerichtete Dienste antworten mit 501.
+
+**Vorschau-Sandbox:** `GET /sandbox/html` liefert die Seite für HTML-Vorschauen, Mermaid-Diagramme und Formeln im Chat. Die Web-App bettet sie als
+`<iframe sandbox="allow-scripts">` (ohne `allow-same-origin`) ein. Nur diese Route hat eine eigene CSP (`default-src 'none'`, Inline-Skripte und -Styles
+erlaubt, `connect-src 'none'`, `form-action 'none'`, `frame-ancestors 'self'`). Die normale App-CSP erlaubt zusätzlich `style-src 'unsafe-inline'`, Skripte bleiben auf `'self'` beschränkt.
+
 ## 4. Anmeldung mit OIDC
 
 Das Gateway nutzt den Authorization-Code-Flow mit PKCE (S256) und prüft das ID-Token gegen die Schlüssel des Anbieters. Die Sitzung

@@ -83,6 +83,32 @@ services:
   #             capabilities: [gpu]
   #   networks: [intern]
 
+  # --- Beispiel: Spracheingabe (Whisper) über einen OpenAI-kompatiblen Server, z. B. speaches (faster-whisper-server) ---
+  # In config/gateway-config.json eintragen:  "stt": { "baseUrl": "http://whisper:8000/v1", "model": "Systran/faster-whisper-small" }
+  #
+  # whisper:
+  #   image: ghcr.io/speaches-ai/speaches:latest-cpu     # für GPU: latest-cuda (feste Version verwenden)
+  #   restart: unless-stopped
+  #   volumes:
+  #     - hf-cache-whisper:/home/ubuntu/.cache/huggingface/hub
+  #   networks: [intern]
+
+  # --- Beispiel: Sprachausgabe (TTS) über einen OpenAI-kompatiblen Server, z. B. Kokoro-FastAPI oder speaches mit Piper ---
+  # In config/gateway-config.json eintragen:  "tts": { "baseUrl": "http://tts:8880/v1", "model": "kokoro", "voice": "af_heart" }
+  #
+  # tts:
+  #   image: ghcr.io/remsky/kokoro-fastapi-cpu:latest    # feste Version verwenden
+  #   restart: unless-stopped
+  #   networks: [intern]
+
+  # --- Beispiel: Bildgenerierung über einen OpenAI-kompatiblen Server (z. B. LocalAI) ---
+  # In config/gateway-config.json eintragen:  "images": { "baseUrl": "http://bilder:8080/v1", "model": "stablediffusion", "size": "512x512" }
+  #
+  # bilder:
+  #   image: localai/localai:latest-gpu-nvidia-cuda-12   # feste Version verwenden
+  #   restart: unless-stopped
+  #   networks: [intern]
+
 networks:
   intern:
 
@@ -91,3 +117,4 @@ volumes:
   caddy-data:
   caddy-config:
   # hf-cache:
+  # hf-cache-whisper:

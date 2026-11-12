@@ -25,6 +25,10 @@ export function openDb(dataDir: string): Db {
       user_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated INTEGER NOT NULL,
       PRIMARY KEY (user_id, key)
     );
+    CREATE TABLE IF NOT EXISTS assistants (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, owner_name TEXT NOT NULL, department TEXT NOT NULL DEFAULT '',
+      visibility TEXT NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL
+    );
     -- Verzeichnis der bekannten Nutzer (zum Teilen von Wissenssammlungen)
     CREATE TABLE IF NOT EXISTS users_dir (id TEXT PRIMARY KEY, name TEXT NOT NULL, department TEXT NOT NULL DEFAULT '', last_seen INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS kb (
