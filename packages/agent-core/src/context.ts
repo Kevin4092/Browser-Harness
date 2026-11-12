@@ -152,6 +152,8 @@ export interface PromptInput {
   deferredTools?: { name: string; description: string }[];
   /** Rolle eines eigenen Unteragenten (dessen Systemprompt) */
   agentRole?: { name: string; prompt: string };
+  /** Gewählter Assistent (eigener Systemprompt) */
+  assistant?: { name: string; systemPrompt: string; knowledgeBases?: { id: string; name: string }[] };
   /** Wissenssammlungen, auf die der Nutzer Zugriff hat */
   knowledgeBases?: { id: string; name: string; description: string; myRole: string }[];
 }
@@ -198,7 +200,18 @@ Der Nutzer hat nur Lesezugriff erlaubt. Ändere, erstelle oder lösche keine Dat
 export function buildSystemPrompt(i: PromptInput): string {
   const parts: string[] = [i.isSubagent ? `${BASE}\n\n${SUBAGENT}` : BASE];
   if (i.agentRole?.prompt.trim()) parts.push(`# Deine Rolle: ${i.agentRole.name}\n${i.agentRole.prompt.trim()}`);
+  if (i.assistant) {
+    const kb = i.assistant.knowledgeBases?.length
+      ? `\n\nDir sind diese Wissenssammlungen zugeordnet; durchsuche sie zuerst (KnowledgeSearch mit base), bevor du antwortest: ${i.assistant.knowledgeBases.map((b) => `${b.name} (${b.id})`).join(', ')}.`
+      : '';
+    parts.push(`# Assistent: ${i.assistant.name}\n${i.assistant.systemPrompt.trim()}${kb}`);
+  }
 
+  if (i.tools.some((t) => ['Read', 'Grep', 'KnowledgeRead', 'WebFetch'].includes(t.name))) {
+    parts.push(
+      '# Quellen\nWenn du dich auf Inhalte aus Dateien, Wissenssammlungen oder Webseiten stützt, nenne die Quelle direkt hinter der Aussage: [[Pfad]], [[Pfad#Seite 3]] oder [[Pfad#Zeile 12]] für Dateien, [[wissen:Sammlungs-ID/Eintrags-ID]] für Wissen, [[https://…]] für Webseiten. Nenne nur Quellen, die du tatsächlich gelesen hast.',
+    );
+  }
   if (i.tools.some((t) => t.name === 'Python')) {
     parts.push(
       '# Rechnen\nRechne nicht im Kopf. Summen, Durchschnitte, Prozente und alle Berechnungen mit mehr als zwei Zahlen führst du mit dem Werkzeug Python aus und übernimmst das Ergebnis von dort. Das gilt auch, wenn du die Zahlen schon gelesen hast.',

@@ -5,6 +5,7 @@ import { KnowledgeReadTool, KnowledgeSaveTool, KnowledgeSearchTool } from './kno
 import { AskTool, ExitPlanModeTool, MemoryTool, SkillTool, TaskTool, TodoTool, ToolSearchTool } from './meta.js';
 import { JobOutputTool, JobStopTool, PythonTool, ShellTool } from './code.js';
 import { NotebookEditTool } from './notebook.js';
+import { GenerateImageTool } from './image.js';
 import { SemanticSearchTool } from './search.js';
 import { WebFetchTool, WebSearchTool } from './web.js';
 
@@ -17,6 +18,7 @@ export * from './knowledge.js';
 export * from './search.js';
 export * from './mcp.js';
 export * from './notebook.js';
+export * from './image.js';
 export * from './util.js';
 
 export interface ToolFeatures {
@@ -26,6 +28,8 @@ export interface ToolFeatures {
   semanticSearch?: boolean;
   memory?: boolean;
   skills?: boolean;
+  /** Bildgenerierung (Gateway meldet features.images) */
+  images?: boolean;
 }
 
 /**
@@ -65,5 +69,6 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
   if (f.webFetch) tools.push(WebFetchTool);
   if (f.semanticSearch) tools.push(SemanticSearchTool);
   if (f.knowledge) tools.push(KnowledgeSearchTool, KnowledgeReadTool, KnowledgeSaveTool);
+  if (features.images) tools.push(GenerateImageTool);
   return tools;
 }

@@ -109,6 +109,48 @@ export interface McpPromptInfo {
   arguments?: { name: string; description?: string; required?: boolean }[];
 }
 
+// ───────────── Assistenten (eigener Systemprompt, wie „Modelle“ in Open WebUI) ─────────────
+
+export interface AssistantDef {
+  id: string;
+  name: string;
+  description: string;
+  /** Phosphor-Iconname (z. B. "Scales", "Calculator") oder ein einzelnes Zeichen */
+  icon?: string;
+  /** Eigener Systemprompt (Rolle, Ton, Vorgehen) */
+  systemPrompt: string;
+  /** Fest verknüpfte Wissenssammlungen (IDs) — der Assistent sucht dort zuerst */
+  knowledgeBases?: string[];
+  /** Erlaubte Werkzeuge; leer/fehlend = alle */
+  tools?: string[];
+  /** Startvorschläge auf dem leeren Chat */
+  starters?: string[];
+  /** Ausgabestil */
+  outputStyle?: string;
+  source: ExtensionSource;
+  /** Nur bei Gateway-Assistenten: Sichtbarkeit und eigene Rolle */
+  visibility?: 'private' | 'department' | 'company';
+  owner?: { id: string; name: string };
+  editable?: boolean;
+}
+
+export interface Announcement {
+  id: string;
+  text: string;
+  level: 'info' | 'warnung' | 'wichtig';
+  /** Ende der Anzeige (ms seit 1970), optional */
+  until?: number;
+  /** darf weggeklickt werden (Standard ja) */
+  dismissible?: boolean;
+}
+
+export interface ImageResult {
+  /** base64-PNG/JPEG */
+  data: string;
+  mimeType: string;
+  revisedPrompt?: string;
+}
+
 export interface McpServerInfo {
   name: string;
   description: string;
@@ -130,7 +172,25 @@ export interface GatewayConfig {
   policies: PolicyRule[];
   skills: SkillInfo[];
   mcpServers: McpServerInfo[];
-  features: { webSearch: boolean; webFetch: boolean; ocr: boolean; embeddings: boolean; convert: boolean; mcp: boolean; knowledge: boolean };
+  features: {
+    webSearch: boolean;
+    webFetch: boolean;
+    ocr: boolean;
+    embeddings: boolean;
+    convert: boolean;
+    mcp: boolean;
+    knowledge: boolean;
+    /** Bildgenerierung angebunden */
+    images?: boolean;
+    /** Spracheingabe (Whisper o. ä.) */
+    stt?: boolean;
+    /** Vorlesen über einen Sprachdienst des Servers (sonst lokale Browserstimmen) */
+    tts?: boolean;
+  };
+  /** Ankündigungen für alle Nutzer (Banner) */
+  announcements?: Announcement[];
+  /** Firmen-/Abteilungsassistenten (vollständig, da klein) */
+  assistants?: AssistantDef[];
   /** Eigene Befehle, Agenten, Ausgabestile der Firma/Abteilung (Inhalte per /api/commands/:name usw.) */
   commands?: { name: string; description: string; argumentHint?: string }[];
   agents?: { name: string; description: string }[];
@@ -376,6 +436,43 @@ export class GatewayClient {
     signal?: AbortSignal,
   ): Promise<{ description?: string; messages: { role: 'user' | 'assistant'; content: { type: string; text?: string } }[] }> {
     return this.request('POST', `/api/mcp/${encodeURIComponent(server)}/prompts/get`, { name, arguments: args }, signal);
+  }
+
+  // ───────────── Assistenten (geteilte, auf dem Gateway gespeicherte) ─────────────
+
+  /** Alle für den Nutzer sichtbaren Assistenten: eigene, Abteilung, Firma (inkl. Erweiterungen) */
+  assistantList(): Promise<{ assistants: AssistantDef[] }> {
+    return this.request('GET', '/api/assistants');
+  }
+
+  saveAssistant(a: Omit<AssistantDef, 'source' | 'owner' | 'editable' | 'id'> & { id?: string }): Promise<AssistantDef> {
+    return a.id ? this.request('PUT', `/api/assistants/${encodeURIComponent(a.id)}`, a) : this.request('POST', '/api/assistants', a);
+  }
+
+  deleteAssistant(id: string): Promise<{ ok: true }> {
+    return this.request('DELETE', `/api/assistants/${encodeURIComponent(id)}`);
+  }
+
+  // ───────────── Ankündigungen (Admin) ─────────────
+
+  setAnnouncements(announcements: Announcement[]): Promise<{ ok: true }> {
+    return this.request('PUT', '/api/admin/announcements', { announcements });
+  }
+
+  // ───────────── Bilder und Sprache ─────────────
+
+  generateImage(prompt: string, opts: { size?: string; signal?: AbortSignal } = {}): Promise<ImageResult> {
+    return this.request('POST', '/api/tools/image', { prompt, size: opts.size }, opts.signal);
+  }
+
+  /** Audio (base64, z. B. audio/webm) → Text */
+  transcribe(data: string, mimeType: string, language = 'de', signal?: AbortSignal): Promise<{ text: string }> {
+    return this.request('POST', '/api/tools/transcribe', { data, mimeType, language }, signal);
+  }
+
+  /** Text → Audio (base64) */
+  speech(text: string, opts: { voice?: string; signal?: AbortSignal } = {}): Promise<{ data: string; mimeType: string }> {
+    return this.request('POST', '/api/tools/speech', { text, voice: opts.voice }, opts.signal);
   }
 
   /** Persönliche Daten (Gedächtnis, Einstellungen) serverseitig ablegen */

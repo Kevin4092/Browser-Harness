@@ -44,6 +44,29 @@ export interface SessionState {
   loadedInstructions?: string[];
   /** Per ToolSearch geladene Werkzeuge */
   activatedTools?: string[];
+  /** Andere Versionen ab einem Nutzer-Zug (Antwort neu erzeugt / Nachricht bearbeitet) */
+  versions?: Record<string, VersionSnapshot[]>;
+  /** Nummer der aktuell sichtbaren Version je Zug (1-basiert) */
+  liveVersion?: Record<string, number>;
+  /** Gewählter Assistent (ID) */
+  assistantId?: string;
+}
+
+/** Gesicherter Gesprächsverlauf ab einem Zug */
+export interface VersionSnapshot {
+  n: number;
+  created: number;
+  messages: ChatMessage[];
+  turns: SessionState['turns'];
+  todos: TodoItem[];
+  /** Versionen späterer Züge, die zu diesem Verlauf gehören */
+  nested: { versions: Record<string, VersionSnapshot[]>; live: Record<string, number> };
+}
+
+export interface VersionInfo {
+  turn: number;
+  current: number;
+  total: number;
 }
 
 export function newSessionState(modelId: string, mode: PermissionMode = 'ask'): SessionState {
@@ -75,6 +98,8 @@ export interface AgentContextOptions {
   knowledgeBases?: { id: string; name: string; description: string; myRole: string }[];
   /** Rolle eines eigenen Unteragenten */
   agentRole?: { name: string; prompt: string };
+  /** Gewählter Assistent: eigener Systemprompt, verknüpftes Wissen, Werkzeugauswahl */
+  assistant?: { name: string; systemPrompt: string; knowledgeBases?: { id: string; name: string }[]; tools?: string[] };
 }
 
 export type ThinkingMode = 'auto' | 'on' | 'off';
@@ -269,6 +294,8 @@ export class Agent {
     return this.opts.tools.filter((t) => {
       if (t.isEnabled && !t.isEnabled({ services: svc, profile: this.opts.profile, isSubagent: !!this.opts.isSubagent })) return false;
       if (t.name === 'ExitPlanMode' && this.permissions.mode !== 'plan') return false;
+      const allowed = this.opts.context?.assistant?.tools;
+      if (allowed?.length && !this.opts.isSubagent && !allowed.includes(t.name) && !['Todo', 'Ask', 'ExitPlanMode', 'ToolSearch'].includes(t.name)) return false;
       return this.permissions.toolAvailable(t.kind, t.readOnlyCapable);
     });
   }
@@ -319,6 +346,7 @@ export class Agent {
       agents: this.opts.isSubagent ? undefined : this.opts.extensions?.agents.map((a) => ({ name: a.name, description: a.description })),
       deferredTools: this.deferredTools().map((t) => ({ name: t.name, description: t.description })),
       agentRole: ctx.agentRole,
+      assistant: this.opts.isSubagent ? undefined : ctx.assistant,
     });
   }
 
@@ -870,6 +898,123 @@ export class Agent {
     }
     const last = [...sub.state.messages].reverse().find((x) => x.role === 'assistant' && messageText(x).trim() && !x.tool_calls?.length);
     return last ? messageText(last) : '(Der Unteragent hat keinen Bericht geliefert.)';
+  }
+
+  // ───────────────────────── Versionen (neu erzeugen / bearbeiten) ─────────────────────────
+
+  private versionKey(turn: number): string {
+    return String(turn);
+  }
+
+  /** Versionsinfo für alle Züge mit mehr als einer Version */
+  versionInfo(): VersionInfo[] {
+    const v = this.state.versions ?? {};
+    return Object.keys(v)
+      .filter((k) => v[k]!.length)
+      .map((k) => ({ turn: Number(k), current: this.state.liveVersion?.[k] ?? v[k]!.length + 1, total: v[k]!.length + 1 }))
+      .filter((x) => this.state.turns.some((t) => t.turn === x.turn));
+  }
+
+  /** Aktuellen Verlauf ab Zug `turn` sichern und abschneiden; liefert Inhalt und Anzeige der Nutzernachricht. */
+  private snapshotAndTruncate(turn: number): { content: string | ContentPart[]; display?: string } {
+    const t = this.state.turns.find((x) => x.turn === turn);
+    if (!t) throw new Error(`Zug ${turn} nicht gefunden`);
+    if (t.index < 0) throw new Error('Dieser Teil des Gesprächs wurde bereits zusammengefasst und kann nicht neu erzeugt werden.');
+    const key = this.versionKey(turn);
+    this.state.versions ??= {};
+    this.state.liveVersion ??= {};
+    const list = (this.state.versions[key] ??= []);
+    const liveN = this.state.liveVersion[key] ?? list.length + 1;
+    // Versionen späterer Züge gehören zu diesem Verlauf
+    const nested: VersionSnapshot['nested'] = { versions: {}, live: {} };
+    for (const k of Object.keys(this.state.versions)) {
+      if (Number(k) > turn) {
+        nested.versions[k] = this.state.versions[k]!;
+        if (this.state.liveVersion[k] !== undefined) nested.live[k] = this.state.liveVersion[k]!;
+        delete this.state.versions[k];
+        delete this.state.liveVersion[k];
+      }
+    }
+    list.push({
+      n: liveN,
+      created: Date.now(),
+      messages: this.state.messages.slice(t.index),
+      turns: this.state.turns.filter((x) => x.turn >= turn),
+      todos: this.state.todos,
+      nested,
+    });
+    const userMsg = this.state.messages[t.index]!;
+    this.state.messages = this.state.messages.slice(0, t.index);
+    this.state.turns = this.state.turns.filter((x) => x.turn < turn);
+    this.state.todos = [];
+    this.state.liveVersion[key] = Math.max(liveN, ...list.map((x) => x.n)) + 1;
+    return { content: userMsg.content ?? '', display: userMsg.display };
+  }
+
+  /**
+   * Antwort auf einen Nutzer-Zug neu erzeugen (Standard: letzter Zug). Die bisherige Antwort bleibt als Version erhalten.
+   * revertFiles: Dateiänderungen ab diesem Zug zurücknehmen (empfohlen, wenn die alte Antwort Dateien geändert hat).
+   */
+  async regenerate(turn?: number, opts: { revertFiles?: boolean } = {}): Promise<void> {
+    if (this._running) throw new AgentBusyError();
+    const t = turn ?? this.state.turns[this.state.turns.length - 1]?.turn;
+    if (t === undefined) throw new Error('Es gibt noch keine Nachricht.');
+    if (opts.revertFiles) await this.workspace.rewind(t);
+    const { content, display } = this.snapshotAndTruncate(t);
+    this.emit({ type: 'todos', todos: [] });
+    await this.send(content as string | ContentPart[], { display });
+  }
+
+  /** Nutzernachricht bearbeiten und neu senden; der alte Verlauf bleibt als Version erhalten. */
+  async editAndResend(turn: number, content: string | ContentPart[], opts: { revertFiles?: boolean; display?: string } = {}): Promise<void> {
+    if (this._running) throw new AgentBusyError();
+    if (opts.revertFiles) await this.workspace.rewind(turn);
+    this.snapshotAndTruncate(turn);
+    this.emit({ type: 'todos', todos: [] });
+    await this.send(content, { display: opts.display });
+  }
+
+  /** Zu einer anderen Version eines Zugs wechseln (nur das Gespräch; Dateien bleiben unverändert). */
+  switchVersion(turn: number, n: number): void {
+    if (this._running) throw new AgentBusyError();
+    const key = this.versionKey(turn);
+    const list = this.state.versions?.[key];
+    const target = list?.find((x) => x.n === n);
+    if (!list || !target) throw new Error(`Version ${n} für Zug ${turn} nicht gefunden`);
+    const liveN = this.state.liveVersion?.[key] ?? list.length + 1;
+    if (liveN === n) return;
+    const t = this.state.turns.find((x) => x.turn === turn);
+    const start = t?.index ?? this.state.messages.length;
+    if (start < 0) throw new Error('Dieser Teil des Gesprächs wurde zusammengefasst.');
+    // aktuellen Verlauf als Version sichern
+    const nested: VersionSnapshot['nested'] = { versions: {}, live: {} };
+    for (const k of Object.keys(this.state.versions!)) {
+      if (Number(k) > turn) {
+        nested.versions[k] = this.state.versions![k]!;
+        if (this.state.liveVersion?.[k] !== undefined) nested.live[k] = this.state.liveVersion[k]!;
+        delete this.state.versions![k];
+        delete this.state.liveVersion![k];
+      }
+    }
+    const current: VersionSnapshot = {
+      n: liveN,
+      created: Date.now(),
+      messages: this.state.messages.slice(start),
+      turns: this.state.turns.filter((x) => x.turn >= turn),
+      todos: this.state.todos,
+      nested,
+    };
+    this.state.versions![key] = [...list.filter((x) => x !== target), current].sort((a, b) => a.n - b.n);
+    // Zielversion einsetzen
+    this.state.messages = [...this.state.messages.slice(0, start), ...target.messages];
+    this.state.turns = [...this.state.turns.filter((x) => x.turn < turn), ...target.turns];
+    this.state.todos = target.todos;
+    this.state.liveVersion![key] = target.n;
+    Object.assign(this.state.versions!, target.nested.versions);
+    Object.assign(this.state.liveVersion!, target.nested.live);
+    this.workspace.setTurn(this.state.turns.length);
+    this.state.updated = Date.now();
+    this.emit({ type: 'todos', todos: this.state.todos });
   }
 
   // ───────────────────────── Zurückspulen ─────────────────────────

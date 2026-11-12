@@ -127,6 +127,7 @@ async function main(): Promise<number> {
     knowledge: !!config?.features.knowledge,
     semanticSearch: false,
     memory: false,
+    images: !!config?.features.images,
   });
   if (gateway && config?.mcpServers.length) tools.push(...(await createMcpTools(gateway, config.mcpServers)));
 
