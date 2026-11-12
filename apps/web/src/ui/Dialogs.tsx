@@ -24,7 +24,46 @@ export function Dialogs() {
       return <UploadDialog onClose={close} />;
     case 'overview':
       return <OverviewDialog what={dialog.what} onClose={close} />;
+    case 'revert':
+      return <RevertDialog dialog={dialog} />;
+    case 'image':
+      return (
+        <Dialog title={dialog.title ?? 'Bild'} wide onClose={close}>
+          <img className="lightbox-img" src={dialog.src} alt={dialog.title ?? 'Bild'} />
+        </Dialog>
+      );
   }
+}
+
+function RevertDialog({ dialog }: { dialog: Extract<DialogState, { type: 'revert' }> }) {
+  const [revert, setRevert] = useState(true);
+  return (
+    <Dialog
+      title="Dateiänderungen zurücknehmen?"
+      onClose={() => dialog.resolve(null)}
+      footer={
+        <>
+          <button type="button" className="btn btn-primary" autoFocus onClick={() => dialog.resolve(revert)}>
+            {dialog.action}
+          </button>
+          <button type="button" className="btn btn-quiet" onClick={() => dialog.resolve(null)}>
+            Abbrechen
+          </button>
+        </>
+      }
+    >
+      <p>Ab dieser Nachricht wurden Dateien geändert. Die bisherige Antwort bleibt als Version erhalten.</p>
+      <ul className="file-list">
+        {dialog.paths.map((p) => (
+          <li key={p}>{p}</li>
+        ))}
+      </ul>
+      <label className="toggle">
+        <input type="checkbox" checked={revert} onChange={(e) => setRevert(e.target.checked)} />
+        <span>Diese Änderungen vorher zurücknehmen (empfohlen) – sonst arbeite ich mit dem aktuellen Stand der Dateien weiter.</span>
+      </label>
+    </Dialog>
+  );
 }
 
 function RewindList({ onClose }: { onClose(): void }) {

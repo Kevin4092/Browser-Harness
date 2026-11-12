@@ -109,6 +109,26 @@ export function HelpView() {
         </ul>
       </section>
 
+      <section className="settings-section prose">
+        <h2 className="section-title">Antworten, Versionen und Quellen</h2>
+        <ul>
+          <li><strong>Neu erzeugen</strong> unter einer Antwort und <strong>Bearbeiten</strong> an deiner Nachricht starten den Schritt neu. Die bisherige Fassung bleibt als Version erhalten; mit ‹ 2/3 › an deiner Nachricht wechselst du zwischen den Versionen. Hat die alte Antwort Dateien geändert, frage ich vorher, ob ich diese Änderungen zurücknehmen soll. Beim Wechseln der Version bleiben die Dateien, wie sie sind.</li>
+          <li><strong>Quellen</strong>: Unter jeder Antwort stehen die Dateien, Wissenseinträge und Webseiten, die ich benutzt habe. Nummern im Text verweisen darauf; ein Klick öffnet die Datei an der Stelle, den Wissenseintrag oder die Webseite.</li>
+          <li><strong>Diagramme und Formeln</strong>: Mermaid-Diagramme, Formeln (z. B. $a^2+b^2=c^2$) und HTML-/SVG-Vorschauen werden direkt angezeigt. HTML läuft abgeschottet in einem eigenen Rahmen.</li>
+          <li><strong>Bilder</strong>: Wenn der Server es anbietet, erzeuge ich Bilder („male ein Bild von …“) und lege sie im Ordner ab.</li>
+        </ul>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Sitzungen, Assistenten, Sprache</h2>
+        <ul>
+          <li><strong>Ordnung</strong>: Sitzungen lassen sich anheften, in Ordner ziehen und archivieren (Menü ⋯ an der Sitzung). Die Suche findet auch Wörter im Gesprächsinhalt.</li>
+          <li><strong>Temporärer Chat</strong>: wird nicht gespeichert und nichts landet im Gedächtnis. Gut für schnelle oder vertrauliche Fragen.</li>
+          <li><strong>Assistenten</strong> sind der Agent mit eigener Rolle, festen Wissenssammlungen und ausgewählten Werkzeugen. Auswahl oben im Chat oder auf der Startseite; eigene legst du unter „Assistenten“ an.</li>
+          <li><strong>Sprechen</strong>: Mit dem Mikrofon-Knopf diktierst du; der Text landet in der Eingabe. Im Sprachmodus (Einstellungen) wird sofort gesendet und die Antwort vorgelesen. Vorlesen nutzt den Firmenserver oder eine lokale deutsche Stimme – nie Online-Stimmen.</li>
+        </ul>
+      </section>
+
       <section className="settings-section">
         <h2 className="section-title">Tastenkürzel</h2>
         <table className="table">

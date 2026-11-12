@@ -1038,3 +1038,286 @@
 .prompt-deny input {
   background: var(--blatt);
 }
+
+/* ───────── Bearbeiten, Versionen ───────── */
+
+.msg-user.is-editing {
+  align-self: stretch;
+  max-width: none;
+  align-items: stretch;
+  gap: 0.4rem;
+}
+
+.msg-user.is-editing textarea {
+  background: var(--blatt);
+  border-radius: 12px;
+  padding: 0.7rem 0.9rem;
+}
+
+.msg-edit-actions {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+
+.msg-user.is-editing .quiet {
+  text-align: right;
+  margin: 0;
+}
+
+.msg-actions.has-version {
+  opacity: 1;
+}
+
+.msg-actions.has-version > :not(.versions) {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.msg-user:hover .msg-actions.has-version > *,
+.msg-user:focus-within .msg-actions.has-version > * {
+  opacity: 1;
+}
+
+.versions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+  font-size: 0.84rem;
+  color: var(--tinte-2);
+}
+
+.versions .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.version-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 2.2em;
+  text-align: center;
+}
+
+/* ───────── Quellen ───────── */
+
+.sources {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+  margin-top: 0.6rem;
+}
+
+.sources-label {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--tinte-2);
+}
+
+.sources ol {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+}
+
+.source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 320px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.18rem 0.65rem 0.18rem 0.22rem;
+  background: var(--papier-2);
+  color: var(--tinte);
+  font-size: 0.84rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.source-chip:hover {
+  background: var(--papier-3);
+}
+
+.source-chip.is-static {
+  color: var(--tinte-2);
+}
+
+.source-chip svg {
+  color: var(--tinte-2);
+  flex: none;
+}
+
+.source-n,
+.md a.cite,
+.md .cite {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.35em;
+  height: 1.35em;
+  padding: 0 0.3em;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: var(--koenigsblau-hell);
+  color: var(--koenigsblau-dunkel);
+}
+
+[data-theme='dark'] .source-n,
+[data-theme='dark'] .md a.cite,
+[data-theme='dark'] .md .cite {
+  color: var(--koenigsblau-dunkel);
+}
+
+.md a.cite {
+  text-decoration: none;
+  vertical-align: 0.15em;
+  margin: 0 0.1em;
+}
+
+.md a.cite:hover {
+  background: var(--koenigsblau);
+  color: var(--auf-blau);
+}
+
+.md .cite.is-static {
+  vertical-align: 0.15em;
+  background: var(--papier-3);
+  color: var(--tinte-2);
+}
+
+/* ───────── Diagramme, Formeln, HTML ───────── */
+
+.diagram,
+.html-block {
+  margin: 0.4rem 0 0.8rem;
+}
+
+.diagram-svg {
+  background: var(--blatt);
+  border-radius: 8px;
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+
+.diagram-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.diagram figcaption {
+  margin-top: 0.25rem;
+}
+
+.html-toggle {
+  margin-bottom: 0.35rem;
+}
+
+.html-frame {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  display: block;
+}
+
+.md .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.2rem 0;
+}
+
+/* ───────── Bilder ───────── */
+
+.image-btn {
+  border: 0;
+  padding: 0;
+  background: none;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+
+.image-btn img {
+  display: block;
+}
+
+.lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: 72vh;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+
+/* ───────── Kopf: Assistent, temporär ───────── */
+
+.chat-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+}
+
+.chat-head .menu-trigger {
+  margin-left: 0;
+}
+
+.quiet-btn.is-on {
+  background: var(--koenigsblau-hell);
+  color: var(--koenigsblau-dunkel);
+}
+
+.temp-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.45rem 1rem;
+  background: var(--koenigsblau-hell);
+  color: var(--koenigsblau-dunkel);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+/* ───────── Mikrofon ───────── */
+
+.mic-recording {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.quiet-btn.is-recording {
+  color: var(--loeschen);
+}
+
+.mic-level {
+  width: 70px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--papier-3);
+  overflow: hidden;
+}
+
+.mic-level span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--koenigsblau);
+  transform-origin: left center;
+  transition: transform 0.08s linear;
+}
+
+.msg-versions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.15rem;
+}

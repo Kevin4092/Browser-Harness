@@ -98,6 +98,19 @@ export function ToolLine({ entry }: { entry: ToolEntry }) {
         </div>
       )}
       {open && r && <ToolDetails entry={entry} />}
+      {!open && r?.ok && entry.call?.name === 'GenerateImage' && r.display?.type === 'images' && <ImageStrip images={r.display.images} />}
+    </div>
+  );
+}
+
+function ImageStrip({ images, label = 'Bild' }: { images: string[]; label?: string }) {
+  return (
+    <div className="tool-details tool-images">
+      {images.map((src, i) => (
+        <button key={i} type="button" className="image-btn" aria-label={`${label} ${i + 1} groß anzeigen`} onClick={() => app.openDialog({ type: 'image', src, title: `${label} ${i + 1}` })}>
+          <img src={src} alt={`${label} ${i + 1}`} />
+        </button>
+      ))}
     </div>
   );
 }
@@ -143,13 +156,7 @@ export function ToolDetails({ entry }: { entry: ToolEntry }) {
         </div>
       );
     case 'images':
-      return (
-        <div className="tool-details tool-images">
-          {d.images.map((src, i) => (
-            <img key={i} src={src} alt={`Bild ${i + 1}`} />
-          ))}
-        </div>
-      );
+      return <ImageStrip images={d.images} />;
     case 'code-run':
       return (
         <div className="tool-details">
@@ -167,13 +174,7 @@ export function ToolDetails({ entry }: { entry: ToolEntry }) {
               </pre>
             </>
           )}
-          {d.images?.length ? (
-            <div className="tool-images">
-              {d.images.map((src, i) => (
-                <img key={i} src={src} alt={`Diagramm ${i + 1}`} />
-              ))}
-            </div>
-          ) : null}
+          {d.images?.length ? <ImageStrip images={d.images} label="Diagramm" /> : null}
         </div>
       );
     case 'search':

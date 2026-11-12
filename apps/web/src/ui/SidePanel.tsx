@@ -1,5 +1,5 @@
 import { At, BookmarkSimple, Check, DownloadSimple, X } from '@phosphor-icons/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JobView } from '@bh/agent-core';
 import type { FileChange, PreviewData } from '../agent/protocol';
 import { app, type SideTab } from '../state/app';
@@ -180,6 +180,11 @@ function Preview() {
 
 function PreviewBody({ data }: { data: PreviewData }) {
   const [source, setSource] = useState(false);
+  const target = useApp((s) => s.previewTarget);
+  const pdfRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (data.kind === 'pdf' && target?.page) pdfRef.current?.querySelector(`[data-page="${target.page}"]`)?.scrollIntoView({ block: 'start' });
+  }, [data, target]);
   switch (data.kind) {
     case 'missing':
       return <p className="quiet">Die Datei gibt es nicht (mehr).</p>;
@@ -193,7 +198,7 @@ function PreviewBody({ data }: { data: PreviewData }) {
           <button type="button" className="link small" onClick={() => setSource(!source)}>
             {source ? 'Formatiert anzeigen' : 'Quelltext anzeigen'}
           </button>
-          {source ? <LineNumbered text={data.text} /> : <Markdown text={data.text} className="preview-doc" />}
+          {source || target?.line ? <LineNumbered text={data.text} highlight={target?.line} /> : <Markdown text={data.text} className="preview-doc" />}
         </>
       );
     case 'html':
@@ -201,17 +206,17 @@ function PreviewBody({ data }: { data: PreviewData }) {
     case 'text':
       return (
         <>
-          <LineNumbered text={data.text} code={CODE_EXT.has(data.language ?? '')} />
+          <LineNumbered text={data.text} code={CODE_EXT.has(data.language ?? '')} highlight={target?.line} />
           {data.truncated && <p className="quiet small">Nur der Anfang der Datei wird angezeigt.</p>}
         </>
       );
     case 'pdf':
       return (
-        <div className="preview-pdf">
+        <div className="preview-pdf" ref={pdfRef}>
           {data.pages.length ? (
             <>
               {data.pages.map((p) => (
-                <figure key={p.page}>
+                <figure key={p.page} data-page={p.page} className={target?.page === p.page ? 'is-target' : undefined}>
                   <img src={p.dataUrl} alt={`Seite ${p.page}`} />
                   <figcaption className="quiet small">Seite {p.page}</figcaption>
                 </figure>
@@ -238,12 +243,16 @@ function PreviewBody({ data }: { data: PreviewData }) {
   }
 }
 
-function LineNumbered({ text, code }: { text: string; code?: boolean }) {
+function LineNumbered({ text, code, highlight }: { text: string; code?: boolean; highlight?: number }) {
   const lines = useMemo(() => text.replace(/\r\n/g, '\n').split('\n').slice(0, 5000), [text]);
+  const ref = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    if (highlight) ref.current?.children[highlight - 1]?.scrollIntoView({ block: 'center' });
+  }, [highlight, text]);
   return (
-    <ol className={`lines${code ? ' is-code' : ''}`}>
+    <ol className={`lines${code ? ' is-code' : ''}`} ref={ref}>
       {lines.map((l, i) => (
-        <li key={i}>
+        <li key={i} className={highlight === i + 1 ? 'is-target' : undefined}>
           <span>{l || ' '}</span>
         </li>
       ))}

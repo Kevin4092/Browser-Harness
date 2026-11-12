@@ -1,10 +1,18 @@
 /* Aufbau: Seitenleiste · Gespräch · Seitenbereich. Flächen trennen sich durch Tonwert, nicht durch Linien. */
 
+#root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+
 .shell {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-  height: 100vh;
-  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
 }
 
 /* ───────── Seitenleiste ───────── */
@@ -311,8 +319,7 @@ li:focus-within > .row-action {
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;
 }
 
 .chat-head {
@@ -348,8 +355,7 @@ li:focus-within > .row-action {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;
 }
 
 .sidepanel-head {
@@ -418,7 +424,9 @@ li:focus-within > .row-action {
 /* ───────── Startseite ───────── */
 
 .start {
-  min-height: 100vh;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
 }
@@ -740,4 +748,196 @@ li:focus-within > .row-action {
   .greeting {
     font-size: 2rem;
   }
+}
+
+/* ───────── Ankündigungen ───────── */
+
+.announcements {
+  flex: none;
+}
+
+.announcement {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.75rem 0.5rem 1.1rem;
+  font-size: 0.93rem;
+  background: var(--papier-2);
+  color: var(--tinte);
+}
+
+.announcement p {
+  margin: 0;
+  flex: 1;
+}
+
+.announcement.is-info svg {
+  color: var(--koenigsblau);
+}
+
+.announcement.is-warnung {
+  background: var(--warnung-bg);
+  color: var(--warnung);
+}
+
+.announcement.is-wichtig {
+  background: var(--loeschen-bg);
+  color: var(--loeschen);
+  font-weight: 600;
+}
+
+.announcement .icon-btn {
+  color: inherit;
+}
+
+/* ───────── Sitzungen organisieren ───────── */
+
+.side-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 0.25rem;
+}
+
+.side-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--tinte-2);
+  margin: 0.5rem 0 0.1rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: 6px;
+}
+
+.side-subtitle.is-drop,
+.session-folder.is-drop {
+  background: var(--koenigsblau-hell);
+  border-radius: 8px;
+}
+
+.session-folder {
+  margin-top: 0.15rem;
+}
+
+.session-folder-head {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.session-folder-head:hover,
+.session-folder-head:focus-within {
+  background: var(--papier-3);
+}
+
+.session-folder-head .action-menu {
+  display: none;
+}
+
+.session-folder-head:hover .action-menu,
+.session-folder-head:focus-within .action-menu {
+  display: inline-flex;
+}
+
+.session-folder-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 0;
+  background: none;
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  font-weight: 600;
+}
+
+.session-folder-btn svg {
+  color: var(--tinte-2);
+  flex: none;
+}
+
+.session-count {
+  margin-left: auto;
+  font-size: 0.78rem;
+  color: var(--tinte-2);
+}
+
+.session-folder .session-list {
+  padding-left: 0.9rem;
+}
+
+.side-empty.is-indent {
+  padding-left: 1.6rem;
+}
+
+.session-snippet {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--tinte-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.side-archive {
+  margin: 0.6rem 0 0 0.2rem;
+}
+
+/* Aktionsmenü (⋯) */
+.action-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.action-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.2rem);
+  min-width: 210px;
+  padding: 0.3rem;
+  background: var(--blatt);
+  border-radius: 10px;
+  box-shadow: var(--schatten);
+  z-index: 30;
+  display: grid;
+}
+
+.action-list button {
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 0.45rem 0.65rem;
+  border-radius: 7px;
+  font-size: 0.92rem;
+  color: var(--tinte);
+}
+
+.action-list button:hover:not(:disabled),
+.action-list button:focus-visible {
+  background: var(--papier-2);
+  outline: none;
+}
+
+.action-list button:disabled {
+  color: var(--tinte-3);
+}
+
+.action-list button.is-indent {
+  padding-left: 1.4rem;
+}
+
+.action-list button.is-danger {
+  color: var(--loeschen);
+}
+
+.action-heading {
+  margin: 0.35rem 0 0.1rem;
+  padding: 0 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--tinte-2);
 }

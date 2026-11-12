@@ -1,6 +1,7 @@
 import { completeCommands } from '@bh/agent-core';
 import type { ContentPart } from '@bh/model-client';
-import { ArrowBendDownRight, ArrowUp, At, Image as ImageIcon, Notebook, Stop, X } from '@phosphor-icons/react';
+import { ArrowBendDownRight, ArrowUp, At, Image as ImageIcon, Microphone, Notebook, Stop, X } from '@phosphor-icons/react';
+import { type Recording, startRecording } from './speech';
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../state/app';
 import { useApp } from './hooks';
@@ -122,6 +123,8 @@ export function Composer() {
   const insert = useApp((s) => s.composerInsert);
   const vision = useApp((s) => !!s.config?.models.find((m) => m.id === s.session.modelId)?.profile.vision);
   const hasFolder = useApp((s) => s.folders.length > 0);
+  const stt = useApp((s) => !!(s.config?.features as { stt?: boolean } | undefined)?.stt);
+  const voiceMode = useApp((s) => s.settings.voiceMode);
 
   useEffect(() => {
     if (!insert) return;
@@ -389,6 +392,18 @@ export function Composer() {
                 <At size={16} weight="bold" aria-hidden /> Datei
               </button>
             )}
+            {stt && (
+            <MicButton
+              onText={(t) => {
+                if (voiceMode) {
+                  void app.submit(t, []);
+                  return;
+                }
+                setText((cur) => `${cur}${cur && !/\s$/.test(cur) ? ' ' : ''}${t}`);
+                requestAnimationFrame(() => ta.current?.focus());
+              }}
+            />
+          )}
             <button type="button" className="quiet-btn" onClick={() => fileInput.current?.click()}>
               <ImageIcon size={16} weight="bold" aria-hidden /> Bild
             </button>
@@ -423,5 +438,110 @@ export function Composer() {
         </div>
       </div>
     </div>
+  );
+}
+
+const MAX_RECORD_SECONDS = 120;
+
+/** Diktat: Klick startet/stoppt, Esc bricht ab, Pegelanzeige, Zeitlimit */
+function MicButton({ onText }: { onText(text: string): void }) {
+  const [state, setState] = useState<'idle' | 'recording' | 'working'>('idle');
+  const [level, setLevel] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  const rec = useRef<Recording | null>(null);
+
+  const finish = async () => {
+    const r = rec.current;
+    rec.current = null;
+    if (!r) return;
+    setState('working');
+    try {
+      const audio = await r.stop();
+      if (!audio) {
+        setState('idle');
+        return;
+      }
+      const { text } = await app.gateway.transcribe(audio.data, audio.mimeType, 'de');
+      if (text.trim()) onText(text.trim());
+      else app.toast('Ich habe nichts verstanden. Versuch es noch einmal.', 'warning');
+    } catch (e) {
+      app.toast(`Die Sprache konnte nicht umgewandelt werden: ${(e as Error).message}`, 'error');
+    } finally {
+      setState('idle');
+    }
+  };
+
+  const cancel = () => {
+    rec.current?.cancel();
+    rec.current = null;
+    setState('idle');
+  };
+
+  useEffect(() => {
+    if (state !== 'recording') return;
+    const started = Date.now();
+    let raf = 0;
+    const tick = () => {
+      setLevel(rec.current?.level() ?? 0);
+      const s = Math.floor((Date.now() - started) / 1000);
+      setSeconds(s);
+      if (s >= MAX_RECORD_SECONDS) {
+        void finish();
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
+  useEffect(() => () => rec.current?.cancel(), []);
+
+  if (state === 'recording') {
+    return (
+      <span className="mic-recording" role="status">
+        <button type="button" className="quiet-btn is-recording" onClick={() => void finish()} aria-label="Aufnahme beenden und umwandeln">
+          <Microphone size={16} weight="fill" aria-hidden /> Fertig
+        </button>
+        <span className="mic-level" aria-hidden>
+          <span style={{ transform: `scaleX(${Math.max(0.04, level)})` }} />
+        </span>
+        <span className="quiet small">
+          {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} · Esc bricht ab
+        </span>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="quiet-btn"
+      disabled={state === 'working'}
+      onClick={async () => {
+        try {
+          rec.current = await startRecording();
+          setSeconds(0);
+          setState('recording');
+        } catch (e) {
+          app.toast((e as Error).message, 'warning');
+        }
+      }}
+      aria-label="Spracheingabe"
+      title="Spracheingabe"
+    >
+      <Microphone size={16} weight="bold" aria-hidden /> {state === 'working' ? 'Wird umgewandelt …' : 'Sprechen'}
+    </button>
   );
 }

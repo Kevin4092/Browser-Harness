@@ -1,4 +1,5 @@
-import { Camera, ClipboardText, Envelope, FilePdf, FolderOpen, MagnifyingGlass, Table, X } from '@phosphor-icons/react';
+import { Camera, ClipboardText, Envelope, EyeSlash, FilePdf, FolderOpen, MagnifyingGlass, Table, X } from '@phosphor-icons/react';
+import { AssistantIcon } from '../ui/assistant-icons';
 import { relativeTime } from '../agent/stores/folders';
 import { app } from '../state/app';
 import { useApp } from '../ui/hooks';
@@ -25,6 +26,7 @@ export function StartView() {
   const fsSupported = useApp((s) => s.fsSupported);
   const recent = useApp((s) => s.recent);
   const sessions = useApp((s) => s.sessions);
+  const assistants = useApp((s) => s.assistants);
   const user = useApp((s) => s.user);
   const isAdmin = useApp((s) => !!s.user?.roles.includes('admin'));
   const firstName = user?.name.split(' ')[0];
@@ -41,6 +43,9 @@ export function StartView() {
           )}
           <button type="button" className="quiet-btn" onClick={() => app.go('knowledge')}>
             Wissen
+          </button>
+          <button type="button" className="quiet-btn" onClick={() => app.go('assistants')}>
+            Assistenten
           </button>
           <button type="button" className="quiet-btn" onClick={() => app.go('settings')}>
             Einstellungen
@@ -74,7 +79,45 @@ export function StartView() {
           <button type="button" className="btn btn-quiet btn-large" onClick={() => app.chatWithoutFolder()}>
             Ohne Ordner chatten
           </button>
+          <button
+            type="button"
+            className="btn btn-quiet btn-large"
+            onClick={async () => {
+              await app.newSession({ temporary: true });
+              app.go('work');
+            }}
+          >
+            <EyeSlash size={20} weight="bold" aria-hidden /> Temporärer Chat
+          </button>
         </div>
+
+        {assistants.length > 0 && (
+          <section className="start-section" aria-labelledby="assistenten-start-h">
+            <h2 id="assistenten-start-h" className="section-title">
+              Assistenten
+            </h2>
+            <ul className="examples">
+              {assistants.slice(0, 6).map((a) => (
+                <li key={a.id}>
+                  <button type="button" className="example" onClick={() => void app.startWithAssistant(a.id)}>
+                    <span className="example-icon">
+                      <AssistantIcon name={a.icon} size={34} weight="duotone" />
+                    </span>
+                    <strong>{a.name}</strong>
+                    <span className="quiet small">{a.description}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {assistants.length > 6 && (
+              <p className="start-demo">
+                <button type="button" className="link" onClick={() => app.go('assistants')}>
+                  Alle {assistants.length} Assistenten
+                </button>
+              </p>
+            )}
+          </section>
+        )}
 
         {fsSupported && recent.length > 0 && (
           <section className="start-section" aria-labelledby="zuletzt-h">
@@ -104,7 +147,7 @@ export function StartView() {
               Weiterarbeiten
             </h2>
             <ul className="recent">
-              {sessions.slice(0, 3).map((m) => (
+              {sessions.filter((m) => !m.archived).slice(0, 3).map((m) => (
                 <li key={m.id}>
                   <button type="button" className="recent-btn" onClick={() => void app.loadSession(m.id)}>
                     <span className="recent-name">{m.title}</span>

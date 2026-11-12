@@ -16,7 +16,7 @@ import type {
   ToolResultView,
 } from '@bh/agent-core';
 import type { FileStat } from '@bh/fs';
-import type { AgentDef, CommandDef, ContentPart, GatewayConfig, HookDef, KnowledgeBase, McpResourceInfo, OutputStyleDef, PermissionRuleSet, Skill, SkillInfo } from '@bh/model-client';
+import type { AgentDef, AssistantDef, CommandDef, ContentPart, GatewayConfig, HookDef, KnowledgeBase, McpResourceInfo, OutputStyleDef, PermissionRuleSet, Skill, SkillInfo } from '@bh/model-client';
 import type { ContextBreakdown, JobView, ThinkingMode } from '@bh/agent-core';
 
 export type FolderKind = 'native' | 'upload' | 'demo';
@@ -56,6 +56,26 @@ export interface SessionMeta {
   /** Erste Nutzernachricht (für die Suche) */
   preview?: string;
   messageCount: number;
+  /** Organisation in der Seitenleiste */
+  pinned?: boolean;
+  archived?: boolean;
+  folderId?: string;
+}
+
+/** Ordner für Sitzungen (nur zur Ordnung in der Seitenleiste) */
+export interface SessionFolder {
+  id: string;
+  name: string;
+  created: number;
+}
+
+export interface SessionSearchHit {
+  id: string;
+  title: string;
+  updated: number;
+  /** Ausschnitt rund um den Treffer */
+  snippet: string;
+  archived?: boolean;
 }
 
 /** Gespeicherte Sitzung */
@@ -68,6 +88,8 @@ export interface SessionRecord {
 export interface SessionSnapshot extends SessionRecord {
   contextWindow: number;
   running: boolean;
+  /** Temporärer Chat: wird nicht gespeichert */
+  temporary?: boolean;
 }
 
 export interface RuntimeSettings {
@@ -85,6 +107,8 @@ export interface RuntimeSettings {
   /** Persönliche Berechtigungsregeln */
   userRules: PermissionRuleSet;
   knowledgeBases: Pick<KnowledgeBase, 'id' | 'name' | 'description' | 'myRole'>[];
+  /** Verfügbare Assistenten (Firma, Abteilung, eigene) */
+  assistants: AssistantDef[];
 }
 
 /** Ein Slash-Befehl für die Vervollständigung (eigener Befehl oder MCP-Prompt) */
@@ -190,7 +214,17 @@ export interface WorkerApi {
   abort(arg: Record<string, never>): void;
   setMode(arg: { mode: PermissionMode }): void;
   setModel(arg: { modelId: string }): void;
-  newSession(arg: { mode?: PermissionMode }): Promise<SessionSnapshot>;
+  newSession(arg: { mode?: PermissionMode; temporary?: boolean; assistantId?: string }): Promise<SessionSnapshot>;
+  regenerate(arg: { turn?: number; revertFiles: boolean }): Promise<void>;
+  editAndResend(arg: { turn: number; text: string; revertFiles: boolean }): Promise<void>;
+  switchVersion(arg: { turn: number; n: number }): SessionSnapshot;
+  setAssistant(arg: { id: string | null }): SessionSnapshot;
+  setTemporary(arg: { temporary: boolean }): Promise<SessionSnapshot>;
+  updateSessionMeta(arg: { id: string; pinned?: boolean; archived?: boolean; folderId?: string | null }): Promise<SessionMeta[]>;
+  sessionFolders(arg: Record<string, never>): Promise<SessionFolder[]>;
+  saveSessionFolder(arg: { id?: string; name: string }): Promise<SessionFolder[]>;
+  deleteSessionFolder(arg: { id: string }): Promise<{ folders: SessionFolder[]; sessions: SessionMeta[] }>;
+  searchSessions(arg: { query: string }): Promise<SessionSearchHit[]>;
   loadSession(arg: { id: string }): Promise<SessionSnapshot>;
   deleteSession(arg: { id: string }): Promise<SessionMeta[]>;
   renameSession(arg: { id: string; title: string }): Promise<SessionMeta[]>;

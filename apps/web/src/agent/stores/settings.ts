@@ -27,6 +27,8 @@ export interface Settings {
   planModelId: string;
   /** Browser-Benachrichtigung, wenn eine Antwort fertig ist oder eine Rückfrage wartet */
   notifications: boolean;
+  /** Sprachmodus: nach dem Diktat automatisch senden und die Antwort vorlesen */
+  voiceMode: boolean;
   sidePanelOpen: boolean;
 }
 
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   thinking: 'auto',
   planModelId: '',
   notifications: false,
+  voiceMode: false,
   sidePanelOpen: true,
 };
 
@@ -82,6 +85,7 @@ export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Set
   if (!['auto', 'on', 'off'].includes(s.thinking)) s.thinking = 'auto';
   if (typeof s.planModelId !== 'string') s.planModelId = '';
   s.notifications = s.notifications === true;
+  s.voiceMode = s.voiceMode === true;
   if (typeof s.modelId !== 'string') s.modelId = '';
   if (typeof s.personalInstructions !== 'string') s.personalInstructions = '';
   s.personalSkills = Array.isArray(s.personalSkills)

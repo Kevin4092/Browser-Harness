@@ -1,8 +1,37 @@
 import DOMPurify from 'dompurify';
-import { marked } from 'marked';
-import { memo, useMemo } from 'react';
+import 'katex/dist/katex.min.css';
+import { Marked, type TokenizerAndRendererExtension } from 'marked';
+import markedKatex from 'marked-katex-extension';
+import { memo, type MouseEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-marked.setOptions({ gfm: true, breaks: false });
+/** Zitat im Text ([[pfad]], [[wissen:…]], [[https://…]]) → Nummer und ob anklickbar */
+export type CiteResolver = (raw: string) => { n: number; clickable: boolean; title: string } | null;
+
+let currentCite: CiteResolver | null = null;
+
+const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+const citeExtension: TokenizerAndRendererExtension = {
+  name: 'cite',
+  level: 'inline',
+  start: (src: string) => src.indexOf('[['),
+  tokenizer(src: string) {
+    const m = /^\[\[([^\]\n]{1,300})\]\]/.exec(src);
+    if (m) return { type: 'cite', raw: m[0], text: m[1]! };
+    return undefined;
+  },
+  renderer(token) {
+    const raw = token.raw as string;
+    const r = currentCite?.(raw);
+    if (!r) return `<span class="cite-plain">${escapeAttr(String(token.text))}</span>`;
+    if (!r.clickable) return `<span class="cite is-static" title="${escapeAttr(r.title)}">${r.n}</span>`;
+    return `<a class="cite" href="#" data-cite="${escapeAttr(raw)}" title="${escapeAttr(r.title)}" aria-label="Quelle ${r.n}: ${escapeAttr(r.title)}">${r.n}</a>`;
+  },
+};
+
+const md = new Marked({ gfm: true, breaks: false });
+md.use(markedKatex({ throwOnError: false, nonStandard: true, output: 'htmlAndMathml' }));
+md.use({ extensions: [citeExtension] });
 
 let hooked = false;
 function ensureHooks() {
@@ -18,19 +47,208 @@ function ensureHooks() {
       }
     }
   });
-}
-
-export function renderMarkdown(src: string): string {
-  ensureHooks();
-  const html = marked.parse(src, { async: false }) as string;
-  return DOMPurify.sanitize(html, {
-    USE_PROFILES: { html: true },
-    FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe', 'object', 'embed'],
-    FORBID_ATTR: ['style'],
+  // Inline-Stile nur für KaTeX-Formeln (Höhen, Abstände), sonst nie
+  DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+    if (data.attrName === 'style') data.keepAttr = !!(node as Element).closest?.('.katex');
   });
 }
 
-export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
-  return <div className={`md ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />;
+/** \( … \) und \[ … \] in $-Schreibweise umwandeln – außerhalb von Code */
+export function normalizeMath(src: string): string {
+  return src
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/g)
+    .map((part, i) => {
+      if (i % 2 === 1) return part;
+      return part.replace(/\\\[([\s\S]+?)\\\]/g, (_m, f: string) => `\n$$\n${f.trim()}\n$$\n`).replace(/\\\((.+?)\\\)/g, (_m, f: string) => `$${f.trim()}$`);
+    })
+    .join('');
+}
+
+export function renderMarkdown(src: string, cite?: CiteResolver): string {
+  ensureHooks();
+  currentCite = cite ?? null;
+  let html: string;
+  try {
+    html = md.parse(normalizeMath(src), { async: false }) as string;
+  } finally {
+    currentCite = null;
+  }
+  return DOMPurify.sanitize(html, {
+    USE_PROFILES: { html: true, mathMl: true },
+    FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe', 'object', 'embed'],
+  });
+}
+
+/** Text in Abschnitte zerlegen: normale Markdown-Teile und besondere Code-Blöcke */
+export type MdSegment = { kind: 'md'; text: string } | { kind: 'mermaid' | 'html' | 'svg'; code: string };
+
+export function splitSpecialBlocks(src: string): MdSegment[] {
+  const out: MdSegment[] = [];
+  const re = /^```(mermaid|html|svg)[^\n]*\n([\s\S]*?)\n```[ \t]*$/gm;
+  let last = 0;
+  for (const m of src.matchAll(re)) {
+    if (m.index! > last) out.push({ kind: 'md', text: src.slice(last, m.index) });
+    out.push({ kind: m[1] as 'mermaid' | 'html' | 'svg', code: m[2]! });
+    last = m.index! + m[0].length;
+  }
+  if (last < src.length) out.push({ kind: 'md', text: src.slice(last) });
+  return out.filter((s) => s.kind !== 'md' || s.text.trim());
+}
+
+export const Markdown = memo(function Markdown({ text, className, cite, onCite }: { text: string; className?: string; cite?: CiteResolver; onCite?(raw: string): void }) {
+  const segments = useMemo(() => splitSpecialBlocks(text), [text]);
+  const onClick = (e: MouseEvent<HTMLDivElement>) => {
+    const a = (e.target as HTMLElement).closest?.('a.cite') as HTMLAnchorElement | null;
+    if (!a) return;
+    e.preventDefault();
+    const raw = a.dataset.cite;
+    if (raw) onCite?.(raw);
+  };
+  return (
+    <div className={`md ${className ?? ''}`} onClick={onClick}>
+      {segments.map((s, i) =>
+        s.kind === 'md' ? (
+          <MdPart key={i} text={s.text} cite={cite} />
+        ) : s.kind === 'mermaid' ? (
+          <MermaidBlock key={i} code={s.code} />
+        ) : (
+          <HtmlBlock key={i} code={s.code} lang={s.kind} />
+        ),
+      )}
+    </div>
+  );
 });
+
+function MdPart({ text, cite }: { text: string; cite?: CiteResolver }) {
+  const html = useMemo(() => renderMarkdown(text, cite), [text, cite]);
+  return <div className="md-part" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+// ───────────────────────── Mermaid ─────────────────────────
+
+let mermaidLoader: Promise<typeof import('mermaid').default> | null = null;
+let mermaidSeq = 0;
+
+function cssVar(name: string, fallback: string): string {
+  if (typeof document === 'undefined') return fallback;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
+async function loadMermaid() {
+  mermaidLoader ??= import('mermaid').then((m) => m.default);
+  const mermaid = await mermaidLoader;
+  const dark = document.documentElement.dataset.theme === 'dark';
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    theme: 'base',
+    fontFamily: "'Atkinson Hyperlegible Next Variable', system-ui, sans-serif",
+    themeVariables: {
+      darkMode: dark,
+      background: cssVar('--blatt', '#ffffff'),
+      primaryColor: cssVar('--papier-2', '#ece8e0'),
+      primaryTextColor: cssVar('--tinte', '#1b1a17'),
+      primaryBorderColor: cssVar('--tinte-3', '#8a867c'),
+      secondaryColor: cssVar('--koenigsblau-hell', '#e3e7ff'),
+      tertiaryColor: cssVar('--papier', '#f6f4ef'),
+      lineColor: cssVar('--tinte-2', '#55524a'),
+      textColor: cssVar('--tinte', '#1b1a17'),
+      noteBkgColor: cssVar('--warnung-bg', '#fff1d6'),
+      noteTextColor: cssVar('--tinte', '#1b1a17'),
+      fontSize: '15px',
+    },
+  });
+  return mermaid;
+}
+
+export function MermaidBlock({ code }: { code: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showCode, setShowCode] = useState(false);
+  const theme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : 'light';
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    void loadMermaid()
+      .then(async (mermaid) => {
+        const { svg } = await mermaid.render(`mermaid-${++mermaidSeq}`, code);
+        if (alive && ref.current) ref.current.innerHTML = svg;
+      })
+      .catch((e) => alive && setError((e as Error)?.message ?? String(e)));
+    return () => {
+      alive = false;
+    };
+  }, [code, theme]);
+  return (
+    <figure className="diagram">
+      {!error && !showCode && <div ref={ref} className="diagram-svg" role="img" aria-label="Diagramm" />}
+      {(error || showCode) && (
+        <pre className="code">
+          <code>{code}</code>
+        </pre>
+      )}
+      <figcaption>
+        {error ? <span className="quiet small">Das Diagramm konnte nicht gezeichnet werden: {error.split('\n')[0]}</span> : null}
+        {!error && (
+          <button type="button" className="link small" onClick={() => setShowCode(!showCode)}>
+            {showCode ? 'Diagramm zeigen' : 'Quelltext zeigen'}
+          </button>
+        )}
+      </figcaption>
+    </figure>
+  );
+}
+
+// ───────────────────────── HTML/SVG-Vorschau ─────────────────────────
+
+export function HtmlBlock({ code, lang }: { code: string; lang: 'html' | 'svg' }) {
+  const [mode, setMode] = useState<'preview' | 'code'>('preview');
+  const [height, setHeight] = useState(160);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const id = useId();
+  const doc = lang === 'svg' ? `<!doctype html><html><body style="margin:0">${code}</body></html>` : code;
+
+  useEffect(() => {
+    if (mode !== 'preview') return;
+    const post = () => frame.current?.contentWindow?.postMessage({ type: 'render', html: doc }, '*');
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow) return;
+      const d = e.data as { type?: string; value?: number };
+      if (d?.type === 'ready') post();
+      if (d?.type === 'height' && typeof d.value === 'number') setHeight(Math.min(900, Math.max(40, d.value)));
+    };
+    window.addEventListener('message', onMsg);
+    post();
+    return () => window.removeEventListener('message', onMsg);
+  }, [doc, mode]);
+
+  return (
+    <figure className="html-block">
+      <div className="html-toggle tabs is-small" role="tablist" aria-label={lang === 'svg' ? 'SVG' : 'HTML'}>
+        <button type="button" role="tab" aria-selected={mode === 'preview'} aria-controls={`${id}-p`} className={`tab${mode === 'preview' ? ' is-active' : ''}`} onClick={() => setMode('preview')}>
+          Vorschau
+        </button>
+        <button type="button" role="tab" aria-selected={mode === 'code'} aria-controls={`${id}-p`} className={`tab${mode === 'code' ? ' is-active' : ''}`} onClick={() => setMode('code')}>
+          Code
+        </button>
+      </div>
+      <div id={`${id}-p`} role="tabpanel">
+        {mode === 'preview' ? (
+          <iframe
+            ref={frame}
+            className="html-frame"
+            title={lang === 'svg' ? 'SVG-Vorschau' : 'HTML-Vorschau'}
+            sandbox="allow-scripts"
+            src="/sandbox/html"
+            style={{ height }}
+            onLoad={() => frame.current?.contentWindow?.postMessage({ type: 'render', html: doc }, '*')}
+          />
+        ) : (
+          <pre className="code">
+            <code>{code}</code>
+          </pre>
+        )}
+      </div>
+    </figure>
+  );
+}

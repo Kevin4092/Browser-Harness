@@ -22,7 +22,7 @@ const config: GatewayConfig = {
 
 const settings = (p: Partial<RuntimeSettings> = {}): RuntimeSettings => ({
   defaultMode: 'ask', outputStyle: 'standard', modelId: '', planModelId: '', thinking: 'auto', personalInstructions: '', personalSkills: [],
-  personalCommands: [], personalAgents: [], personalStyles: [], userRules: {}, knowledgeBases: [], ...p,
+  personalCommands: [], personalAgents: [], personalStyles: [], userRules: {}, knowledgeBases: [], assistants: [], ...p,
 });
 
 const upload = (files: Record<string, string>) => Object.entries(files).map(([path, text]) => ({ path, data: new TextEncoder().encode(text).buffer as ArrayBuffer, mtime: 0 }));

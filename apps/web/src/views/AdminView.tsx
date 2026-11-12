@@ -1,6 +1,9 @@
 import type { PolicyRule } from '@bh/model-client';
 import { Plus, Trash } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
+import type { Announcement } from '@bh/model-client';
+import { app } from '../state/app';
+import { useApp } from '../ui/hooks';
 import { formatTokens } from '../state/tool-describe';
 import { useAsync } from '../ui/hooks';
 
@@ -60,6 +63,7 @@ export function AdminView() {
         {stats.error && <p className="error-text">{stats.error}</p>}
         {stats.data && <Stats s={stats.data} />}
       </section>
+      <AnnouncementEditor />
       <ConfigEditor />
     </main>
   );
@@ -298,6 +302,74 @@ function ConfigEditor() {
           </div>
         </div>
       )}
+    </section>
+  );
+}
+
+const LEVELS: Record<Announcement['level'], string> = { info: 'Hinweis', warnung: 'Warnung', wichtig: 'Wichtig (nicht wegklickbar)' };
+
+function AnnouncementEditor() {
+  const current = useApp((s) => s.config?.announcements ?? []);
+  const [list, setList] = useState<Announcement[]>(current);
+  const [state, setState] = useState<{ busy?: boolean; ok?: boolean; error?: string }>({});
+  useEffect(() => setList(current), [current]);
+  const day = (ms?: number) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+  const upd = (i: number, p: Partial<Announcement>) => setList(list.map((a, k) => (k === i ? { ...a, ...p } : a)));
+
+  return (
+    <section className="settings-section" aria-labelledby="ankuendigungen-h">
+      <h2 id="ankuendigungen-h" className="section-title">
+        Ankündigungen
+      </h2>
+      <p className="quiet">Erscheinen oben für alle Nutzer, z. B. Wartungsfenster oder neue Funktionen.</p>
+      {list.map((a, i) => (
+        <div key={a.id} className="dept-row announcement-row">
+          <textarea aria-label="Text der Ankündigung" rows={2} value={a.text} onChange={(e) => upd(i, { text: e.target.value })} placeholder="z. B. Am Freitag ab 18 Uhr ist der Assistent wegen Wartung nicht erreichbar." />
+          <div className="announcement-fields">
+            <select aria-label="Stufe" value={a.level} onChange={(e) => upd(i, { level: e.target.value as Announcement['level'] })}>
+              {(Object.keys(LEVELS) as Announcement['level'][]).map((l) => (
+                <option key={l} value={l}>
+                  {LEVELS[l]}
+                </option>
+              ))}
+            </select>
+            <label className="inline-field">
+              bis
+              <input type="date" aria-label="Anzeigen bis" value={day(a.until)} onChange={(e) => upd(i, { until: e.target.value ? new Date(`${e.target.value}T23:59:59`).getTime() : undefined })} />
+            </label>
+            <label className="toggle">
+              <input type="checkbox" disabled={a.level === 'wichtig'} checked={a.level !== 'wichtig' && a.dismissible !== false} onChange={(e) => upd(i, { dismissible: e.target.checked })} />
+              <span>wegklickbar</span>
+            </label>
+            <button type="button" className="quiet-btn" onClick={() => setList(list.filter((_, k) => k !== i))}>
+              <Trash size={14} weight="bold" aria-hidden /> Entfernen
+            </button>
+          </div>
+        </div>
+      ))}
+      <button type="button" className="quiet-btn" onClick={() => setList([...list, { id: `a_${Date.now().toString(36)}`, text: '', level: 'info', dismissible: true }])}>
+        <Plus size={14} weight="bold" aria-hidden /> Ankündigung hinzufügen
+      </button>
+      <div className="kb-actions">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={state.busy}
+          onClick={async () => {
+            setState({ busy: true });
+            try {
+              await app.saveAnnouncements(list.filter((a) => a.text.trim()));
+              setState({ ok: true });
+            } catch (e) {
+              setState({ error: (e as Error).message });
+            }
+          }}
+        >
+          {state.busy ? 'Wird gespeichert …' : 'Ankündigungen speichern'}
+        </button>
+        {state.ok && <span className="quiet small">Gespeichert.</span>}
+        {state.error && <span className="error-text">{state.error}</span>}
+      </div>
     </section>
   );
 }

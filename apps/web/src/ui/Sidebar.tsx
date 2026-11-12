@@ -1,7 +1,11 @@
 import type { FileStat } from '@bh/fs';
 import {
+  Archive,
   At,
   Books,
+  FolderPlus,
+  PushPin,
+  Robot,
   BookmarkSimple,
   CaretDown,
   CaretRight,
@@ -17,11 +21,13 @@ import {
   Trash,
   X,
 } from '@phosphor-icons/react';
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
+import type { SessionMeta, SessionSearchHit } from '../agent/protocol';
+import { ActionMenu } from './ActionMenu';
 import { filterSessions } from '../agent/stores/sessions';
 import { relativeTime } from '../agent/stores/folders';
 import { app, type View } from '../state/app';
-import { useApp } from './hooks';
+import { useApp, useDebounced } from './hooks';
 import { fileIcon } from './icons';
 
 export function Sidebar() {
@@ -44,6 +50,7 @@ export function Sidebar() {
       </div>
       <div className="sidebar-nav">
         <NavButton view="knowledge" current={view} icon={<Books size={18} weight="bold" aria-hidden />} label="Wissen" />
+        <NavButton view="assistants" current={view} icon={<Robot size={18} weight="bold" aria-hidden />} label="Assistenten" />
         <NavButton view="settings" current={view} icon={<GearSix size={18} weight="bold" aria-hidden />} label="Einstellungen" />
         {isAdmin && <NavButton view="admin" current={view} icon={<ChartBar size={18} weight="bold" aria-hidden />} label="Verwaltung" />}
         <NavButton view="help" current={view} icon={<Question size={18} weight="bold" aria-hidden />} label="Hilfe" />
@@ -207,78 +214,231 @@ function TreeItem({ entry, depth, mount, running }: { entry: FileStat; depth: nu
 
 function SessionSection() {
   const sessions = useApp((s) => s.sessions);
-  const current = useApp((s) => s.session.id);
-  const view = useApp((s) => s.view);
+  const folders = useApp((s) => s.sessionFolders);
   const [q, setQ] = useState('');
-  const [editing, setEditing] = useState<string | null>(null);
-  const [title, setTitle] = useState('');
-  const list = useMemo(() => filterSessions(sessions, q).slice(0, 80), [sessions, q]);
+  const dq = useDebounced(q.trim(), 300);
+  const [hits, setHits] = useState<SessionSearchHit[] | null>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (dq.length < 3) {
+      setHits(null);
+      return;
+    }
+    let alive = true;
+    app.searchSessions(dq).then((h) => alive && setHits(h), () => alive && setHits([]));
+    return () => {
+      alive = false;
+    };
+  }, [dq, sessions]);
+
+  const active = sessions.filter((m) => !m.archived);
+  const archivedCount = sessions.length - active.length;
+  const filtered = useMemo(() => filterSessions(active, q), [active, q]);
+  const pinned = filtered.filter((m) => m.pinned);
+  const byFolder = (id: string) => filtered.filter((m) => !m.pinned && m.folderId === id);
+  const loose = filtered.filter((m) => !m.pinned && (!m.folderId || !folders.some((f) => f.id === m.folderId)));
+  const contentHits = hits?.filter((h) => !filtered.some((m) => m.id === h.id)) ?? [];
+
+  const dropProps = (folderId: string | null) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (e.dataTransfer.types.includes('application/x-bh-session')) {
+        e.preventDefault();
+        setDropTarget(folderId ?? '');
+      }
+    },
+    onDragLeave: () => setDropTarget(null),
+    onDrop: (e: React.DragEvent) => {
+      const id = e.dataTransfer.getData('application/x-bh-session');
+      setDropTarget(null);
+      if (id) void app.updateSessionMeta(id, { folderId });
+    },
+  });
 
   return (
     <section className="side-section" aria-labelledby="sitzungen-h">
-      <h2 id="sitzungen-h" className="side-title">
-        Sitzungen
-      </h2>
-      {sessions.length > 4 && (
+      <div className="side-title-row">
+        <h2 id="sitzungen-h" className="side-title">
+          Sitzungen
+        </h2>
+        <button
+          type="button"
+          className="icon-btn"
+          title="Neuer Ordner für Sitzungen"
+          aria-label="Neuer Ordner für Sitzungen"
+          onClick={() => {
+            const name = prompt('Name des Ordners', 'Neuer Ordner');
+            if (name?.trim()) void app.saveSessionFolder(name);
+          }}
+        >
+          <FolderPlus size={16} weight="bold" />
+        </button>
+      </div>
+      {sessions.length > 0 && (
         <label className="side-search">
           <MagnifyingGlass size={14} weight="bold" aria-hidden />
-          <input type="search" placeholder="Sitzungen durchsuchen" aria-label="Sitzungen durchsuchen" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input type="search" placeholder="Sitzungen durchsuchen" aria-label="Sitzungen durchsuchen (auch im Inhalt)" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
       )}
       {!sessions.length && <p className="side-empty">Noch keine Sitzungen.</p>}
-      {sessions.length > 0 && !list.length && <p className="side-empty">Nichts gefunden.</p>}
-      <ul className="session-list">
-        {list.map((m) => (
-          <li key={m.id} className={`session-item${m.id === current && view === 'work' ? ' is-active' : ''}`}>
-            {editing === m.id ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void app.renameSession(m.id, title);
-                  setEditing(null);
-                }}
-              >
-                <input autoFocus aria-label="Titel der Sitzung" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => setEditing(null)} onKeyDown={(e) => e.key === 'Escape' && setEditing(null)} />
-              </form>
-            ) : (
-              <>
-                <button type="button" className="session-btn" onClick={() => void app.loadSession(m.id)} aria-current={m.id === current ? 'true' : undefined}>
-                  <span className="session-title">{m.title}</span>
-                  <span className="session-meta">
-                    {relativeTime(m.updated)}
-                    {m.folders.length ? ` · ${m.folders.map((f) => f.name).join(', ')}` : ''}
+
+      {pinned.length > 0 && (
+        <>
+          <p className="side-subtitle">
+            <PushPin size={12} weight="fill" aria-hidden /> Angeheftet
+          </p>
+          <SessionList list={pinned} />
+        </>
+      )}
+
+      {folders.map((f) => {
+        const list = byFolder(f.id);
+        if (q && !list.length) return null;
+        const open = !collapsed[f.id];
+        return (
+          <div key={f.id} className={`session-folder${dropTarget === f.id ? ' is-drop' : ''}`} {...dropProps(f.id)}>
+            <div className="session-folder-head">
+              <button type="button" className="session-folder-btn" aria-expanded={open} onClick={() => setCollapsed((c) => ({ ...c, [f.id]: open }))}>
+                {open ? <CaretDown size={12} weight="bold" aria-hidden /> : <CaretRight size={12} weight="bold" aria-hidden />}
+                <Folder size={15} weight="bold" aria-hidden />
+                <span className="session-title">{f.name}</span>
+                <span className="session-count">{list.length}</span>
+              </button>
+              <ActionMenu
+                label={`Ordner ${f.name}`}
+                items={[
+                  {
+                    label: 'Umbenennen',
+                    onSelect: () => {
+                      const name = prompt('Neuer Name', f.name);
+                      if (name?.trim()) void app.saveSessionFolder(name, f.id);
+                    },
+                  },
+                  {
+                    label: 'Ordner löschen',
+                    danger: true,
+                    onSelect: () => {
+                      if (confirm(`Ordner „${f.name}“ löschen? Die Sitzungen darin bleiben erhalten.`)) void app.deleteSessionFolder(f.id);
+                    },
+                  },
+                ]}
+              />
+            </div>
+            {open && (list.length ? <SessionList list={list} /> : <p className="side-empty is-indent">Sitzungen hierher ziehen</p>)}
+          </div>
+        );
+      })}
+
+      {(folders.length > 0 || pinned.length > 0) && loose.length > 0 && (
+        <p className={`side-subtitle${dropTarget === '' ? ' is-drop' : ''}`} {...dropProps(null)}>
+          Weitere
+        </p>
+      )}
+      <div {...dropProps(null)}>
+        <SessionList list={loose.slice(0, 80)} />
+      </div>
+      {sessions.length > 0 && !filtered.length && !contentHits.length && <p className="side-empty">Nichts gefunden.</p>}
+
+      {contentHits.length > 0 && (
+        <>
+          <p className="side-subtitle">Im Inhalt gefunden</p>
+          <ul className="session-list">
+            {contentHits.map((h) => (
+              <li key={h.id} className="session-item">
+                <button type="button" className="session-btn" onClick={() => void app.loadSession(h.id)}>
+                  <span className="session-title">
+                    {h.title}
+                    {h.archived ? <span className="quiet"> · Archiv</span> : null}
                   </span>
+                  <span className="session-snippet">{h.snippet}</span>
                 </button>
-                <span className="row-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`Sitzung „${m.title}“ umbenennen`}
-                    title="Umbenennen"
-                    onClick={() => {
-                      setTitle(m.title);
-                      setEditing(m.id);
-                    }}
-                  >
-                    <PencilSimple size={14} weight="bold" />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`Sitzung „${m.title}“ löschen`}
-                    title="Löschen"
-                    onClick={() => {
-                      if (confirm(`Sitzung „${m.title}“ löschen? Gespräch und Sicherungskopien dieser Sitzung werden entfernt; deine Dateien bleiben unverändert.`)) void app.deleteSession(m.id);
-                    }}
-                  >
-                    <Trash size={14} weight="bold" />
-                  </button>
-                </span>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {archivedCount > 0 && (
+        <button type="button" className="quiet-btn side-archive" onClick={() => app.go('archive')}>
+          <Archive size={14} weight="bold" aria-hidden /> Archiv ({archivedCount})
+        </button>
+      )}
     </section>
+  );
+}
+
+function SessionList({ list }: { list: SessionMeta[] }) {
+  const current = useApp((s) => s.session.id);
+  const view = useApp((s) => s.view);
+  const folders = useApp((s) => s.sessionFolders);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  return (
+    <ul className="session-list">
+      {list.map((m) => (
+        <li
+          key={m.id}
+          className={`session-item${m.id === current && view === 'work' ? ' is-active' : ''}`}
+          draggable={editing !== m.id}
+          onDragStart={(e) => {
+            e.dataTransfer.setData('application/x-bh-session', m.id);
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+        >
+          {editing === m.id ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void app.renameSession(m.id, title);
+                setEditing(null);
+              }}
+            >
+              <input autoFocus aria-label="Titel der Sitzung" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => setEditing(null)} onKeyDown={(e) => e.key === 'Escape' && setEditing(null)} />
+            </form>
+          ) : (
+            <>
+              <button type="button" className="session-btn" onClick={() => void app.loadSession(m.id)} aria-current={m.id === current ? 'true' : undefined}>
+                <span className="session-title">{m.title}</span>
+                <span className="session-meta">
+                  {relativeTime(m.updated)}
+                  {m.folders.length ? ` · ${m.folders.map((f) => f.name).join(', ')}` : ''}
+                </span>
+              </button>
+              <span className="row-actions">
+                <ActionMenu
+                  label={`Aktionen für „${m.title}“`}
+                  items={[
+                    { label: m.pinned ? 'Nicht mehr anheften' : 'Anheften', onSelect: () => void app.updateSessionMeta(m.id, { pinned: !m.pinned }) },
+                    {
+                      label: 'Umbenennen',
+                      onSelect: () => {
+                        setTitle(m.title);
+                        setEditing(m.id);
+                      },
+                    },
+                    ...(folders.length
+                      ? [
+                          { heading: 'Verschieben nach' },
+                          ...folders.map((f) => ({ label: f.name, indent: true, disabled: m.folderId === f.id, onSelect: () => void app.updateSessionMeta(m.id, { folderId: f.id }) })),
+                          ...(m.folderId ? [{ label: 'Ohne Ordner', indent: true, onSelect: () => void app.updateSessionMeta(m.id, { folderId: null }) }] : []),
+                        ]
+                      : []),
+                    { label: 'Archivieren', onSelect: () => void app.updateSessionMeta(m.id, { archived: true }) },
+                    {
+                      label: 'Löschen',
+                      danger: true,
+                      onSelect: () => {
+                        if (confirm(`Sitzung „${m.title}“ löschen? Gespräch und Sicherungskopien dieser Sitzung werden entfernt; deine Dateien bleiben unverändert.`)) void app.deleteSession(m.id);
+                      },
+                    },
+                  ]}
+                />
+              </span>
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }

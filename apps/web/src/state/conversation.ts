@@ -20,6 +20,10 @@ export interface SessionView {
   messages: ChatMessage[];
   tools: ToolMap;
   folders: SessionSnapshot['folders'];
+  versions?: SessionState['versions'];
+  liveVersion?: SessionState['liveVersion'];
+  assistantId?: string;
+  temporary?: boolean;
 }
 
 export interface LiveState {
@@ -45,8 +49,8 @@ export interface Notice {
 }
 
 export type ConvItem =
-  | { kind: 'user'; key: string; index: number; turn?: number; text: string; images: string[]; steered?: boolean }
-  | { kind: 'assistant'; key: string; index: number; text: string; reasoning?: string; streaming?: boolean }
+  | { kind: 'user'; key: string; index: number; turn?: number; text: string; images: string[]; steered?: boolean; version?: { current: number; total: number } }
+  | { kind: 'assistant'; key: string; index: number; text: string; reasoning?: string; streaming?: boolean; turn?: number; lastOfTurn?: boolean }
   | { kind: 'tools'; key: string; entries: ToolEntry[] }
   | { kind: 'summary'; key: string; text: string }
   | { kind: 'notice'; key: string; notice: Notice };
@@ -66,7 +70,23 @@ export function sessionFromSnapshot(s: SessionSnapshot): SessionView {
     messages: st.messages,
     tools: s.tools,
     folders: s.folders,
+    versions: st.versions,
+    liveVersion: st.liveVersion,
+    assistantId: st.assistantId,
+    temporary: s.temporary,
   };
+}
+
+/** Versionen je Zug (wie Agent.versionInfo) */
+export function versionInfo(session: Pick<SessionView, 'versions' | 'liveVersion' | 'turns'>): Map<number, { current: number; total: number }> {
+  const out = new Map<number, { current: number; total: number }>();
+  for (const [k, list] of Object.entries(session.versions ?? {})) {
+    if (!list.length) continue;
+    const turn = Number(k);
+    if (!session.turns.some((t) => t.turn === turn)) continue;
+    out.set(turn, { current: session.liveVersion?.[k] ?? list.length + 1, total: list.length + 1 });
+  }
+  return out;
 }
 
 export function textOf(m: ChatMessage): string {
@@ -127,6 +147,9 @@ export function reduceAgentEvent(session: SessionView, live: LiveState, e: Agent
 export function buildConversation(session: SessionView, live: LiveState, notices: Notice[] = []): ConvItem[] {
   const items: ConvItem[] = [];
   const turnByIndex = new Map(session.turns.filter((t) => t.index >= 0).map((t) => [t.index, t.turn]));
+  const versions = versionInfo(session);
+  const turnStarts = session.turns.filter((t) => t.index >= 0).sort((a, b) => a.index - b.index);
+  const turnOf = (i: number) => [...turnStarts].reverse().find((t) => t.index <= i)?.turn;
   const sortedNotices = [...notices].sort((a, b) => a.afterIndex - b.afterIndex);
   let n = 0;
   const flushNotices = (upTo: number) => {
@@ -145,12 +168,13 @@ export function buildConversation(session: SessionView, live: LiveState, notices
         return;
       }
       if (text.startsWith(TOOL_IMAGES_PREFIX)) return;
-      items.push({ kind: 'user', key: `m:${i}`, index: i, turn: turnByIndex.get(i), text: m.display ?? text, images: imagesOf(m), steered: m.steered || undefined });
+      const turn = turnByIndex.get(i);
+      items.push({ kind: 'user', key: `m:${i}`, index: i, turn, text: m.display ?? text, images: imagesOf(m), steered: m.steered || undefined, version: turn !== undefined ? versions.get(turn) : undefined });
       return;
     }
     if (m.role === 'assistant') {
       const text = textOf(m).trim();
-      if (text || m.reasoning?.trim()) items.push({ kind: 'assistant', key: `m:${i}`, index: i, text, reasoning: m.reasoning?.trim() || undefined });
+      if (text || m.reasoning?.trim()) items.push({ kind: 'assistant', key: `m:${i}`, index: i, text, reasoning: m.reasoning?.trim() || undefined, turn: turnOf(i) });
       const calls = m.tool_calls ?? [];
       if (!calls.length) return;
       const entries = calls.map((c) => session.tools[c.id] ?? { id: c.id, call: { id: c.id, name: c.function.name, label: c.function.name, title: '', input: {}, kind: 'meta' as const } });
@@ -160,6 +184,15 @@ export function buildConversation(session: SessionView, live: LiveState, notices
     }
   });
   flushNotices(session.messages.length);
+  // letzte Antwort je Zug markieren (für „Neu erzeugen“ und Quellen)
+  const seen = new Set<number>();
+  for (let k = items.length - 1; k >= 0; k--) {
+    const it = items[k]!;
+    if (it.kind === 'assistant' && it.turn !== undefined && !seen.has(it.turn)) {
+      seen.add(it.turn);
+      items[k] = { ...it, lastOfTurn: true };
+    }
+  }
   if (live.streamText || live.streamReasoning) {
     items.push({ kind: 'assistant', key: 'stream', index: session.messages.length, text: live.streamText, reasoning: live.streamReasoning || undefined, streaming: true });
   }

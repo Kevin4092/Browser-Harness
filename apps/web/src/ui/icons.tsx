@@ -24,6 +24,7 @@ import {
   UsersThree,
   Wrench,
   Toolbox,
+  ImageSquare,
   Gauge,
   Files,
   FileXls,
@@ -61,6 +62,7 @@ export const TOOL_ICONS: Record<ToolIcon, Icon> = {
   mcp: Plug,
   toolsearch: Toolbox,
   job: Gauge,
+  image: ImageSquare,
   other: Wrench,
 };
 

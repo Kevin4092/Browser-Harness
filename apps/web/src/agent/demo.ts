@@ -70,6 +70,32 @@ Die Lieferzeit beträgt zwei Wochen ab Auftragseingang.
 Mit freundlichen Grüßen
 Ihr Vertriebsteam
 `,
+  'Darstellung.md': `# Darstellung im Assistenten
+
+Formel inline: $E = mc^2$ und als Block:
+
+$$
+\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}
+$$
+
+Ablauf als Diagramm:
+
+\`\`\`mermaid
+flowchart LR
+  A[Rechnung eingegangen] --> B{Betrag > 1000 €?}
+  B -- ja --> C[Freigabe Abteilungsleitung]
+  B -- nein --> D[Direkt buchen]
+\`\`\`
+
+HTML-Vorschau:
+
+\`\`\`html
+<div style="font-family:sans-serif;padding:12px;border-radius:8px;background:#E3E7FF;color:#1D2CA3">
+  <strong>Angebot Müller</strong><br>Summe: <span id="s">0</span> €
+  <script>document.getElementById('s').textContent = (1240 + 980.5).toFixed(2);</script>
+</div>
+\`\`\`
+`,
   'Rechnungen/2026-09_Rechnung_4711.txt': `Rechnung Nr. 4711
 Datum: 30.09.2026
 Kunde: Müller GmbH

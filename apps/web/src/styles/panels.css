@@ -280,3 +280,11 @@
   white-space: pre-wrap;
   background: var(--blatt);
 }
+
+.lines li.is-target {
+  background: var(--koenigsblau-hell);
+}
+
+.preview-pdf figure.is-target img {
+  box-shadow: 0 0 0 3px var(--koenigsblau);
+}

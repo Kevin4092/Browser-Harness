@@ -1,9 +1,30 @@
-import { ArrowBendDownRight, ArrowCounterClockwise, BookmarkSimple, Copy, GitBranch, Lightning, X } from '@phosphor-icons/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { parseCitations, type SessionState, type SourceRef, sourcesForTurn } from '@bh/agent-core';
+import {
+  ArrowBendDownRight,
+  ArrowCounterClockwise,
+  ArrowsClockwise,
+  BookmarkSimple,
+  Books,
+  CaretLeft,
+  CaretRight,
+  Copy,
+  FileText,
+  GitBranch,
+  Globe,
+  Lightning,
+  PencilSimple,
+  Plug,
+  SpeakerHigh,
+  StopCircle,
+  X,
+} from '@phosphor-icons/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../state/app';
 import { buildConversation, type ConvItem } from '../state/conversation';
 import { useApp } from './hooks';
-import { Markdown } from './Markdown';
+import { type CiteResolver, Markdown } from './Markdown';
+import { numberSources, sourceKey as keyOf } from '../state/sources';
+import { speak, stopSpeaking, useSpeakingId, useSpeechMode } from './speech';
 import { ToolGroup } from './ToolRows';
 
 export function Conversation() {
@@ -79,9 +100,9 @@ function Working() {
 function Item({ item, knowledgeOk, running }: { item: ConvItem; knowledgeOk: boolean; running: boolean }) {
   switch (item.kind) {
     case 'user':
-      return <UserMessage text={item.text} images={item.images} turn={item.turn} running={running} steered={item.steered} />;
+      return <UserMessage item={item} running={running} />;
     case 'assistant':
-      return <AssistantMessage text={item.text} reasoning={item.reasoning} streaming={item.streaming} knowledgeOk={knowledgeOk} />;
+      return <AssistantMessage item={item} knowledgeOk={knowledgeOk} running={running} />;
     case 'tools':
       return <ToolGroup entries={item.entries} />;
     case 'summary':
@@ -109,7 +130,51 @@ function Item({ item, knowledgeOk, running }: { item: ConvItem; knowledgeOk: boo
   }
 }
 
-function UserMessage({ text, images, turn, running, steered }: { text: string; images: string[]; turn?: number; running: boolean; steered?: boolean }) {
+function UserMessage({ item, running }: { item: Extract<ConvItem, { kind: 'user' }>; running: boolean }) {
+  const { text, images, turn, steered, version } = item;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(text);
+  if (editing && turn !== undefined) {
+    return (
+      <form
+        className="msg-user is-editing"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setEditing(false);
+          void app.editMessage(turn, draft);
+        }}
+      >
+        <textarea
+          autoFocus
+          aria-label="Nachricht bearbeiten"
+          value={draft}
+          rows={Math.min(10, Math.max(2, draft.split('\n').length))}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              setEditing(false);
+            }
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              setEditing(false);
+              void app.editMessage(turn, draft);
+            }
+          }}
+        />
+        <div className="msg-edit-actions">
+          <button type="submit" className="btn btn-primary" disabled={!draft.trim()}>
+            Senden
+          </button>
+          <button type="button" className="btn btn-quiet" onClick={() => setEditing(false)}>
+            Abbrechen
+          </button>
+        </div>
+        <p className="quiet small">Die bisherige Fassung bleibt als Version erhalten.</p>
+      </form>
+    );
+  }
   return (
     <div className={`msg-user${steered ? ' is-steered' : ''}`}>
       {steered && (
@@ -127,8 +192,34 @@ function UserMessage({ text, images, turn, running, steered }: { text: string; i
         )}
         <p>{text}</p>
       </div>
+      {turn !== undefined && version && (
+        <div className="msg-versions">
+            <span className="versions" role="group" aria-label={`Version ${version.current} von ${version.total}`}>
+              <button type="button" className="icon-btn" aria-label="Vorige Version" disabled={running || version.current <= 1} onClick={() => void app.switchVersion(turn, version.current - 1)}>
+                <CaretLeft size={14} weight="bold" />
+              </button>
+              <span className="version-count">
+                {version.current}/{version.total}
+              </span>
+              <button type="button" className="icon-btn" aria-label="Nächste Version" disabled={running || version.current >= version.total} onClick={() => void app.switchVersion(turn, version.current + 1)}>
+                <CaretRight size={14} weight="bold" />
+              </button>
+            </span>
+        </div>
+      )}
       {turn !== undefined && (
         <div className="msg-actions">
+          <button
+            type="button"
+            className="quiet-btn"
+            disabled={running}
+            onClick={() => {
+              setDraft(text);
+              setEditing(true);
+            }}
+          >
+            <PencilSimple size={14} weight="bold" aria-hidden /> Bearbeiten
+          </button>
           <button type="button" className="quiet-btn" disabled={running} onClick={() => app.openDialog({ type: 'rewind', turn, text })}>
             <ArrowCounterClockwise size={14} weight="bold" aria-hidden /> Hierhin zurück
           </button>
@@ -141,8 +232,35 @@ function UserMessage({ text, images, turn, running, steered }: { text: string; i
   );
 }
 
-function AssistantMessage({ text, reasoning, streaming, knowledgeOk }: { text: string; reasoning?: string; streaming?: boolean; knowledgeOk: boolean }) {
+function AssistantMessage({ item, knowledgeOk, running }: { item: Extract<ConvItem, { kind: 'assistant' }>; knowledgeOk: boolean; running: boolean }) {
+  const { text, reasoning, streaming, turn, lastOfTurn, key } = item;
   const [copied, setCopied] = useState(false);
+  const session = useApp((s) => s.session);
+  useApp((s) => s.fileIndex);
+  const speechMode = useSpeechMode();
+  const speaking = useSpeakingId() === key;
+
+  const sources = useMemo(() => {
+    if (turn === undefined || !lastOfTurn) return numberSources([], text);
+    return numberSources(sourcesForTurn({ turns: session.turns, messages: session.messages } as SessionState, turn), text);
+  }, [turn, lastOfTurn, session.turns, session.messages, text]);
+
+  const cite = useCallback<CiteResolver>(
+    (raw) => {
+      const c = parseCitations(raw)[0];
+      if (!c) return null;
+      const n = sources.findIndex((s) => keyOf(s) === keyOf(c.source));
+      if (n < 0) return null;
+      return { n: n + 1, clickable: app.sourceAvailable(c.source), title: c.source.label };
+    },
+    [sources],
+  );
+
+  const onCite = (raw: string) => {
+    const c = parseCitations(raw)[0];
+    if (c && app.sourceAvailable(c.source)) app.openSource(c.source);
+  };
+
   return (
     <div className={`msg-assistant${streaming ? ' is-streaming' : ''}`}>
       {reasoning && (
@@ -151,7 +269,35 @@ function AssistantMessage({ text, reasoning, streaming, knowledgeOk }: { text: s
           <p>{reasoning}</p>
         </details>
       )}
-      {text && <Markdown text={text} />}
+      {text && <Markdown text={text} cite={cite} onCite={onCite} />}
+      {!streaming && lastOfTurn && sources.length > 0 && (
+        <div className="sources" aria-label="Quellen">
+          <span className="sources-label">Quellen</span>
+          <ol>
+            {sources.map((s, i) => {
+              const ok = app.sourceAvailable(s);
+              const label = `${s.label}${s.locator && !s.label.includes(s.locator) ? ` · ${s.locator}` : ''}`;
+              return (
+                <li key={keyOf(s)}>
+                  {ok ? (
+                    <button type="button" className="source-chip" title={s.ref} onClick={() => app.openSource(s)}>
+                      <span className="source-n">{i + 1}</span>
+                      <SourceIcon kind={s.kind} />
+                      {label}
+                    </button>
+                  ) : (
+                    <span className="source-chip is-static" title={`${s.ref} (nicht verfügbar)`}>
+                      <span className="source-n">{i + 1}</span>
+                      <SourceIcon kind={s.kind} />
+                      {label}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
       {!streaming && text && (
         <div className="msg-actions">
           <button
@@ -166,6 +312,16 @@ function AssistantMessage({ text, reasoning, streaming, knowledgeOk }: { text: s
           >
             <Copy size={14} weight="bold" aria-hidden /> {copied ? 'Kopiert' : 'Kopieren'}
           </button>
+          {lastOfTurn && turn !== undefined && (
+            <button type="button" className="quiet-btn" disabled={running} onClick={() => void app.regenerate(turn)}>
+              <ArrowsClockwise size={14} weight="bold" aria-hidden /> Neu erzeugen
+            </button>
+          )}
+          {speechMode && (
+            <button type="button" className="quiet-btn" aria-pressed={speaking} onClick={() => (speaking ? stopSpeaking() : void speak(key, text, speechMode))}>
+              {speaking ? <StopCircle size={14} weight="bold" aria-hidden /> : <SpeakerHigh size={14} weight="bold" aria-hidden />} {speaking ? 'Vorlesen stoppen' : 'Vorlesen'}
+            </button>
+          )}
           {knowledgeOk && (
             <button type="button" className="quiet-btn" onClick={() => app.openKnowledgeSaveForText(text)}>
               <BookmarkSimple size={14} weight="bold" aria-hidden /> Als Wissen speichern
@@ -175,4 +331,9 @@ function AssistantMessage({ text, reasoning, streaming, knowledgeOk }: { text: s
       )}
     </div>
   );
+}
+
+function SourceIcon({ kind }: { kind: SourceRef['kind'] }) {
+  const Icon = kind === 'file' ? FileText : kind === 'knowledge' ? Books : kind === 'web' ? Globe : Plug;
+  return <Icon size={13} weight="bold" aria-hidden />;
 }

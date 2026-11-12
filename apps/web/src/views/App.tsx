@@ -4,6 +4,9 @@ import { Dialogs } from '../ui/Dialogs';
 import { useApp } from '../ui/hooks';
 import { Sidebar } from '../ui/Sidebar';
 import { AdminView } from './AdminView';
+import { ArchiveView } from './ArchiveView';
+import { AssistantsView } from './AssistantsView';
+import { Announcements } from '../ui/Announcements';
 import { HelpView } from './HelpView';
 import { KnowledgeView } from './KnowledgeView';
 import { SettingsView } from './SettingsView';
@@ -53,6 +56,7 @@ export function App() {
 
   return (
     <>
+      <Announcements />
       {view === 'start' ? (
         <StartView />
       ) : (
@@ -63,6 +67,8 @@ export function App() {
           {view === 'settings' && <SettingsView />}
           {view === 'admin' && <AdminView />}
           {view === 'help' && <HelpView />}
+          {view === 'archive' && <ArchiveView />}
+          {view === 'assistants' && <AssistantsView />}
         </div>
       )}
       <Dialogs />

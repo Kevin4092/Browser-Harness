@@ -20,17 +20,18 @@ import {
   skillInvocationPrompt,
 } from '@bh/agent-core';
 import type { FileStat } from '@bh/fs';
-import { type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type SkillInfo } from '@bh/model-client';
-import type { ExtensionsInfo, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
+import { type AssistantDef, type Announcement, type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type SkillInfo } from '@bh/model-client';
+import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
 import { DB, openKV } from '../agent/stores/kv';
 import { DEFAULT_SETTINGS, type Settings, SettingsStore } from '../agent/stores/settings';
 import { buildConversation, IDLE, type LiveState, type Notice, reduceAgentEvent, sessionFromSnapshot, type SessionView } from './conversation';
 import { createStore, type Store } from './store';
+import type { SourceRef } from '@bh/agent-core';
 import { formatTokens } from './tool-describe';
 
-export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help';
+export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help' | 'archive' | 'assistants';
 export type SideTab = 'todos' | 'preview' | 'changes';
 
 export type PendingRequest =
@@ -44,7 +45,9 @@ export type Dialog =
   | { type: 'knowledge-save'; title: string; content: string; source?: string; loading?: boolean; error?: string }
   | { type: 'skills' }
   | { type: 'upload' }
-  | { type: 'overview'; what: OverviewKind };
+  | { type: 'overview'; what: OverviewKind }
+  | { type: 'revert'; paths: string[]; action: string; resolve(revert: boolean | null): void }
+  | { type: 'image'; src: string; title?: string };
 
 export type OverviewKind = 'befehle' | 'agenten' | 'hooks' | 'mcp' | 'rechte' | 'aufgaben' | 'kontext';
 
@@ -90,6 +93,13 @@ export interface AppState {
   skills: SkillInfo[];
   side: { open: boolean; tab: SideTab };
   previewPath: string | null;
+  /** Sprungziel in der Vorschau (aus Quellenangaben) */
+  previewTarget: { line?: number; page?: number } | null;
+  /** Sprungziel im Wissen (aus Quellenangaben) */
+  knowledgeTarget: { base: string; entry: string } | null;
+  sessionFolders: SessionFolder[];
+  assistants: AssistantDef[];
+  dismissedAnnouncements: string[];
   /** zählt hoch, wenn sich Dateien ändern (Vorschau/Änderungen neu laden) */
   filesVersion: number;
   knowledge: { bases: KnowledgeBase[]; status: KnowledgeStatus; error?: string };
@@ -119,7 +129,16 @@ const EMPTY_SESSION: SessionView = {
   folders: [],
 };
 
-const VIEW_HASH: Record<View, string> = { start: '', work: '#/arbeit', knowledge: '#/wissen', settings: '#/einstellungen', admin: '#/verwaltung', help: '#/hilfe' };
+const VIEW_HASH: Record<View, string> = { start: '', work: '#/arbeit', knowledge: '#/wissen', settings: '#/einstellungen', admin: '#/verwaltung', help: '#/hilfe', archive: '#/archiv', assistants: '#/assistenten' };
+
+const DISMISSED_KEY = 'bh-ankuendigungen-weg';
+function loadDismissed(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+}
 
 export function viewFromHash(hash: string): View | null {
   const h = hash.replace(/^#\/?/, '').split(/[/?]/)[0];
@@ -168,6 +187,11 @@ export class AppController {
       previewPath: null,
       filesVersion: 0,
       knowledge: { bases: [], status: 'idle' },
+      previewTarget: null,
+      knowledgeTarget: null,
+      sessionFolders: [],
+      assistants: [],
+      dismissedAnnouncements: typeof localStorage !== 'undefined' ? loadDismissed() : [],
       index: null,
       outbox: [],
       steering: [],
@@ -211,7 +235,7 @@ export class AppController {
       return;
     }
     const { settings, remoteOk } = await this.settingsStore.load();
-    this.set({ user, config, settings, settingsRemoteOk: remoteOk, side: { open: settings.sidePanelOpen, tab: 'todos' } });
+    this.set({ user, config, settings, settingsRemoteOk: remoteOk, side: { open: settings.sidePanelOpen, tab: 'todos' }, assistants: config.assistants ?? [] });
     this.applyTheme();
     this.set({ recent: await this.folderStore.list().catch(() => []) });
 
@@ -232,6 +256,8 @@ export class AppController {
       if (!location.hash && this.state.view !== 'start' && this.state.view !== 'work') this.set({ view: this.state.folders.length || this.state.session.messages.length ? 'work' : 'start' });
     });
     void this.loadKnowledge();
+    void this.loadAssistants();
+    void this.loadSessionFolders();
   }
 
   private async startWorker(config: GatewayConfig, settings: Settings, demo: boolean): Promise<void> {
@@ -310,6 +336,7 @@ export class AppController {
       personalAgents: s.personalAgents,
       personalStyles: s.personalStyles,
       userRules: s.userRules,
+      assistants: this.state.assistants,
       knowledgeBases: this.state.knowledge.bases.map(({ id, name, description, myRole }) => ({ id, name, description, myRole })),
     };
   }
@@ -643,8 +670,175 @@ export class AppController {
     }, 400);
   }
 
-  openPreview(path: string): void {
-    this.set({ previewPath: path, side: { open: true, tab: 'preview' } });
+  openPreview(path: string, target: { line?: number; page?: number } | null = null): void {
+    this.set({ previewPath: path, previewTarget: target, side: { open: true, tab: 'preview' } });
+  }
+
+  /** Quelle öffnen: Datei → Vorschau an Zeile/Seite, Wissen → Eintrag, Web → neuer Tab */
+  openSource(src: SourceRef): void {
+    if (src.kind === 'file') {
+      const loc = src.locator ?? '';
+      const line = /zeile\s*(\d+)/i.exec(loc)?.[1];
+      const page = /seiten?\s*(\d+)/i.exec(loc)?.[1];
+      this.openPreview(src.ref, line || page ? { line: line ? Number(line) : undefined, page: page ? Number(page) : undefined } : null);
+    } else if (src.kind === 'knowledge') {
+      const [base, ...rest] = src.ref.split('/');
+      this.set({ knowledgeTarget: { base: base ?? '', entry: rest.join('/') } });
+      this.go('knowledge');
+    } else if (src.kind === 'web') {
+      window.open(src.ref, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  /** Ist eine Quelle anklickbar? (Dateien nur, wenn es sie im Ordner gibt) */
+  sourceAvailable(src: SourceRef): boolean {
+    if (src.kind === 'file') return this.state.fileIndex.includes(src.ref.replace(/^\.\//, ''));
+    if (src.kind === 'knowledge') return this.state.knowledge.status === 'ready';
+    return src.kind === 'web';
+  }
+
+  // ───────────────────────── Versionen ─────────────────────────
+
+  /** Fragt, ob Dateiänderungen ab einem Zug zurückgenommen werden sollen; null = abgebrochen */
+  private async askRevert(turn: number, action: string): Promise<boolean | null> {
+    const { paths } = await this.call('rewindPreview', { turn }).catch(() => ({ paths: [] as string[] }));
+    if (!paths.length) return false;
+    return new Promise((resolve) => this.openDialog({ type: 'revert', paths, action, resolve: (v) => {
+      this.openDialog(null);
+      resolve(v);
+    } }));
+  }
+
+  async regenerate(turn?: number): Promise<void> {
+    const t = turn ?? this.state.session.turns.at(-1)?.turn;
+    if (t === undefined || this.state.live.running) return;
+    const revert = await this.askRevert(t, 'Antwort neu erzeugen');
+    if (revert === null) return;
+    await this.runAgentTask(() => this.call('regenerate', { turn: t, revertFiles: revert }));
+    if (revert) void this.refreshChanged();
+  }
+
+  async editMessage(turn: number, text: string): Promise<void> {
+    if (!text.trim() || this.state.live.running) return;
+    const revert = await this.askRevert(turn, 'Bearbeitete Nachricht senden');
+    if (revert === null) return;
+    await this.runAgentTask(() => this.call('editAndResend', { turn, text: text.trim(), revertFiles: revert }));
+    if (revert) void this.refreshChanged();
+  }
+
+  async switchVersion(turn: number, n: number): Promise<void> {
+    if (this.state.live.running) return;
+    try {
+      const snap = await this.call('switchVersion', { turn, n });
+      this.set({ session: sessionFromSnapshot(snap), notices: [] });
+      const { paths } = await this.call('rewindPreview', { turn }).catch(() => ({ paths: [] as string[] }));
+      this.notice(`Version ${n} wird angezeigt.${paths.length ? ' Die Dateien bleiben im aktuellen Stand – nur das Gespräch wechselt.' : ''}`);
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+    }
+  }
+
+  private async refreshChanged(): Promise<void> {
+    const changes = await this.call('sessionChanges', {}).catch(() => []);
+    this.set({ changed: Object.fromEntries(changes.map((c) => [c.path, true as const])), filesVersion: this.state.filesVersion + 1 });
+    void this.reloadTree();
+  }
+
+  // ───────────────────────── Assistenten ─────────────────────────
+
+  async loadAssistants(): Promise<void> {
+    let list = this.state.config?.assistants ?? [];
+    try {
+      list = (await this.gateway.assistantList()).assistants;
+    } catch {
+      /* Gateway ohne Assistenten-Verwaltung: Konfiguration genügt */
+    }
+    this.set({ assistants: list });
+    if (this.peer) await this.call('configure', { assistants: list }).catch(() => undefined);
+  }
+
+  async saveAssistant(a: Omit<AssistantDef, 'source' | 'owner' | 'editable' | 'id'> & { id?: string }): Promise<AssistantDef> {
+    const saved = await this.gateway.saveAssistant(a);
+    await this.loadAssistants();
+    return saved;
+  }
+
+  async deleteAssistant(id: string): Promise<void> {
+    await this.gateway.deleteAssistant(id);
+    if (this.state.session.assistantId === id) await this.setAssistant(null);
+    await this.loadAssistants();
+  }
+
+  async setAssistant(id: string | null): Promise<void> {
+    if (this.state.live.running) {
+      this.toast('Der Assistent lässt sich wechseln, sobald die aktuelle Aufgabe fertig ist.', 'warning');
+      return;
+    }
+    const snap = await this.call('setAssistant', { id });
+    this.set({ session: sessionFromSnapshot(snap) });
+  }
+
+  /** Neue Sitzung mit Assistent (von der Startseite) */
+  async startWithAssistant(id: string): Promise<void> {
+    await this.newSession({ assistantId: id });
+    this.go('work');
+  }
+
+  // ───────────────────────── Temporärer Chat ─────────────────────────
+
+  async setTemporary(on: boolean): Promise<void> {
+    if (this.state.live.running) return;
+    if (on && this.state.session.messages.length && !confirm('Die aktuelle Sitzung wird dann nicht mehr gespeichert und ist beim Verlassen weg. Fortfahren?')) return;
+    const snap = await this.call('setTemporary', { temporary: on });
+    this.set({ session: sessionFromSnapshot(snap) });
+  }
+
+  // ───────────────────────── Sitzungen organisieren ─────────────────────────
+
+  async loadSessionFolders(): Promise<void> {
+    this.set({ sessionFolders: await this.call('sessionFolders', {}).catch(() => []) });
+  }
+
+  async updateSessionMeta(id: string, patch: { pinned?: boolean; archived?: boolean; folderId?: string | null }): Promise<void> {
+    this.set({ sessions: await this.call('updateSessionMeta', { id, ...patch }) });
+    if (patch.archived && id === this.state.session.id) await this.newSession();
+  }
+
+  async saveSessionFolder(name: string, id?: string): Promise<void> {
+    this.set({ sessionFolders: await this.call('saveSessionFolder', { id, name }) });
+  }
+
+  async deleteSessionFolder(id: string): Promise<void> {
+    const r = await this.call('deleteSessionFolder', { id });
+    this.set({ sessionFolders: r.folders, sessions: r.sessions });
+  }
+
+  searchSessions(query: string): Promise<SessionSearchHit[]> {
+    return this.call('searchSessions', { query });
+  }
+
+  // ───────────────────────── Ankündigungen ─────────────────────────
+
+  activeAnnouncements(): Announcement[] {
+    const now = Date.now();
+    const dismissed = new Set(this.state.dismissedAnnouncements);
+    return (this.state.config?.announcements ?? []).filter((a) => (!a.until || a.until > now) && (a.dismissible === false || a.level === 'wichtig' || !dismissed.has(a.id)));
+  }
+
+  dismissAnnouncement(id: string): void {
+    const next = [...new Set([...this.state.dismissedAnnouncements, id])].slice(-200);
+    this.set({ dismissedAnnouncements: next });
+    try {
+      localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
+    } catch {
+      /* egal */
+    }
+  }
+
+  async saveAnnouncements(list: Announcement[]): Promise<void> {
+    await this.gateway.setAnnouncements(list);
+    const config = await this.gateway.config();
+    this.set({ config });
   }
 
   preview(path: string) {
@@ -661,13 +855,13 @@ export class AppController {
 
   // ───────────────────────── Sitzungen ─────────────────────────
 
-  async newSession(): Promise<void> {
+  async newSession(opts: { temporary?: boolean; assistantId?: string } = {}): Promise<void> {
     if (this.state.live.running) {
       this.toast('Bitte warte, bis die aktuelle Aufgabe fertig ist, oder brich sie ab.', 'warning');
       return;
     }
     try {
-      const snap = await this.call('newSession', {});
+      const snap = await this.call('newSession', { temporary: opts.temporary, assistantId: opts.assistantId });
       this.applySnapshot(snap);
       if (this.state.view !== 'work' && this.state.view !== 'start') this.go(this.state.folders.length ? 'work' : 'start');
     } catch (e) {

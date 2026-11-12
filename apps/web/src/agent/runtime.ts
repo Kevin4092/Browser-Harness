@@ -178,6 +178,8 @@ export class AgentRuntime {
   private mcpPrompts: McpPromptCommand[] = [];
   private mcpResources: McpResourceEntry[] = [];
   private mcpToolNames = new Map<string, string[]>();
+  /** Temporärer Chat: nichts speichern, kein Gedächtnis */
+  private temporary = false;
   private jobs = new JobManager((jobs) => this.emit({ type: 'agent', event: { type: 'jobs', jobs } }));
 
   constructor(private deps: RuntimeDeps) {
@@ -208,6 +210,7 @@ export class AgentRuntime {
       semanticSearch: f.embeddings,
       memory: true,
       skills: true,
+      images: !!(f as { images?: boolean }).images,
     });
     if (f.mcp && this.config.mcpServers.length) {
       try {
@@ -300,16 +303,35 @@ export class AgentRuntime {
     return { model, profile };
   }
 
+  private currentAssistant() {
+    const id = this.agent?.state.assistantId;
+    return id ? (this.settings.assistants ?? []).find((a) => a.id === id) : undefined;
+  }
+
   private contextOptions(): AgentContextOptions {
     const u = this.config.user;
+    const a = this.currentAssistant();
+    const kbs = this.settings.knowledgeBases;
     return {
       company: this.config.instructions.company,
       department: this.config.instructions.department,
       personal: this.settings.personalInstructions,
       user: { name: u.name, department: u.department },
-      outputStyle: this.settings.outputStyle,
-      knowledgeBases: this.settings.knowledgeBases,
+      outputStyle: a?.outputStyle || this.settings.outputStyle,
+      knowledgeBases: kbs,
+      assistant: a
+        ? {
+            name: a.name,
+            systemPrompt: a.systemPrompt,
+            knowledgeBases: (a.knowledgeBases ?? []).map((id) => ({ id, name: kbs.find((k) => k.id === id)?.name ?? id })),
+            tools: a.tools?.length ? a.tools : undefined,
+          }
+        : undefined,
     };
+  }
+
+  private toolsForSession(): Tool[] {
+    return this.temporary ? this.tools.filter((t) => t.name !== 'Memory') : this.tools;
   }
 
   private createAgent(state?: SessionState): void {
@@ -325,7 +347,7 @@ export class AgentRuntime {
       smallModel: small,
       fs: this.mount,
       workspace,
-      tools: this.tools,
+      tools: this.toolsForSession(),
       services: this.services,
       host: this.hostWithAbort(),
       policies: this.config.policies,
@@ -337,12 +359,13 @@ export class AgentRuntime {
       jobs: this.jobs,
       thinking: this.settings.thinking ?? 'auto',
       deferMcpAbove: 12,
-      context: this.contextOptions(),
+      context: {},
       skills: this.skills,
       memory: this.memory,
       state: st,
       onEvent: (e) => this.onAgentEvent(e),
     });
+    this.agent.updateContext(this.contextOptions());
     this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
   }
 
@@ -384,11 +407,12 @@ export class AgentRuntime {
       folders: this.sessionFolders,
       contextWindow: this.agent.profile.contextWindow,
       running: this.agent.running,
+      temporary: this.temporary || undefined,
     };
   }
 
   private async save(): Promise<void> {
-    if (!this.agent.state.messages.length) return;
+    if (!this.agent.state.messages.length || this.temporary) return;
     try {
       const sessions = await this.deps.sessions.save({ state: this.agent.state, tools: this.toolMap, folders: this.sessionFolders });
       this.emit({ type: 'sessions', sessions });
@@ -415,6 +439,7 @@ export class AgentRuntime {
     if (s.userRules) this.agent.setRules('user', s.userRules);
     if (s.thinking) this.agent.setThinking(s.thinking);
     if (s.planModelId !== undefined) this.agent.setPlanModel(this.planModel());
+    if (s.assistants) this.agent.updateContext(this.contextOptions());
     this.agent.updateContext(this.contextOptions());
     if (s.modelId !== undefined && s.modelId !== prevModel && !this.agent.running) this.setModel(s.modelId);
     return { skills: this.skills.list() };
@@ -508,6 +533,100 @@ export class AgentRuntime {
       await this.save();
       this.emit({ type: 'session', session: this.snapshot() });
     }
+  }
+
+  // ───────────── Versionen, Assistent, temporärer Chat ─────────────
+
+  private async runVersioned(fn: () => Promise<void>): Promise<void> {
+    this.ensureIdle();
+    this.hostAbort = new AbortController();
+    try {
+      await fn();
+    } finally {
+      this.hostAbort = null;
+      const ids = new Set<string>();
+      for (const m of this.agent.state.messages) for (const c of m.tool_calls ?? []) ids.add(c.id);
+      for (const list of Object.values(this.agent.state.versions ?? {})) for (const v of list) for (const m of v.messages) for (const c of m.tool_calls ?? []) ids.add(c.id);
+      this.toolMap = pruneTools(this.toolMap, ids);
+      await this.save();
+      this.emit({ type: 'session', session: this.snapshot() });
+    }
+  }
+
+  regenerate(turn: number | undefined, revertFiles: boolean): Promise<void> {
+    return this.runVersioned(async () => {
+      if (revertFiles) this.emitRestored(await this.agent.workspace.changesSince(turn ?? this.agent.state.turns.at(-1)?.turn ?? 0));
+      await this.agent.regenerate(turn, { revertFiles });
+    });
+  }
+
+  editAndResend(turn: number, text: string, revertFiles: boolean): Promise<void> {
+    return this.runVersioned(async () => {
+      if (revertFiles) this.emitRestored(await this.agent.workspace.changesSince(turn));
+      await this.agent.editAndResend(turn, text, { revertFiles });
+    });
+  }
+
+  private emitRestored(entries: CheckpointEntry[]): void {
+    const paths = [...new Set(entries.flatMap((e) => (e.kind === 'content' ? [e.path] : [e.from, e.to])))];
+    if (paths.length) queueMicrotask(() => this.emit({ type: 'files_changed', paths }));
+  }
+
+  switchVersion(turn: number, n: number): SessionSnapshot {
+    this.agent.switchVersion(turn, n);
+    void this.save();
+    const s = this.snapshot();
+    this.emit({ type: 'session', session: s });
+    return s;
+  }
+
+  setAssistant(id: string | null): SessionSnapshot {
+    this.agent.state.assistantId = id ?? undefined;
+    this.agent.updateContext(this.contextOptions());
+    void this.save();
+    const s = this.snapshot();
+    this.emit({ type: 'session', session: s });
+    return s;
+  }
+
+  /** Temporär umschalten: nur für eine noch leere Sitzung sinnvoll; eine laufende wird beim Einschalten gelöscht */
+  async setTemporary(on: boolean): Promise<SessionSnapshot> {
+    this.ensureIdle();
+    if (on && this.agent.state.messages.length) {
+      const list = await this.deps.sessions.delete(this.agent.state.id);
+      this.emit({ type: 'sessions', sessions: list });
+    }
+    this.temporary = on;
+    this.agent.setTools(this.toolsForSession());
+    if (!on) await this.save();
+    const s = this.snapshot();
+    this.emit({ type: 'session', session: s });
+    return s;
+  }
+
+  updateSessionMeta(id: string, patch: { pinned?: boolean; archived?: boolean; folderId?: string | null }) {
+    return this.deps.sessions.updateMeta(id, patch).then((list) => {
+      this.emit({ type: 'sessions', sessions: list });
+      return list;
+    });
+  }
+
+  listSessionFolders() {
+    return this.deps.sessions.folders();
+  }
+
+  saveSessionFolder(f: { id?: string; name: string }) {
+    return this.deps.sessions.saveFolder(f);
+  }
+
+  async deleteSessionFolder(id: string) {
+    const r = await this.deps.sessions.deleteFolder(id);
+    this.emit({ type: 'sessions', sessions: r.sessions });
+    return r;
+  }
+
+  searchSessions(query: string) {
+    return this.deps.sessions.search(query);
   }
 
   steer(input: string | ContentPart[], display?: string): boolean {
@@ -659,10 +778,13 @@ export class AgentRuntime {
     this.indexing?.abort();
   }
 
-  async newSession(mode?: PermissionMode): Promise<SessionSnapshot> {
+  async newSession(mode?: PermissionMode, temporary = false, assistantId?: string): Promise<SessionSnapshot> {
     this.ensureIdle();
     this.toolMap = {};
-    this.createAgent(newSessionState(this.modelIdOrDefault(), mode ?? this.settings.defaultMode));
+    this.temporary = temporary;
+    const st = newSessionState(this.modelIdOrDefault(), mode ?? this.settings.defaultMode);
+    if (assistantId) st.assistantId = assistantId;
+    this.createAgent(st);
     const snap = this.snapshot();
     this.emit({ type: 'session', session: snap });
     return snap;
@@ -672,6 +794,7 @@ export class AgentRuntime {
     this.ensureIdle();
     const rec = await this.deps.sessions.get(id);
     if (!rec) throw new Error('Diese Sitzung gibt es nicht mehr.');
+    this.temporary = false;
     this.toolMap = rec.tools ?? {};
     this.createAgent(rec.state);
     this.sessionFolders = rec.folders ?? [];

@@ -100,6 +100,22 @@ export function SettingsView() {
         </label>
       </section>
 
+      <section className="settings-section" aria-labelledby="sprache-h">
+        <h2 id="sprache-h" className="section-title">
+          Sprache
+        </h2>
+        <label className="toggle">
+          <input type="checkbox" checked={settings.voiceMode} onChange={(e) => void app.updateSettings({ voiceMode: e.target.checked }, false)} />
+          <span>Sprachmodus: Diktiertes sofort senden und die Antwort automatisch vorlesen.</span>
+        </label>
+        <p className="quiet small">
+          {config?.features && (config.features as { stt?: boolean }).stt ? 'Diktieren: Mikrofon-Knopf in der Eingabe (Esc bricht ab). ' : 'Spracheingabe ist auf diesem Server nicht eingerichtet. '}
+          {config?.features && (config.features as { tts?: boolean }).tts
+            ? 'Vorlesen übernimmt der Firmenserver.'
+            : 'Vorlesen nutzt nur eine deutsche Stimme, die auf deinem Rechner installiert ist – Online-Stimmen des Browsers werden nicht verwendet, damit keine Texte nach außen gehen.'}
+        </p>
+      </section>
+
       <section className="settings-section" aria-labelledby="benachrichtigungen-h">
         <h2 id="benachrichtigungen-h" className="section-title">
           Benachrichtigungen

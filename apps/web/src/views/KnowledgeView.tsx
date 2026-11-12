@@ -58,6 +58,19 @@ export function KnowledgeView() {
     if (!selected && knowledge.bases.length) setSelected(knowledge.bases[0]!.id);
   }, [knowledge.bases, selected]);
 
+  // Sprungziel aus einer Quellenangabe im Chat
+  const target = useApp((s) => s.knowledgeTarget);
+  useEffect(() => {
+    if (!target || !knowledge.bases.length) return;
+    const b = knowledge.bases.find((x) => x.id === target.base) ?? knowledge.bases.find((x) => x.name.toLowerCase() === target.base.toLowerCase());
+    if (b) {
+      setSelected(b.id);
+      setMode(target.entry ? { kind: 'entry', id: target.entry } : { kind: 'base' });
+      setQ('');
+    }
+    app.store.set({ knowledgeTarget: null });
+  }, [target, knowledge.bases]);
+
   if (knowledge.status === 'unavailable' || knowledge.status === 'error') {
     return (
       <main className="page" aria-labelledby="wissen-h">

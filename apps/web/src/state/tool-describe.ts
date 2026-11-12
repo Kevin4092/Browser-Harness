@@ -6,7 +6,7 @@ import type { ToolEntry } from '../agent/protocol';
 
 export type ToolIcon =
   | 'read' | 'list' | 'find' | 'search' | 'edit' | 'write' | 'move' | 'mkdir' | 'delete' | 'document' | 'form'
-  | 'python' | 'shell' | 'todo' | 'ask' | 'task' | 'plan' | 'skill' | 'memory' | 'web' | 'fetch' | 'knowledge' | 'mcp' | 'toolsearch' | 'job' | 'other';
+  | 'python' | 'shell' | 'todo' | 'ask' | 'task' | 'plan' | 'skill' | 'memory' | 'web' | 'fetch' | 'knowledge' | 'mcp' | 'toolsearch' | 'job' | 'image' | 'other';
 
 export interface ToolDescription {
   icon: ToolIcon;
@@ -35,7 +35,7 @@ export function describeTool(entry: ToolEntry): ToolDescription {
     case 'Read':
       return { icon: 'read', verb: 'Liest', object: base(i.path), suffix: i.pages ? `Seiten ${str(i.pages)}` : i.sheet ? `Blatt ${str(i.sheet)}` : undefined };
     case 'List':
-      return i.path ? { icon: 'list', verb: 'Sieht sich den Ordner', object: str(i.path), suffix: 'an' } : { icon: 'list', verb: 'Sieht sich den Arbeitsordner an' };
+      return i.path && !['.', './', '/'].includes(str(i.path)) ? { icon: 'list', verb: 'Sieht sich den Ordner', object: str(i.path), suffix: 'an' } : { icon: 'list', verb: 'Sieht sich den Arbeitsordner an' };
     case 'Glob':
       return { icon: 'find', verb: 'Sucht Dateien nach dem Muster', object: str(i.pattern), suffix: filesFound !== undefined ? `${plural(filesFound, 'Treffer', 'Treffer')}` : undefined };
     case 'Grep':
@@ -70,6 +70,8 @@ export function describeTool(entry: ToolEntry): ToolDescription {
       return { icon: 'python', verb: i.run_in_background ? 'Python im Hintergrund:' : 'Python:', object: str(i.description) || str(i.code).split('\n')[0]!.slice(0, 60) || '…' };
     case 'Shell':
       return { icon: 'shell', verb: i.run_in_background ? 'Befehl im Hintergrund:' : 'Befehl:', object: str(i.description) || str(i.command).slice(0, 60) || '…' };
+    case 'GenerateImage':
+      return { icon: 'image', verb: 'Erzeugt das Bild', object: base(i.path ?? 'bild.png'), suffix: i.prompt ? `„${str(i.prompt).slice(0, 50)}“` : undefined };
     case 'ToolSearch':
       return { icon: 'toolsearch', verb: 'Lädt Werkzeuge für', object: str(i.query) || '…' };
     case 'JobOutput':

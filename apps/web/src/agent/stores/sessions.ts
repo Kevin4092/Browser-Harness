@@ -4,10 +4,11 @@
  */
 import type { SessionState } from '@bh/agent-core';
 import type { ChatMessage } from '@bh/model-client';
-import type { SessionMeta, SessionRecord, ToolEntry } from '../protocol';
+import type { SessionFolder, SessionMeta, SessionRecord, SessionSearchHit, ToolEntry } from '../protocol';
 import type { KV } from './kv';
 
 const INDEX = 'index';
+const FOLDERS = 'folders';
 const rec = (id: string) => `s:${id}`;
 
 /** Text einer Nachricht für Vorschau und Suche */
@@ -82,7 +83,8 @@ export class SessionStore {
       };
       await this.kv.set(rec(record.state.id), slim);
       const idx = (await this.kv.get<SessionMeta[]>(INDEX)) ?? [];
-      const meta = metaOf(slim);
+      const old = idx.find((m) => m.id === record.state.id);
+      const meta: SessionMeta = { ...metaOf(slim), pinned: old?.pinned, archived: old?.archived, folderId: old?.folderId };
       const next = [meta, ...idx.filter((m) => m.id !== meta.id)];
       await this.kv.set(INDEX, next);
       return [...next].sort((a, b) => b.updated - a.updated);
@@ -96,6 +98,69 @@ export class SessionStore {
       await this.kv.set(INDEX, idx);
       return [...idx].sort((a, b) => b.updated - a.updated);
     });
+  }
+
+  /** Anheften, archivieren, einem Ordner zuordnen */
+  updateMeta(id: string, patch: { pinned?: boolean; archived?: boolean; folderId?: string | null }): Promise<SessionMeta[]> {
+    return this.serial(async () => {
+      const idx = ((await this.kv.get<SessionMeta[]>(INDEX)) ?? []).map((m) => {
+        if (m.id !== id) return m;
+        const n = { ...m };
+        if (patch.pinned !== undefined) n.pinned = patch.pinned || undefined;
+        if (patch.archived !== undefined) n.archived = patch.archived || undefined;
+        if (patch.folderId !== undefined) n.folderId = patch.folderId ?? undefined;
+        return n;
+      });
+      await this.kv.set(INDEX, idx);
+      return [...idx].sort((a, b) => b.updated - a.updated);
+    });
+  }
+
+  async folders(): Promise<SessionFolder[]> {
+    return ((await this.kv.get<SessionFolder[]>(FOLDERS)) ?? []).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  }
+
+  saveFolder(f: { id?: string; name: string }): Promise<SessionFolder[]> {
+    return this.serial(async () => {
+      const list = (await this.kv.get<SessionFolder[]>(FOLDERS)) ?? [];
+      const name = f.name.trim().slice(0, 60) || 'Neuer Ordner';
+      const next = f.id ? list.map((x) => (x.id === f.id ? { ...x, name } : x)) : [...list, { id: `sf_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, created: Date.now() }];
+      await this.kv.set(FOLDERS, next);
+      return next.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    });
+  }
+
+  /** Ordner löschen; die Sitzungen darin bleiben erhalten (ohne Ordner) */
+  deleteFolder(id: string): Promise<{ folders: SessionFolder[]; sessions: SessionMeta[] }> {
+    return this.serial(async () => {
+      const folders = ((await this.kv.get<SessionFolder[]>(FOLDERS)) ?? []).filter((x) => x.id !== id);
+      await this.kv.set(FOLDERS, folders);
+      const idx = ((await this.kv.get<SessionMeta[]>(INDEX)) ?? []).map((m) => (m.folderId === id ? { ...m, folderId: undefined } : m));
+      await this.kv.set(INDEX, idx);
+      return { folders: folders.sort((a, b) => a.name.localeCompare(b.name, 'de')), sessions: [...idx].sort((a, b) => b.updated - a.updated) };
+    });
+  }
+
+  /** Volltextsuche über Titel und alle Nachrichten (Nutzer und Assistent) */
+  async search(query: string, max = 40): Promise<SessionSearchHit[]> {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const idx = (await this.kv.get<SessionMeta[]>(INDEX)) ?? [];
+    const records = await this.kv.getMany<SessionRecord>(idx.map((m) => rec(m.id)));
+    const hits: (SessionSearchHit & { score: number })[] = [];
+    idx.forEach((m, i) => {
+      const r = records[i];
+      if (!r) return;
+      const texts = [m.title, ...r.state.messages.filter((x) => x.role === 'user' || x.role === 'assistant').map((x) => x.display ?? messagePlainText(x))];
+      const all = texts.join('\n').toLowerCase();
+      if (!words.every((w) => all.includes(w))) return;
+      const first = texts.find((t) => t.toLowerCase().includes(words[0]!)) ?? m.title;
+      const pos = first.toLowerCase().indexOf(words[0]!);
+      const start = Math.max(0, pos - 50);
+      const snippet = `${start > 0 ? '…' : ''}${first.slice(start, pos + 110).replace(/\s+/g, ' ').trim()}${pos + 110 < first.length ? '…' : ''}`;
+      hits.push({ id: m.id, title: m.title, updated: m.updated, snippet, archived: m.archived, score: m.title.toLowerCase().includes(words[0]!) ? 2 : 1 });
+    });
+    return hits.sort((a, b) => b.score - a.score || b.updated - a.updated).slice(0, max).map(({ score, ...h }) => (void score, h));
   }
 
   rename(id: string, title: string): Promise<SessionMeta[]> {
