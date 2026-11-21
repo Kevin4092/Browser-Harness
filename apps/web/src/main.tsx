@@ -1,5 +1,5 @@
-import '@fontsource-variable/bricolage-grotesque';
-import '@fontsource-variable/atkinson-hyperlegible-next';
+import '../../../packages/kreide/css/fonts.css';
+import '../../../packages/kreide/css/tokens.css';
 import '@fontsource-variable/jetbrains-mono';
 import './styles/tokens.css';
 import './styles/base.css';

@@ -176,7 +176,7 @@ function RuleList({ set, onRemove }: { set: PermissionRuleSet; onRemove?(kind: K
           <span className="rule-text">{r}</span>
           {onRemove && (
             <button type="button" className="icon-btn" aria-label={`Regel ${r} entfernen`} onClick={() => onRemove(k, r)}>
-              <Trash size={14} weight="bold" />
+              <Trash size={14} />
             </button>
           )}
         </li>

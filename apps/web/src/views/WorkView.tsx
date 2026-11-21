@@ -26,7 +26,7 @@ export function WorkView() {
       <main className="chat" aria-label="Gespräch">
         {temporary && (
           <p className="temp-banner" role="status">
-            <EyeSlash size={16} weight="bold" aria-hidden /> Temporärer Chat – wird nicht gespeichert und ist beim Verlassen weg. Das Gedächtnis bleibt unberührt.
+            <EyeSlash size={16} aria-hidden /> Temporärer Chat – wird nicht gespeichert und ist beim Verlassen weg. Das Gedächtnis bleibt unberührt.
           </p>
         )}
         <header className="chat-head">
@@ -34,11 +34,11 @@ export function WorkView() {
           <div className="chat-head-tools">
             <AssistantPicker />
             <button type="button" className={`quiet-btn${temporary ? ' is-on' : ''}`} aria-pressed={temporary} onClick={() => void app.setTemporary(!temporary)} title="Temporärer Chat: nicht speichern">
-              <EyeSlash size={16} weight="bold" aria-hidden /> Temporär
+              <EyeSlash size={16} aria-hidden /> Temporär
             </button>
           {!sideOpen && (
             <button type="button" className="quiet-btn" onClick={() => app.setSide({ open: true })} aria-label="Seitenbereich öffnen">
-              <SidebarSimple size={18} weight="bold" aria-hidden mirrored /> Aufgaben und Vorschau
+              <SidebarSimple size={18} aria-hidden mirrored /> Aufgaben und Vorschau
             </button>
           )}
           </div>
@@ -102,7 +102,7 @@ function EmptyChat() {
       <div className="conversation">
         <div className="conversation-inner empty-chat">
           <span className="assistant-icon is-large">
-            <AssistantIcon name={assistant.icon} size={36} weight="duotone" />
+            <AssistantIcon name={assistant.icon} size={28} />
           </span>
           <h2 className="empty-title">{assistant.name}</h2>
           {assistant.description && <p className="quiet">{assistant.description}</p>}
@@ -134,7 +134,7 @@ function EmptyChat() {
             <p className="quiet">Ohne Ordner kann ich nur chatten. Für die Arbeit an Dateien gib einen Ordner frei.</p>
             <p>
               <button type="button" className="btn" onClick={() => void app.pickFolder()}>
-                <FolderOpen size={18} weight="bold" aria-hidden /> {fsSupported ? 'Ordner freigeben' : 'Ordner hochladen'}
+                <FolderOpen size={18} aria-hidden /> {fsSupported ? 'Ordner freigeben' : 'Ordner hochladen'}
               </button>
             </p>
           </>
@@ -144,7 +144,7 @@ function EmptyChat() {
             {EXAMPLES.slice(0, 4).map(({ icon: Icon, text }) => (
               <li key={text}>
                 <button type="button" className="example" onClick={() => app.insertIntoComposer(text)}>
-                  <Icon size={26} weight="duotone" aria-hidden className="example-icon" />
+                  <Icon size={22} aria-hidden className="example-icon" />
                   <span>{text}</span>
                 </button>
               </li>

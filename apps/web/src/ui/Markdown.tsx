@@ -129,32 +129,35 @@ function MdPart({ text, cite }: { text: string; cite?: CiteResolver }) {
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null;
 let mermaidSeq = 0;
 
-function cssVar(name: string, fallback: string): string {
-  if (typeof document === 'undefined') return fallback;
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-}
+// Kreide-Graustufen als feste Werte: Mermaid kann light-dark() aus den Tokens nicht lesen.
+const KREIDE = {
+  light: { bg: '#FBFAF8', wash1: '#F2F1EE', wash2: '#EBEAE7', line: '#E3E2DD', line2: '#8F8E88', ink: '#151513', ink2: '#5F5E58' },
+  dark: { bg: '#0C0C0B', wash1: '#191918', wash2: '#212120', line: '#2A2A28', line2: '#5E5E58', ink: '#EDECE8', ink2: '#A09F98' },
+};
 
 async function loadMermaid() {
   mermaidLoader ??= import('mermaid').then((m) => m.default);
   const mermaid = await mermaidLoader;
   const dark = document.documentElement.dataset.theme === 'dark';
+  const k = dark ? KREIDE.dark : KREIDE.light;
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
     theme: 'base',
-    fontFamily: "'Atkinson Hyperlegible Next Variable', system-ui, sans-serif",
+    fontFamily: "'Hanken Grotesk', system-ui, sans-serif",
     themeVariables: {
       darkMode: dark,
-      background: cssVar('--blatt', '#ffffff'),
-      primaryColor: cssVar('--papier-2', '#ece8e0'),
-      primaryTextColor: cssVar('--tinte', '#1b1a17'),
-      primaryBorderColor: cssVar('--tinte-3', '#8a867c'),
-      secondaryColor: cssVar('--koenigsblau-hell', '#e3e7ff'),
-      tertiaryColor: cssVar('--papier', '#f6f4ef'),
-      lineColor: cssVar('--tinte-2', '#55524a'),
-      textColor: cssVar('--tinte', '#1b1a17'),
-      noteBkgColor: cssVar('--warnung-bg', '#fff1d6'),
-      noteTextColor: cssVar('--tinte', '#1b1a17'),
+      background: k.wash1,
+      primaryColor: k.wash2,
+      primaryTextColor: k.ink,
+      primaryBorderColor: k.line2,
+      secondaryColor: k.wash1,
+      tertiaryColor: k.bg,
+      lineColor: k.ink2,
+      textColor: k.ink,
+      noteBkgColor: k.wash2,
+      noteTextColor: k.ink,
+      noteBorderColor: k.line2,
       fontSize: '15px',
     },
   });

@@ -64,7 +64,7 @@ export function MenuSelect<T extends string>({
         onClick={() => setOpen(!open)}
       >
         {children ?? current?.label ?? value}
-        <CaretDown size={12} weight="bold" aria-hidden />
+        <CaretDown size={12} aria-hidden />
       </button>
       {open && (
         <ul
@@ -104,7 +104,7 @@ export function MenuSelect<T extends string>({
               }}
             >
               <span className="menu-check" aria-hidden>
-                {o.value === value ? <Check size={14} weight="bold" /> : null}
+                {o.value === value ? <Check size={14} /> : null}
               </span>
               <span>
                 <span className="menu-label">{o.label}</span>

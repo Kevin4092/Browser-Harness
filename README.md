@@ -5,7 +5,7 @@ geben einen Ordner auf ihrem Rechner frei und arbeiten mit dem firmeneigenen Mod
 (geplant: Qwen 4) an ihren Dateien — **ohne Installation**. Dazu kommen geteilte
 Wissenssammlungen und ein Office-Add-in für Word, Excel, PowerPoint und Outlook.
 
-Konzept: [PLAN.md](PLAN.md) · Gestaltung: [DESIGN.md](DESIGN.md) · Betrieb: [deploy/BETRIEB.md](deploy/BETRIEB.md) ·
+Konzept: [PLAN.md](PLAN.md) · Gestaltung: [DESIGN.md](DESIGN.md) (Designschema Kreide) · Betrieb: [deploy/BETRIEB.md](deploy/BETRIEB.md) ·
 Abgleich mit Claude Code: [docs/ABGLEICH-CLAUDE-CODE.md](docs/ABGLEICH-CLAUDE-CODE.md)
 
 ## Schnellstart (Entwicklung, ohne GPU)

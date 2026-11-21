@@ -1,3 +1,5 @@
+import '../../../packages/kreide/css/fonts.css';
+import '../../../packages/kreide/css/tokens.css';
 /// <reference types="office-js" />
 // Wird nach der Anmeldung im Dialog geladen: meldet dem Aufgabenbereich „fertig“.
 import './styles.css';

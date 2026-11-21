@@ -60,11 +60,11 @@ export function Composer({
         />
         {running ? (
           <button className="send" onClick={onStop} aria-label="Abbrechen" title="Abbrechen">
-            <Stop size={18} weight="fill" />
+            <Stop size={18} />
           </button>
         ) : (
           <button className="send" onClick={send} disabled={!text.trim() || disabled} aria-label="Senden" title="Senden (Enter)">
-            <PaperPlaneRight size={18} weight="fill" />
+            <PaperPlaneRight size={18} />
           </button>
         )}
       </div>

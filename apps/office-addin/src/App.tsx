@@ -161,14 +161,14 @@ export function App() {
   const header = (
     <header className="head">
       <span className="head-icon">
-        <Icon size={28} weight="duotone" />
+        <Icon size={22} />
       </span>
       <div className="head-text">
         <div className="head-title" title={docName}>{docName || HOST_LABELS[host.kind]}</div>
         <div className="head-sub">{SUBTITLE[host.kind]}</div>
       </div>
       <button className="icon-btn" onClick={newSession} title="Neue Sitzung" aria-label="Neue Sitzung" disabled={!agent}>
-        <ArrowCounterClockwise size={20} weight="bold" />
+        <ArrowCounterClockwise size={20} />
       </button>
     </header>
   );

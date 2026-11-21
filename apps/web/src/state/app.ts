@@ -427,7 +427,7 @@ export class AppController {
     const t = this.state.settings.theme;
     const dark = t === 'dark' || (t === 'system' && !!this.mediaQuery?.matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1A1917' : '#F6F4EF');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0C0C0B' : '#FBFAF8');
   }
 
   go(view: View): void {

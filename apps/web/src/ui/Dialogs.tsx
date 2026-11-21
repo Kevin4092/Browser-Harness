@@ -314,7 +314,7 @@ function UploadDialog({ onClose }: { onClose(): void }) {
       </p>
       <p>Du kannst trotzdem arbeiten: Lade den Ordner hoch. Ich arbeite dann mit einer Kopie im Browser; geänderte Dateien lädst du anschließend herunter. Deine Originale bleiben unverändert.</p>
       <label className="btn btn-primary upload-btn">
-        <FolderOpen size={18} weight="bold" aria-hidden />
+        <FolderOpen size={18} aria-hidden />
         {busy ? 'Wird geladen …' : 'Ordner auswählen'}
         <input
           type="file"

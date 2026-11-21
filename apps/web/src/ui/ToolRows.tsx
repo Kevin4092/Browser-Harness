@@ -22,7 +22,7 @@ function ReadBundle({ entries }: { entries: ToolEntry[] }) {
   return (
     <div className="tool">
       <button type="button" className="tool-line" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <FileText weight="bold" size={18} className="tool-icon" aria-hidden />
+        <FileText size={18} className="tool-icon" aria-hidden />
         <span className="tool-text">
           Hat <strong>{entries.length} Dateien</strong> gelesen
         </span>
@@ -68,7 +68,7 @@ export function ToolLine({ entry }: { entry: ToolEntry }) {
         disabled={!expandable && !sub}
         onClick={() => (sub ? setSubOpen(!showSub) : setOpen(!open))}
       >
-        <Icon weight="bold" size={18} className="tool-icon" aria-hidden />
+        <Icon size={18} className="tool-icon" aria-hidden />
         <span className="tool-text">
           {d.verb}
           {d.object ? (
@@ -83,7 +83,7 @@ export function ToolLine({ entry }: { entry: ToolEntry }) {
         {denied && <span className="tool-flag">abgelehnt</span>}
         {failed && <span className="tool-flag is-error">nicht geklappt</span>}
         <span className="tool-time">{r ? formatDuration(r.durationMs) : ''}</span>
-        {(expandable || sub) && (showSub || open ? <CaretDown size={14} weight="bold" className="tool-caret" aria-hidden /> : <CaretRight size={14} weight="bold" className="tool-caret" aria-hidden />)}
+        {(expandable || sub) && (showSub || open ? <CaretDown size={14} className="tool-caret" aria-hidden /> : <CaretRight size={14} className="tool-caret" aria-hidden />)}
       </button>
       {sub && showSub && (
         <div className="subagent" aria-label={`Unteragent: ${sub.description}`}>

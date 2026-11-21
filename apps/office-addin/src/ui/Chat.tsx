@@ -40,7 +40,7 @@ export function ToolLine({ item }: { item: ToolItem }) {
   return (
     <div className={`tool ${item.status}`}>
       <button className="tool-line" aria-expanded={open} onClick={() => setOpen(!open)} disabled={item.status === 'running'}>
-        <span className="tool-icon">{item.status === 'running' ? <Icon size={18} weight="bold" className="pulse" /> : <Icon size={18} weight="bold" />}</span>
+        <span className="tool-icon">{item.status === 'running' ? <Icon size={18} className="pulse" /> : <Icon size={18} />}</span>
         <span className="tool-text">
           {verb}
           {object && (
@@ -53,7 +53,7 @@ export function ToolLine({ item }: { item: ToolItem }) {
           {failed && <span className="tool-flag err"> · fehlgeschlagen</span>}
         </span>
         <span className="tool-time">{formatDuration(item.durationMs)}</span>
-        {item.status !== 'running' && <CaretRight size={12} weight="bold" className={`tool-caret ${open ? 'open' : ''}`} />}
+        {item.status !== 'running' && <CaretRight size={12} className={`tool-caret ${open ? 'open' : ''}`} />}
       </button>
       {open && <ToolDetails item={item} />}
     </div>
@@ -68,13 +68,13 @@ function ReadGroup({ items }: { items: ToolItem[] }) {
     <div className="tool ok">
       <button className="tool-line" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="tool-icon">
-          <Icon size={18} weight="bold" />
+          <Icon size={18} />
         </span>
         <span className="tool-text">
           Hat <strong>{items.length} Stellen</strong> gelesen
         </span>
         <span className="tool-time">{formatDuration(total)}</span>
-        <CaretRight size={12} weight="bold" className={`tool-caret ${open ? 'open' : ''}`} />
+        <CaretRight size={12} className={`tool-caret ${open ? 'open' : ''}`} />
       </button>
       {open && items.map((i) => <ToolLine key={i.id} item={i} />)}
     </div>
@@ -124,7 +124,7 @@ export function Chat({ items, running, status, empty, onLogin }: { items: ChatIt
       })}
       {running && (!last || last.type === 'user' || (last.type === 'tool' && last.status !== 'running')) && (
         <div className="thinking">
-          <CircleNotch size={16} weight="bold" className="spin" />
+          <CircleNotch size={16} className="spin" />
           <span>{status || 'Denkt nach …'}</span>
         </div>
       )}

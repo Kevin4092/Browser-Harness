@@ -248,7 +248,7 @@ function AskPrompt({ request }: { request: Extract<PendingRequest, { type: 'ask'
                   onClick={() => toggle(qi, o.label, q.multiSelect)}
                 >
                   <span className={`choice-mark${q.multiSelect ? ' is-box' : ''}`} aria-hidden>
-                    {on ? <Check size={12} weight="bold" /> : null}
+                    {on ? <Check size={12} /> : null}
                   </span>
                   <span>
                     <span className="choice-label">{o.label}</span>
@@ -269,7 +269,7 @@ function AskPrompt({ request }: { request: Extract<PendingRequest, { type: 'ask'
                 }}
               >
                 <span className={`choice-mark${q.multiSelect ? ' is-box' : ''}`} aria-hidden>
-                  {otherOn[qi] ? <Check size={12} weight="bold" /> : null}
+                  {otherOn[qi] ? <Check size={12} /> : null}
                 </span>
                 <span className="choice-label">Andere Antwort</span>
               </button>

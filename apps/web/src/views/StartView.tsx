@@ -73,7 +73,7 @@ export function StartView() {
 
         <div className="start-actions">
           <button type="button" className="btn btn-primary btn-large" onClick={() => void app.pickFolder()}>
-            <FolderOpen size={22} weight="bold" aria-hidden />
+            <FolderOpen size={22} aria-hidden />
             {fsSupported ? 'Ordner freigeben' : 'Ordner hochladen'}
           </button>
           <button type="button" className="btn btn-quiet btn-large" onClick={() => app.chatWithoutFolder()}>
@@ -87,7 +87,7 @@ export function StartView() {
               app.go('work');
             }}
           >
-            <EyeSlash size={20} weight="bold" aria-hidden /> Temporärer Chat
+            <EyeSlash size={20} aria-hidden /> Temporärer Chat
           </button>
         </div>
 
@@ -101,7 +101,7 @@ export function StartView() {
                 <li key={a.id}>
                   <button type="button" className="example" onClick={() => void app.startWithAssistant(a.id)}>
                     <span className="example-icon">
-                      <AssistantIcon name={a.icon} size={34} weight="duotone" />
+                      <AssistantIcon name={a.icon} size={24} />
                     </span>
                     <strong>{a.name}</strong>
                     <span className="quiet small">{a.description}</span>
@@ -128,12 +128,12 @@ export function StartView() {
               {recent.slice(0, 6).map((f) => (
                 <li key={f.id}>
                   <button type="button" className="recent-btn" onClick={() => void app.openRecent(f)}>
-                    <FolderOpen size={20} weight="bold" aria-hidden />
+                    <FolderOpen size={20} aria-hidden />
                     <span className="recent-name">{f.name}</span>
                     <span className="recent-time">{relativeTime(f.lastUsed)}</span>
                   </button>
                   <button type="button" className="icon-btn row-action" aria-label={`${f.name} aus der Liste entfernen`} title="Aus der Liste entfernen" onClick={() => void app.forgetRecent(f.id)}>
-                    <X size={14} weight="bold" />
+                    <X size={14} />
                   </button>
                 </li>
               ))}
@@ -167,7 +167,7 @@ export function StartView() {
             {EXAMPLES.map(({ icon: Icon, text }) => (
               <li key={text}>
                 <button type="button" className="example" onClick={() => void runExample(text)}>
-                  <Icon size={34} weight="duotone" aria-hidden className="example-icon" />
+                  <Icon size={24} aria-hidden className="example-icon" />
                   <span>{text}</span>
                 </button>
               </li>

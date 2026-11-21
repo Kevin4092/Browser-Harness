@@ -9,7 +9,7 @@ export function DemoDocument({ host }: { host: OfficeHost; version: number }) {
     const shown = new Set<number>();
     return (
       <div className="demo-doc" aria-label="Simuliertes Dokument">
-        {host.word.tracking !== 'Off' && <p style={{ color: 'var(--einfuegen)' }}>Änderungen werden nachverfolgt.</p>}
+        {host.word.tracking !== 'Off' && <p style={{ color: 'var(--ink)' }}>Änderungen werden nachverfolgt.</p>}
         {snap.paragraphs.map((p) => {
           if (p.tableIndex !== undefined) {
             if (shown.has(p.tableIndex)) return null;
@@ -29,7 +29,7 @@ export function DemoDocument({ host }: { host: OfficeHost; version: number }) {
           return <p key={p.index}>{p.text}</p>;
         })}
         {host.word.comments.map((c, i) => (
-          <p key={i} style={{ color: 'var(--tinte-2)' }}>Kommentar zu „{c.find}“: {c.text}</p>
+          <p key={i} style={{ color: 'var(--ink-2)' }}>Kommentar zu „{c.find}“: {c.text}</p>
         ))}
       </div>
     );

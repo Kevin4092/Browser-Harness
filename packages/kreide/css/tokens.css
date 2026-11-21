@@ -1,0 +1,88 @@
+/* Kreide: Tokens
+   Die eine Quelle für alle Werte. Aus dieser Datei erzeugt werkzeug/erzeugen.py
+   die Fassungen für andere Plattformen (tokens/tokens.json, swift/Kreide.swift).
+   Regeln für die Schreibweise, damit das Werkzeug sie lesen kann:
+   eine Angabe pro Zeile, Farben als light-dark(hell, dunkel), Zweck als Kommentar dahinter. */
+
+:root {
+  color-scheme: light dark;   /* ohne Angabe gilt die Einstellung des Systems */
+
+  /* ---------- Graustufen, von Grund bis Text ---------- */
+  --bg: light-dark(#FBFAF8, #0C0C0B);   /* Grund */
+  --pop: light-dark(#FFFFFF, #1B1B19);   /* Schwebendes: Menü, Dialog, Blatt */
+  --wash-1: light-dark(rgba(21, 21, 19, 0.04), rgba(237, 236, 232, 0.055));   /* Karte, Feld, große Fläche */
+  --wash-2: light-dark(rgba(21, 21, 19, 0.07), rgba(237, 236, 232, 0.09));   /* Zeiger darüber, leiser Button */
+  --wash-3: light-dark(rgba(21, 21, 19, 0.11), rgba(237, 236, 232, 0.14));   /* Auswahl, gedrückt */
+  --line: light-dark(#E3E2DD, #2A2A28);   /* Trennlinie */
+  --line-2: light-dark(#8F8E88, #5E5E58);   /* Umriss von Bedienelementen, 3 zu 1 */
+  --ink-3: light-dark(#706F69, #86857F);   /* Text, dritte Reihe */
+  --ink-2: light-dark(#5F5E58, #A09F98);   /* Text, zweite Reihe */
+  --ink: light-dark(#151513, #EDECE8);   /* Text und gefüllte Flächen */
+
+  /* ---------- Die einzige Farbe: Warnrot ---------- */
+  --danger: light-dark(#C5271C, #FF5F54);   /* Fehler, Löschen, „läuft“ */
+  --on-danger: light-dark(#FFFFFF, #1A0503);   /* Schrift auf Warnrot */
+
+  --backdrop: light-dark(rgba(21, 21, 19, 0.3), rgba(0, 0, 0, 0.6));   /* Schleier hinter Dialog und Blatt */
+  --shadow: 0 16px 48px light-dark(rgba(20, 20, 18, 0.16), rgba(0, 0, 0, 0.6)), 0 2px 8px light-dark(rgba(20, 20, 18, 0.08), rgba(0, 0, 0, 0.4));
+
+  /* ---------- Schrift ---------- */
+  --font: "Hanken Grotesk", system-ui, sans-serif;
+  --fs-13: 0.8125rem;   /* kleinste Größe: Hilfetexte, Spaltenköpfe, Tastenkürzel */
+  --fs-14: 0.875rem;   /* Bedienung: Buttons, Felder, Tabellen, Zeitangaben */
+  --fs-16: 1rem;   /* Fließtext am Desktop */
+  --fs-17: 1.0625rem;   /* Fließtext am Telefon */
+  --fs-18: 1.125rem;   /* Zeilentitel */
+  --fs-22: 1.375rem;   /* Abschnitt */
+  --fs-30: 1.875rem;   /* Titel */
+  --fs-46: 2.875rem;   /* Seitentitel */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-bold: 600;
+
+  /* ---------- Abstände (Viererraster) ---------- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+  --s-16: 64px;
+
+  /* ---------- Rundungen ---------- */
+  --r-xs: 4px;   /* Kästchen, Tasten */
+  --r-s: 6px;   /* Buttons, Felder, Zeilen */
+  --r-m: 10px;   /* Karten, Menüs */
+  --r-l: 14px;   /* große Flächen, Dialoge */
+
+  /* ---------- Höhen der Bedienelemente ---------- */
+  --h-s: 28px;   /* klein */
+  --h-m: 36px;   /* Standard am Desktop */
+  --h-l: 44px;   /* für Finger */
+
+  /* ---------- Bewegung ---------- */
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --t-press: 100ms;   /* Drücken */
+  --t-fast: 150ms;   /* Farbwechsel */
+  --t-pop: 200ms;   /* Menü, Dialog, Schalter */
+}
+
+/* Modus: Ohne Attribut folgt die App dem System. Das ist der Zustand beim ersten Start.
+   Stellt jemand in der App Dunkel oder Hell fest ein, kommt data-mode ans <html>. */
+[data-mode="dark"] { color-scheme: dark; }
+[data-mode="light"] { color-scheme: light; }
+
+/* Warnrot abschalten: data-signal="aus" am <html> oder an einem Bereich macht Fehler,
+   Löschen und „läuft“ wieder grau. Nur für den Vergleich und für Sonderfälle gedacht.
+   data-signal="rot" schaltet es innerhalb eines grauen Bereichs wieder ein. */
+[data-signal="aus"] {
+  --danger: var(--ink);
+  --on-danger: var(--bg);
+}
+[data-signal="rot"] {
+  --danger: light-dark(#C5271C, #FF5F54);
+  --on-danger: light-dark(#FFFFFF, #1A0503);
+}

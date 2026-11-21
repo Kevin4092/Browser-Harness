@@ -35,7 +35,7 @@ export function Dialog({ title, onClose, children, wide, footer }: { title: Reac
         <header className="dialog-head">
           <h2 id="dialog-title">{title}</h2>
           <button type="button" className="icon-btn" aria-label="Schließen" onClick={onClose}>
-            <X size={18} weight="bold" />
+            <X size={18} />
           </button>
         </header>
         <div className="dialog-body">{children}</div>

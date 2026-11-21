@@ -41,7 +41,7 @@ export function Sidebar() {
           Browser Harness
         </button>
         <button type="button" className="icon-btn" title="Neue Sitzung" aria-label="Neue Sitzung" onClick={() => void app.newSession().then(() => app.go(app.state.folders.length ? 'work' : 'start'))}>
-          <PencilSimple size={18} weight="bold" />
+          <PencilSimple size={18} />
         </button>
       </div>
       <div className="sidebar-scroll">
@@ -49,11 +49,11 @@ export function Sidebar() {
         <SessionSection />
       </div>
       <div className="sidebar-nav">
-        <NavButton view="knowledge" current={view} icon={<Books size={18} weight="bold" aria-hidden />} label="Wissen" />
-        <NavButton view="assistants" current={view} icon={<Robot size={18} weight="bold" aria-hidden />} label="Assistenten" />
-        <NavButton view="settings" current={view} icon={<GearSix size={18} weight="bold" aria-hidden />} label="Einstellungen" />
-        {isAdmin && <NavButton view="admin" current={view} icon={<ChartBar size={18} weight="bold" aria-hidden />} label="Verwaltung" />}
-        <NavButton view="help" current={view} icon={<Question size={18} weight="bold" aria-hidden />} label="Hilfe" />
+        <NavButton view="knowledge" current={view} icon={<Books size={18} aria-hidden />} label="Wissen" />
+        <NavButton view="assistants" current={view} icon={<Robot size={18} aria-hidden />} label="Assistenten" />
+        <NavButton view="settings" current={view} icon={<GearSix size={18} aria-hidden />} label="Einstellungen" />
+        {isAdmin && <NavButton view="admin" current={view} icon={<ChartBar size={18} aria-hidden />} label="Verwaltung" />}
+        <NavButton view="help" current={view} icon={<Question size={18} aria-hidden />} label="Hilfe" />
         {user && (
           <p className="sidebar-user">
             {user.name}
@@ -114,11 +114,11 @@ function FolderSection() {
       {folders.length > 1 && <Tree path="" depth={0} mounts={folders} running={running} />}
       <div className="side-row-actions">
         <button type="button" className="quiet-btn" onClick={() => void app.pickFolder()} disabled={running}>
-          <Plus size={14} weight="bold" aria-hidden /> Ordner
+          <Plus size={14} aria-hidden /> Ordner
         </button>
         {hasUpload && (
           <button type="button" className="quiet-btn" onClick={() => void app.downloadChanges()}>
-            <DownloadSimple size={14} weight="bold" aria-hidden /> Änderungen herunterladen
+            <DownloadSimple size={14} aria-hidden /> Änderungen herunterladen
           </button>
         )}
       </div>
@@ -129,12 +129,12 @@ function FolderSection() {
 function FolderRow({ name, id, running }: { name: string; id: string; running: boolean }) {
   return (
     <div className="folder-row">
-      <FolderOpen size={18} weight="bold" aria-hidden />
+      <FolderOpen size={18} aria-hidden />
       <span className="folder-name" title={name}>
         {name}
       </span>
       <button type="button" className="icon-btn row-action" aria-label={`Ordner ${name} schließen`} title="Ordner schließen" disabled={running} onClick={() => void app.unmount(id)}>
-        <X size={14} weight="bold" />
+        <X size={14} />
       </button>
     </div>
   );
@@ -178,8 +178,8 @@ function TreeItem({ entry, depth, mount, running }: { entry: FileStat; depth: nu
           onDoubleClick={() => !isDir && app.insertIntoComposerMention(entry.path)}
           title={entry.path}
         >
-          {isDir ? open ? <CaretDown size={12} weight="bold" className="tree-caret" aria-hidden /> : <CaretRight size={12} weight="bold" className="tree-caret" aria-hidden /> : <span className="tree-caret" />}
-          <Icon size={16} weight="bold" aria-hidden className="tree-icon" />
+          {isDir ? open ? <CaretDown size={12} className="tree-caret" aria-hidden /> : <CaretRight size={12} className="tree-caret" aria-hidden /> : <span className="tree-caret" />}
+          <Icon size={16} aria-hidden className="tree-icon" />
           <span className="tree-name">{entry.name}</span>
           {changed && (
             <span className="changed-dot" title="In dieser Sitzung geändert">
@@ -190,11 +190,11 @@ function TreeItem({ entry, depth, mount, running }: { entry: FileStat; depth: nu
         {!isDir && (
           <span className="row-actions">
             <button type="button" className="icon-btn" title="Im Chat erwähnen" aria-label={`${entry.name} im Chat erwähnen`} onClick={() => app.insertIntoComposerMention(entry.path)}>
-              <At size={14} weight="bold" />
+              <At size={14} />
             </button>
             {knowledgeOk && (
               <button type="button" className="icon-btn" title="Als Wissen übernehmen" aria-label={`${entry.name} als Wissen übernehmen`} onClick={() => void app.openKnowledgeSaveForFile(entry.path)}>
-                <BookmarkSimple size={14} weight="bold" />
+                <BookmarkSimple size={14} />
               </button>
             )}
           </span>
@@ -202,7 +202,7 @@ function TreeItem({ entry, depth, mount, running }: { entry: FileStat; depth: nu
         {mount && (
           <span className="row-actions">
             <button type="button" className="icon-btn" aria-label={`Ordner ${mount.name} schließen`} title="Ordner schließen" disabled={running} onClick={() => void app.unmount(mount.id)}>
-              <X size={14} weight="bold" />
+              <X size={14} />
             </button>
           </span>
         )}
@@ -272,12 +272,12 @@ function SessionSection() {
             if (name?.trim()) void app.saveSessionFolder(name);
           }}
         >
-          <FolderPlus size={16} weight="bold" />
+          <FolderPlus size={16} />
         </button>
       </div>
       {sessions.length > 0 && (
         <label className="side-search">
-          <MagnifyingGlass size={14} weight="bold" aria-hidden />
+          <MagnifyingGlass size={14} aria-hidden />
           <input type="search" placeholder="Sitzungen durchsuchen" aria-label="Sitzungen durchsuchen (auch im Inhalt)" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
       )}
@@ -286,7 +286,7 @@ function SessionSection() {
       {pinned.length > 0 && (
         <>
           <p className="side-subtitle">
-            <PushPin size={12} weight="fill" aria-hidden /> Angeheftet
+            <PushPin size={12} aria-hidden /> Angeheftet
           </p>
           <SessionList list={pinned} />
         </>
@@ -300,8 +300,8 @@ function SessionSection() {
           <div key={f.id} className={`session-folder${dropTarget === f.id ? ' is-drop' : ''}`} {...dropProps(f.id)}>
             <div className="session-folder-head">
               <button type="button" className="session-folder-btn" aria-expanded={open} onClick={() => setCollapsed((c) => ({ ...c, [f.id]: open }))}>
-                {open ? <CaretDown size={12} weight="bold" aria-hidden /> : <CaretRight size={12} weight="bold" aria-hidden />}
-                <Folder size={15} weight="bold" aria-hidden />
+                {open ? <CaretDown size={12} aria-hidden /> : <CaretRight size={12} aria-hidden />}
+                <Folder size={15} aria-hidden />
                 <span className="session-title">{f.name}</span>
                 <span className="session-count">{list.length}</span>
               </button>
@@ -361,7 +361,7 @@ function SessionSection() {
 
       {archivedCount > 0 && (
         <button type="button" className="quiet-btn side-archive" onClick={() => app.go('archive')}>
-          <Archive size={14} weight="bold" aria-hidden /> Archiv ({archivedCount})
+          <Archive size={14} aria-hidden /> Archiv ({archivedCount})
         </button>
       )}
     </section>

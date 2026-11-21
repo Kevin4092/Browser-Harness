@@ -140,7 +140,7 @@ export function SettingsView() {
             ] as [Theme, string, typeof Sun][]
           ).map(([v, label, Icon]) => (
             <button key={v} type="button" role="radio" aria-checked={settings.theme === v} className={settings.theme === v ? 'is-on' : ''} onClick={() => void app.updateSettings({ theme: v })}>
-              <Icon size={18} weight="bold" aria-hidden /> {label}
+              <Icon size={18} aria-hidden /> {label}
             </button>
           ))}
         </div>
@@ -356,7 +356,7 @@ function PersonalSkills() {
         </div>
       ) : (
         <button type="button" className="quiet-btn" onClick={() => setEditing({ index: -1, skill: { name: '', description: '', content: '', source: 'personal' } })}>
-          <Plus size={14} weight="bold" aria-hidden /> Skill anlegen
+          <Plus size={14} aria-hidden /> Skill anlegen
         </button>
       )}
     </section>
@@ -454,7 +454,7 @@ function MemorySection() {
         </form>
       ) : (
         <button type="button" className="quiet-btn" onClick={() => setEdit({ name: '', description: '', content: '' })}>
-          <Plus size={14} weight="bold" aria-hidden /> Eintrag hinzufügen
+          <Plus size={14} aria-hidden /> Eintrag hinzufügen
         </button>
       )}
     </section>
@@ -558,7 +558,7 @@ function PersonalList({ id, title, intro, items, fields, empty, onSave }: { id: 
         </div>
       ) : (
         <button type="button" className="quiet-btn" onClick={() => setEditing({ index: -1, item: { ...empty } })}>
-          <Plus size={14} weight="bold" aria-hidden /> Hinzufügen
+          <Plus size={14} aria-hidden /> Hinzufügen
         </button>
       )}
     </section>

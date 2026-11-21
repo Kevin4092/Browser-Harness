@@ -1,4 +1,4 @@
-/* Seitenbereich: Aufgaben (Things-Stil), Vorschau, Änderungen */
+/* Seitenbereich nach Kreide: Aufgaben, Vorschau, Änderungen */
 
 .todos {
   list-style: none;
@@ -18,32 +18,32 @@
 .todo-box {
   width: 18px;
   height: 18px;
-  border-radius: 50%;
+  border-radius: var(--r-xs);
   flex: none;
   margin-top: 0.1rem;
   display: grid;
   place-items: center;
-  box-shadow: inset 0 0 0 1.5px var(--tinte-3);
-  color: var(--blatt);
+  box-shadow: inset 0 0 0 1.5px var(--line-2);
+  color: var(--bg);
 }
 
 .todo.is-in_progress .todo-box {
-  box-shadow: inset 0 0 0 2px var(--koenigsblau);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
 }
 
 .todo.is-in_progress .todo-text {
-  font-weight: 700;
+  font-weight: 500;
 }
 
 .todo.is-completed .todo-box {
-  background: var(--tinte-3);
+  background: var(--ink-3);
   box-shadow: none;
 }
 
 .todo.is-completed .todo-text {
-  color: var(--leise);
+  color: var(--ink-3);
   text-decoration: line-through;
-  text-decoration-color: var(--tinte-3);
+  text-decoration-color: var(--ink-3);
 }
 
 /* Vorschau */
@@ -52,8 +52,8 @@
 }
 
 .preview-title {
-  font-size: 1.2rem;
-  font-weight: 650;
+  font-size: var(--fs-22);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -71,29 +71,29 @@
 
 .preview-image {
   max-width: 100%;
-  border-radius: 8px;
-  background: var(--blatt);
+  border-radius: var(--r-s);
+  background: var(--pop);
 }
 
 .preview-frame {
   width: 100%;
   height: 60vh;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-s);
   background: #fff;
 }
 
 .preview-doc {
-  background: var(--blatt);
-  border-radius: 8px;
+  background: var(--pop);
+  border-radius: var(--r-s);
   padding: 1rem 1.1rem;
-  font-size: 0.94rem;
+  font-size: var(--fs-14);
   margin-top: 0.5rem;
 }
 
 .preview-doc.is-xlsx table,
 .preview-doc.is-odf table {
-  font-size: 0.86rem;
+  font-size: var(--fs-13);
 }
 
 .preview-doc.is-xlsx th,
@@ -116,14 +116,13 @@
 
 .preview-pdf img {
   width: 100%;
-  border-radius: 4px;
-  box-shadow: 0 1px 2px rgb(27 26 23 / 0.1);
+  border-radius: var(--r-xs);
   background: #fff;
 }
 
 .preview-plain {
   white-space: pre-wrap;
-  font-size: 0.92rem;
+  font-size: var(--fs-14);
 }
 
 .lines {
@@ -131,9 +130,9 @@
   counter-reset: zeile;
   margin: 0.5rem 0 0;
   padding: 0.6rem 0;
-  background: var(--blatt);
-  border-radius: 8px;
-  font-size: 0.88rem;
+  background: var(--pop);
+  border-radius: var(--r-s);
+  font-size: var(--fs-14);
   line-height: 1.55;
   overflow-x: auto;
 }
@@ -150,7 +149,7 @@
   width: 3.2em;
   padding-right: 0.8em;
   text-align: right;
-  color: var(--leise);
+  color: var(--ink-3);
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
@@ -163,7 +162,7 @@
 
 .lines.is-code li span {
   font-family: var(--font-code);
-  font-size: 0.92em;
+  font-size: var(--fs-14);
   white-space: pre;
 }
 
@@ -186,33 +185,33 @@
   text-align: left;
   padding: 0.4rem 0.5rem;
   margin-left: -0.5rem;
-  border-radius: 8px;
+  border-radius: var(--r-s);
 }
 
 .change-btn:hover {
-  background: var(--papier-3);
+  background: var(--wash-2);
 }
 
 .change-name {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-  font-weight: 600;
-  font-size: 0.95rem;
+  font-weight: 500;
+  font-size: var(--fs-14);
 }
 
 .change-kind {
-  font-size: 0.8rem;
-  font-weight: 650;
-  color: var(--tinte-2);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--ink-2);
 }
 
 .change-kind.is-created {
-  color: var(--einfuegen);
+  color: var(--ink);
 }
 
 .change-kind.is-deleted {
-  color: var(--loeschen);
+  color: var(--danger);
 }
 
 .change p {
@@ -252,22 +251,22 @@
 .job-title {
   flex: 1;
   min-width: 0;
-  font-weight: 650;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 .job-status {
-  font-size: 0.8rem;
-  font-weight: 650;
-  color: var(--tinte-2);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--ink-2);
 }
 
 .job.is-running .job-status {
-  color: var(--koenigsblau);
+  color: var(--danger);
 }
 
 .job.is-failed .job-status {
-  color: var(--loeschen);
+  color: var(--danger);
 }
 
 .job p {
@@ -275,16 +274,17 @@
 }
 
 .job-tail {
-  font-size: 0.78rem;
+  font-size: var(--fs-13);
   max-height: 160px;
   white-space: pre-wrap;
-  background: var(--blatt);
+  background: var(--bg);
 }
 
 .lines li.is-target {
-  background: var(--koenigsblau-hell);
+  background: var(--wash-2);
 }
 
 .preview-pdf figure.is-target img {
-  box-shadow: 0 0 0 3px var(--koenigsblau);
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }

@@ -16,11 +16,11 @@ export function Announcements() {
         const canDismiss = a.level !== 'wichtig' && a.dismissible !== false;
         return (
           <div key={a.id} className={`announcement is-${a.level}`} role={a.level === 'info' ? 'status' : 'alert'}>
-            <Icon size={18} weight="bold" aria-hidden />
+            <Icon size={18} aria-hidden />
             <p>{a.text}</p>
             {canDismiss && (
               <button type="button" className="icon-btn" aria-label="Ankündigung ausblenden" onClick={() => app.dismissAnnouncement(a.id)}>
-                <X size={14} weight="bold" />
+                <X size={14} />
               </button>
             )}
           </div>

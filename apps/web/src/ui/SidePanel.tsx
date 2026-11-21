@@ -44,7 +44,7 @@ export function SidePanel() {
           ))}
         </div>
         <button type="button" className="icon-btn" aria-label="Seitenbereich schließen" onClick={() => app.setSide({ open: false })}>
-          <X size={16} weight="bold" />
+          <X size={16} />
         </button>
       </div>
       <div className="sidepanel-body" role="tabpanel" id={`panel-${side.tab}`} aria-labelledby={`tab-${side.tab}`}>
@@ -111,7 +111,7 @@ function Todos() {
       {todos.map((t, i) => (
         <li key={i} className={`todo is-${t.status}`}>
           <span className="todo-box" aria-hidden>
-            {t.status === 'completed' ? <Check size={11} weight="bold" /> : null}
+            {t.status === 'completed' ? <Check size={11} /> : null}
           </span>
           <span className="todo-text">
             {t.status === 'in_progress' ? t.activeForm || t.content : t.content}
@@ -159,15 +159,15 @@ function Preview() {
         </p>
         <div className="preview-actions">
           <button type="button" className="quiet-btn" onClick={() => app.insertIntoComposerMention(path)}>
-            <At size={14} weight="bold" aria-hidden /> Erwähnen
+            <At size={14} aria-hidden /> Erwähnen
           </button>
           {knowledgeOk && (
             <button type="button" className="quiet-btn" onClick={() => void app.openKnowledgeSaveForFile(path)}>
-              <BookmarkSimple size={14} weight="bold" aria-hidden /> Als Wissen
+              <BookmarkSimple size={14} aria-hidden /> Als Wissen
             </button>
           )}
           <button type="button" className="quiet-btn" onClick={() => void app.downloadFile(path)}>
-            <DownloadSimple size={14} weight="bold" aria-hidden /> Herunterladen
+            <DownloadSimple size={14} aria-hidden /> Herunterladen
           </button>
         </div>
       </header>

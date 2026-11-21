@@ -23,7 +23,7 @@ export function ArchiveView() {
             <span className="quiet small">{relativeTime(m.updated)}</span>
             <span className="row-actions is-visible">
               <button type="button" className="quiet-btn" onClick={() => void app.updateSessionMeta(m.id, { archived: false })}>
-                <ArrowCounterClockwise size={14} weight="bold" aria-hidden /> Wiederherstellen
+                <ArrowCounterClockwise size={14} aria-hidden /> Wiederherstellen
               </button>
               <button
                 type="button"
@@ -32,7 +32,7 @@ export function ArchiveView() {
                   if (confirm(`Sitzung „${m.title}“ endgültig löschen?`)) void app.deleteSession(m.id);
                 }}
               >
-                <Trash size={14} weight="bold" aria-hidden /> Löschen
+                <Trash size={14} aria-hidden /> Löschen
               </button>
             </span>
           </li>

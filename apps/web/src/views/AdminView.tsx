@@ -243,12 +243,12 @@ function ConfigEditor() {
                 <input aria-label="Abteilung" value={d.name} placeholder="Abteilung, z. B. Buchhaltung" onChange={(e) => setDepartments(departments.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
                 <textarea aria-label={`Anweisungen für ${d.name || 'die Abteilung'}`} rows={3} value={d.text} onChange={(e) => setDepartments(departments.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)))} />
                 <button type="button" className="quiet-btn" onClick={() => setDepartments(departments.filter((_, k) => k !== i))}>
-                  <Trash size={14} weight="bold" aria-hidden /> Entfernen
+                  <Trash size={14} aria-hidden /> Entfernen
                 </button>
               </div>
             ))}
             <button type="button" className="quiet-btn" onClick={() => setDepartments([...departments, { name: '', text: '' }])}>
-              <Plus size={14} weight="bold" aria-hidden /> Abteilung hinzufügen
+              <Plus size={14} aria-hidden /> Abteilung hinzufügen
             </button>
           </div>
 
@@ -284,12 +284,12 @@ function ConfigEditor() {
                 </span>
                 <input aria-label="Begründung" value={p.reason ?? ''} placeholder="Begründung (wird angezeigt)" onChange={(e) => setPolicies(policies.map((x, k) => (k === i ? { ...x, reason: e.target.value || undefined } : x)))} />
                 <button type="button" className="icon-btn" aria-label="Regel entfernen" onClick={() => setPolicies(policies.filter((_, k) => k !== i))}>
-                  <Trash size={16} weight="bold" />
+                  <Trash size={16} />
                 </button>
               </div>
             ))}
             <button type="button" className="quiet-btn" onClick={() => setPolicies([...policies, { pattern: '', action: 'ask' }])}>
-              <Plus size={14} weight="bold" aria-hidden /> Regel hinzufügen
+              <Plus size={14} aria-hidden /> Regel hinzufügen
             </button>
           </div>
 
@@ -342,13 +342,13 @@ function AnnouncementEditor() {
               <span>wegklickbar</span>
             </label>
             <button type="button" className="quiet-btn" onClick={() => setList(list.filter((_, k) => k !== i))}>
-              <Trash size={14} weight="bold" aria-hidden /> Entfernen
+              <Trash size={14} aria-hidden /> Entfernen
             </button>
           </div>
         </div>
       ))}
       <button type="button" className="quiet-btn" onClick={() => setList([...list, { id: `a_${Date.now().toString(36)}`, text: '', level: 'info', dismissible: true }])}>
-        <Plus size={14} weight="bold" aria-hidden /> Ankündigung hinzufügen
+        <Plus size={14} aria-hidden /> Ankündigung hinzufügen
       </button>
       <div className="kb-actions">
         <button

@@ -116,14 +116,14 @@ function Item({ item, knowledgeOk, running }: { item: ConvItem; knowledgeOk: boo
       if (item.notice.tone === 'hook')
         return (
           <p className="hook-line">
-            <Lightning size={14} weight="bold" aria-hidden /> {item.notice.text}
+            <Lightning size={14} aria-hidden /> {item.notice.text}
           </p>
         );
       return (
         <div className={`notice is-${item.notice.tone}`} role={item.notice.tone === 'error' ? 'alert' : undefined}>
           {item.notice.markdown ? <Markdown text={item.notice.text} /> : <p>{item.notice.text}</p>}
           <button type="button" className="icon-btn" aria-label="Hinweis schließen" onClick={() => app.dismissNotice(item.notice.id)}>
-            <X size={14} weight="bold" />
+            <X size={14} />
           </button>
         </div>
       );
@@ -179,7 +179,7 @@ function UserMessage({ item, running }: { item: Extract<ConvItem, { kind: 'user'
     <div className={`msg-user${steered ? ' is-steered' : ''}`}>
       {steered && (
         <span className="steer-label">
-          <ArrowBendDownRight size={13} weight="bold" aria-hidden /> eingesteuert
+          <ArrowBendDownRight size={13} aria-hidden /> eingesteuert
         </span>
       )}
       <div className="bubble">
@@ -196,13 +196,13 @@ function UserMessage({ item, running }: { item: Extract<ConvItem, { kind: 'user'
         <div className="msg-versions">
             <span className="versions" role="group" aria-label={`Version ${version.current} von ${version.total}`}>
               <button type="button" className="icon-btn" aria-label="Vorige Version" disabled={running || version.current <= 1} onClick={() => void app.switchVersion(turn, version.current - 1)}>
-                <CaretLeft size={14} weight="bold" />
+                <CaretLeft size={14} />
               </button>
               <span className="version-count">
                 {version.current}/{version.total}
               </span>
               <button type="button" className="icon-btn" aria-label="Nächste Version" disabled={running || version.current >= version.total} onClick={() => void app.switchVersion(turn, version.current + 1)}>
-                <CaretRight size={14} weight="bold" />
+                <CaretRight size={14} />
               </button>
             </span>
         </div>
@@ -218,13 +218,13 @@ function UserMessage({ item, running }: { item: Extract<ConvItem, { kind: 'user'
               setEditing(true);
             }}
           >
-            <PencilSimple size={14} weight="bold" aria-hidden /> Bearbeiten
+            <PencilSimple size={14} aria-hidden /> Bearbeiten
           </button>
           <button type="button" className="quiet-btn" disabled={running} onClick={() => app.openDialog({ type: 'rewind', turn, text })}>
-            <ArrowCounterClockwise size={14} weight="bold" aria-hidden /> Hierhin zurück
+            <ArrowCounterClockwise size={14} aria-hidden /> Hierhin zurück
           </button>
           <button type="button" className="quiet-btn" disabled={running} onClick={() => void app.fork(turn, text)}>
-            <GitBranch size={14} weight="bold" aria-hidden /> Ab hier abzweigen
+            <GitBranch size={14} aria-hidden /> Ab hier abzweigen
           </button>
         </div>
       )}
@@ -310,21 +310,21 @@ function AssistantMessage({ item, knowledgeOk, running }: { item: Extract<ConvIt
               });
             }}
           >
-            <Copy size={14} weight="bold" aria-hidden /> {copied ? 'Kopiert' : 'Kopieren'}
+            <Copy size={14} aria-hidden /> {copied ? 'Kopiert' : 'Kopieren'}
           </button>
           {lastOfTurn && turn !== undefined && (
             <button type="button" className="quiet-btn" disabled={running} onClick={() => void app.regenerate(turn)}>
-              <ArrowsClockwise size={14} weight="bold" aria-hidden /> Neu erzeugen
+              <ArrowsClockwise size={14} aria-hidden /> Neu erzeugen
             </button>
           )}
           {speechMode && (
             <button type="button" className="quiet-btn" aria-pressed={speaking} onClick={() => (speaking ? stopSpeaking() : void speak(key, text, speechMode))}>
-              {speaking ? <StopCircle size={14} weight="bold" aria-hidden /> : <SpeakerHigh size={14} weight="bold" aria-hidden />} {speaking ? 'Vorlesen stoppen' : 'Vorlesen'}
+              {speaking ? <StopCircle size={14} aria-hidden /> : <SpeakerHigh size={14} aria-hidden />} {speaking ? 'Vorlesen stoppen' : 'Vorlesen'}
             </button>
           )}
           {knowledgeOk && (
             <button type="button" className="quiet-btn" onClick={() => app.openKnowledgeSaveForText(text)}>
-              <BookmarkSimple size={14} weight="bold" aria-hidden /> Als Wissen speichern
+              <BookmarkSimple size={14} aria-hidden /> Als Wissen speichern
             </button>
           )}
         </div>
@@ -335,5 +335,5 @@ function AssistantMessage({ item, knowledgeOk, running }: { item: Extract<ConvIt
 
 function SourceIcon({ kind }: { kind: SourceRef['kind'] }) {
   const Icon = kind === 'file' ? FileText : kind === 'knowledge' ? Books : kind === 'web' ? Globe : Plug;
-  return <Icon size={13} weight="bold" aria-hidden />;
+  return <Icon size={13} aria-hidden />;
 }

@@ -37,7 +37,7 @@ export function ActionMenu({ label, items }: { label: string; items: ActionEntry
   return (
     <span className="action-menu" ref={root}>
       <button type="button" className="icon-btn" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <DotsThree size={16} weight="bold" />
+        <DotsThree size={16} />
       </button>
       {open && (
         <div

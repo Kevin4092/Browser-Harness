@@ -1,5 +1,5 @@
 import type { PermissionDecision, PermissionRequest, Question, TodoItem } from '@bh/agent-core';
-import { CaretDown, CaretRight, Check, Circle, CheckCircle } from '@phosphor-icons/react';
+import { CaretDown, CaretRight } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { HostKind } from '../office/host.js';
 import { PreviewView } from './Preview.js';
@@ -88,7 +88,7 @@ export function QuestionPanel({ questions, onAnswer }: { questions: Question[]; 
               const on = answers[qi]!.includes(o.label);
               return (
                 <button key={o.label} className={`opt ${on ? 'on' : ''}`} role={q.multiSelect ? 'checkbox' : 'radio'} aria-checked={on} onClick={() => toggle(qi, o.label, !!q.multiSelect)}>
-                  <span className="opt-mark">{on ? <CheckCircle weight="fill" size={20} /> : <Circle size={20} />}</span>
+                  <span className={`opt-mark ${q.multiSelect ? 'is-check' : 'is-radio'}`} aria-hidden />
                   <span>
                     <strong>{o.label}</strong>
                     {o.description && <small>{o.description}</small>}
@@ -117,7 +117,7 @@ export function TodoPanel({ todos }: { todos: TodoItem[] }) {
   return (
     <section className="todos" aria-label="Aufgaben">
       <button className="todos-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? <CaretDown size={14} weight="bold" /> : <CaretRight size={14} weight="bold" />}
+        {open ? <CaretDown size={14} /> : <CaretRight size={14} />}
         <span className="todos-active">{active ? (active.activeForm ?? active.content) : done === todos.length ? 'Alles erledigt' : 'Aufgaben'}</span>
         <span className="todos-count">
           {done} von {todos.length}
@@ -127,7 +127,7 @@ export function TodoPanel({ todos }: { todos: TodoItem[] }) {
         <ul>
           {todos.map((t, i) => (
             <li key={i} className={t.status}>
-              <span className="todo-mark">{t.status === 'completed' ? <Check size={11} weight="bold" /> : null}</span>
+              <span className="todo-mark" aria-hidden />
               <span>{t.status === 'in_progress' ? (t.activeForm ?? t.content) : t.content}</span>
             </li>
           ))}

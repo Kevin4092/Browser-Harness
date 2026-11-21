@@ -296,7 +296,7 @@ export function Composer() {
         <ul className="outbox" aria-label="Eingesteuerte Nachrichten" aria-live="polite">
           {steering.map((m, i) => (
             <li key={i}>
-              <ArrowBendDownRight size={14} weight="bold" aria-hidden />
+              <ArrowBendDownRight size={14} aria-hidden />
               <span className="quiet">Fließt beim nächsten Schritt ein:</span> {m}
             </li>
           ))}
@@ -308,7 +308,7 @@ export function Composer() {
             <li key={i}>
               <span className="quiet">Wird gesendet, sobald ich fertig bin:</span> {m.display ?? outboxText(m.input)}
               <button type="button" className="icon-btn" aria-label="Wartende Nachricht entfernen" onClick={() => app.removeFromOutbox(i)}>
-                <X size={14} weight="bold" />
+                <X size={14} />
               </button>
             </li>
           ))}
@@ -351,7 +351,7 @@ export function Composer() {
               <div key={i} className="attachment">
                 <img src={src} alt={`Bild ${i + 1}`} />
                 <button type="button" className="icon-btn" aria-label={`Bild ${i + 1} entfernen`} onClick={() => setImages((l) => l.filter((_, k) => k !== i))}>
-                  <X size={12} weight="bold" />
+                  <X size={12} />
                 </button>
               </div>
             ))}
@@ -389,7 +389,7 @@ export function Composer() {
                   });
                 }}
               >
-                <At size={16} weight="bold" aria-hidden /> Datei
+                <At size={16} aria-hidden /> Datei
               </button>
             )}
             {stt && (
@@ -405,7 +405,7 @@ export function Composer() {
             />
           )}
             <button type="button" className="quiet-btn" onClick={() => fileInput.current?.click()}>
-              <ImageIcon size={16} weight="bold" aria-hidden /> Bild
+              <ImageIcon size={16} aria-hidden /> Bild
             </button>
             <input
               ref={fileInput}
@@ -421,18 +421,18 @@ export function Composer() {
           </div>
           {text.trim().startsWith('#') && !text.trim().startsWith('##') ? (
             <span className="composer-hint">
-              <Notebook size={14} weight="bold" aria-hidden /> Wird als Notiz ins Gedächtnis übernommen
+              <Notebook size={14} aria-hidden /> Wird als Notiz ins Gedächtnis übernommen
             </span>
           ) : running && text.trim() ? (
             <span className="composer-hint">Enter: einsteuern · Strg+Enter: nach Abschluss senden</span>
           ) : null}
           {running && !text.trim() && !images.length ? (
             <button type="button" className="send-btn is-stop" onClick={() => app.abort()} aria-label="Abbrechen (Esc)" title="Abbrechen (Esc)">
-              <Stop size={18} weight="fill" />
+              <Stop size={18} />
             </button>
           ) : (
             <button type="button" className="send-btn" onClick={() => submit()} disabled={!text.trim() && !images.length} aria-label={running ? 'Einsteuern (Enter)' : 'Senden (Enter)'} title={running ? 'Einsteuern (Enter)' : 'Senden (Enter)'}>
-              <ArrowUp size={18} weight="bold" />
+              <ArrowUp size={18} />
             </button>
           )}
         </div>
@@ -513,7 +513,7 @@ function MicButton({ onText }: { onText(text: string): void }) {
     return (
       <span className="mic-recording" role="status">
         <button type="button" className="quiet-btn is-recording" onClick={() => void finish()} aria-label="Aufnahme beenden und umwandeln">
-          <Microphone size={16} weight="fill" aria-hidden /> Fertig
+          <Microphone size={16} aria-hidden /> Fertig
         </button>
         <span className="mic-level" aria-hidden>
           <span style={{ transform: `scaleX(${Math.max(0.04, level)})` }} />
@@ -541,7 +541,7 @@ function MicButton({ onText }: { onText(text: string): void }) {
       aria-label="Spracheingabe"
       title="Spracheingabe"
     >
-      <Microphone size={16} weight="bold" aria-hidden /> {state === 'working' ? 'Wird umgewandelt …' : 'Sprechen'}
+      <Microphone size={16} aria-hidden /> {state === 'working' ? 'Wird umgewandelt …' : 'Sprechen'}
     </button>
   );
 }

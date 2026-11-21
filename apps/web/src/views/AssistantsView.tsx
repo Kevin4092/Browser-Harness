@@ -48,7 +48,7 @@ export function AssistantsView() {
       </p>
       <div className="kb-actions">
         <button type="button" className="btn btn-primary" onClick={() => setDraft({ ...EMPTY })}>
-          <Plus size={16} weight="bold" aria-hidden /> Assistent anlegen
+          <Plus size={16} aria-hidden /> Assistent anlegen
         </button>
       </div>
       {!assistants.length && <p className="quiet">Noch keine Assistenten.</p>}
@@ -59,7 +59,7 @@ export function AssistantsView() {
             {list.map((a) => (
               <li key={a.id} className="assistant-card">
                 <span className="assistant-icon">
-                  <AssistantIcon name={a.icon} size={26} weight="duotone" />
+                  <AssistantIcon name={a.icon} size={22} />
                 </span>
                 <span className="assistant-body">
                   <strong>{a.name}</strong>
@@ -72,12 +72,12 @@ export function AssistantsView() {
                 </span>
                 <span className="assistant-actions">
                   <button type="button" className="quiet-btn" onClick={() => void app.startWithAssistant(a.id)}>
-                    <ChatCircle size={14} weight="bold" aria-hidden /> Chat beginnen
+                    <ChatCircle size={14} aria-hidden /> Chat beginnen
                   </button>
                   {a.editable ? (
                     <>
                       <button type="button" className="quiet-btn" onClick={() => setDraft({ ...EMPTY, ...a })}>
-                        <PencilSimple size={14} weight="bold" aria-hidden /> Bearbeiten
+                        <PencilSimple size={14} aria-hidden /> Bearbeiten
                       </button>
                       <button
                         type="button"
@@ -91,7 +91,7 @@ export function AssistantsView() {
                           }
                         }}
                       >
-                        <Trash size={14} weight="bold" aria-hidden /> Löschen
+                        <Trash size={14} aria-hidden /> Löschen
                       </button>
                     </>
                   ) : (

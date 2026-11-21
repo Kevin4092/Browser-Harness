@@ -93,11 +93,11 @@ export function KnowledgeView() {
       <aside className="kb-list" aria-label="Sammlungen">
         <h1 className="page-title">Wissen</h1>
         <label className="side-search">
-          <MagnifyingGlass size={14} weight="bold" aria-hidden />
+          <MagnifyingGlass size={14} aria-hidden />
           <input type="search" placeholder="Im ganzen Wissen suchen" aria-label="Im ganzen Wissen suchen" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
         <button type="button" className="quiet-btn" onClick={() => setBaseDialog({})}>
-          <Plus size={14} weight="bold" aria-hidden /> Neue Sammlung
+          <Plus size={14} aria-hidden /> Neue Sammlung
         </button>
         {knowledge.status === 'loading' && <p className="quiet">Wird geladen …</p>}
         {knowledge.status === 'ready' && !knowledge.bases.length && <p className="quiet small">Noch keine Sammlungen. Leg die erste an – nur für dich, für ausgewählte Kollegen, deine Abteilung oder die ganze Firma.</p>}
@@ -119,7 +119,7 @@ export function KnowledgeView() {
                         setQ('');
                       }}
                     >
-                      <Icon size={16} weight="bold" aria-hidden />
+                      <Icon size={16} aria-hidden />
                       <span className="kb-item-name">{b.name}</span>
                       <span className="kb-item-count">{b.entryCount}</span>
                     </button>
@@ -150,7 +150,7 @@ export function KnowledgeView() {
           )
         ) : (
           <div className="empty-panel">
-            <Books size={48} weight="duotone" className="example-icon" aria-hidden />
+            <Books size={32} className="example-icon" aria-hidden />
             <p>Wähle links eine Sammlung oder lege eine neue an.</p>
           </div>
         )}
@@ -219,17 +219,17 @@ function BaseView({ base, onOpen, onNew, onEdit, onShare }: { base: KnowledgeBas
         <div className="kb-actions">
           {canWrite && (
             <button type="button" className="btn btn-primary" onClick={onNew}>
-              <Plus size={16} weight="bold" aria-hidden /> Neuer Eintrag
+              <Plus size={16} aria-hidden /> Neuer Eintrag
             </button>
           )}
           {isOwner && (
             <button type="button" className="btn" onClick={onShare}>
-              <ShareNetwork size={16} weight="bold" aria-hidden /> Teilen
+              <ShareNetwork size={16} aria-hidden /> Teilen
             </button>
           )}
           {isOwner && (
             <button type="button" className="btn btn-quiet" onClick={onEdit}>
-              <PencilSimple size={16} weight="bold" aria-hidden /> Bearbeiten
+              <PencilSimple size={16} aria-hidden /> Bearbeiten
             </button>
           )}
           {isOwner && (
@@ -247,13 +247,13 @@ function BaseView({ base, onOpen, onNew, onEdit, onShare }: { base: KnowledgeBas
                 }
               }}
             >
-              <Trash size={16} weight="bold" aria-hidden /> Löschen
+              <Trash size={16} aria-hidden /> Löschen
             </button>
           )}
         </div>
       </header>
       <label className="side-search kb-search">
-        <MagnifyingGlass size={14} weight="bold" aria-hidden />
+        <MagnifyingGlass size={14} aria-hidden />
         <input type="search" placeholder={`In „${base.name}“ suchen`} aria-label={`In ${base.name} suchen`} value={q} onChange={(e) => setQ(e.target.value)} />
       </label>
       {loading && !data && <p className="quiet">Wird geladen …</p>}
@@ -290,7 +290,7 @@ function EntryView({ base, entryId, onBack, onEdit }: { base: KnowledgeBase; ent
   return (
     <article>
       <button type="button" className="quiet-btn" onClick={onBack}>
-        <ArrowLeft size={14} weight="bold" aria-hidden /> {base.name}
+        <ArrowLeft size={14} aria-hidden /> {base.name}
       </button>
       {loading && <p className="quiet">Wird geladen …</p>}
       {error && <p className="error-text">{error}</p>}
@@ -312,7 +312,7 @@ function EntryView({ base, entryId, onBack, onEdit }: { base: KnowledgeBase; ent
           <div className="kb-actions">
             {canWrite && (
               <button type="button" className="btn" onClick={onEdit}>
-                <PencilSimple size={16} weight="bold" aria-hidden /> Bearbeiten
+                <PencilSimple size={16} aria-hidden /> Bearbeiten
               </button>
             )}
             {canWrite && (
@@ -330,7 +330,7 @@ function EntryView({ base, entryId, onBack, onEdit }: { base: KnowledgeBase; ent
                   }
                 }}
               >
-                <Trash size={16} weight="bold" aria-hidden /> Löschen
+                <Trash size={16} aria-hidden /> Löschen
               </button>
             )}
           </div>
@@ -540,7 +540,7 @@ function MemberEditor({ members, onChange, ownerId }: { members: KnowledgeMember
     <div className="field members">
       <span className="field-legend">Kollegen einladen</span>
       <label className="side-search">
-        <MagnifyingGlass size={14} weight="bold" aria-hidden />
+        <MagnifyingGlass size={14} aria-hidden />
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name eingeben" aria-label="Kollegen suchen" />
       </label>
       {err && <p className="warning-text small">{err}</p>}

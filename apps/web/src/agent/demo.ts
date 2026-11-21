@@ -90,7 +90,7 @@ flowchart LR
 HTML-Vorschau:
 
 \`\`\`html
-<div style="font-family:sans-serif;padding:12px;border-radius:8px;background:#E3E7FF;color:#1D2CA3">
+<div style="font-family:sans-serif;padding:12px;border-radius:8px;background:#F2F1EE;color:#151513">
   <strong>Angebot Müller</strong><br>Summe: <span id="s">0</span> €
   <script>document.getElementById('s').textContent = (1240 + 980.5).toFixed(2);</script>
 </div>
