@@ -1,21 +1,208 @@
 /**
  * Rückmeldungen zu Antworten: POST /api/feedback (Zähler, optional ein eingereichter Fall) und
  * /api/admin/feedback (Summen, Fälle; nur Administratoren). Tabellen: feedback_daily, feedback_cases (db.ts).
- * Rumpf aus AP0 – die Umsetzung folgt in AP4.
+ *
+ * Datenschutzgrenze: Gezählt wird nur (Tag, Modell, Wertung, Grund). Ein Fall (Frage, Antwort, Werkzeugnamen) wird nur
+ * gespeichert, wenn der Client ihn ausdrücklich mitschickt (Häkchen mit Vorschau). Nie gespeichert werden Nutzer,
+ * Abteilung, Sitzung oder eine genaue Uhrzeit; die Drossel hält die Nutzerkennung nur kurz im Arbeitsspeicher.
  */
+import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import type { FeedbackCase, FeedbackCaseStatus, FeedbackReason } from '@bh/model-client';
 import { errorBody, type AppEnv, type Ctx } from './context.js';
+import { dayKey, type Db } from './db.js';
 
-/** Eingehängt unter /api/feedback */
-export function feedbackRoutes(_ctx: Ctx): Hono<AppEnv> {
+export const FEEDBACK_REASONS: readonly FeedbackReason[] = ['falsch', 'unvollstaendig', 'missverstanden', 'datei', 'langsam', 'sonstiges'];
+const STATUSES: readonly FeedbackCaseStatus[] = ['neu', 'uebernommen', 'verworfen'];
+
+export const FEEDBACK_LIMITS = {
+  bodyBytes: 64 * 1024,
+  questionChars: 8_000,
+  answerChars: 32_000,
+  tools: 100,
+  perMinute: 30,
+} as const;
+
+const TOOL_NAME = /^[\w.:-]{1,100}$/;
+const BLOCK_RE = /^<anhang name="[^>\n]*>\n[\s\S]*?\n<\/anhang>(?=\n|$)/gm;
+const RESOURCE_RE = /^<ressource server="[^>\n]*>\n[\s\S]*?\n<\/ressource>(?=\n|$)/gm;
+
+/** Entfernt Anhang- und Ressourcenblöcke (zweite Sicherung; der Client schickt sie ohnehin nicht). */
+function stripBlocks(text: string): string {
+  return text.replace(BLOCK_RE, '').replace(RESOURCE_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function cutoffDay(days: number): string {
+  return dayKey(new Date(Date.now() - days * 86_400_000));
+}
+
+/** Löscht eingereichte Fälle, die älter als `retentionDays` sind (main.ts, täglich). */
+export function purgeFeedbackCases(db: Db, retentionDays: number): void {
+  db.prepare('DELETE FROM feedback_cases WHERE day < ?').run(cutoffDay(retentionDays));
+}
+
+/** Gleitendes Fenster je Nutzer, nur im Arbeitsspeicher. */
+function createThrottle(limit: number, windowMs: number) {
+  const hits = new Map<string, number[]>();
+  return (key: string): boolean => {
+    const now = Date.now();
+    const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
+    if (recent.length >= limit) {
+      hits.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    hits.set(key, recent);
+    if (hits.size > 10_000) {
+      for (const [k, list] of hits) if (!list.some((t) => now - t < windowMs)) hits.delete(k);
+    }
+    return true;
+  };
+}
+
+type Parsed =
+  | { ok: true; rating: 'up' | 'down'; reason: FeedbackReason | ''; model: string; followUp: boolean; case?: { question: string; answer: string; tools: string[] } }
+  | { ok: false; message: string };
+
+function parseBody(b: any, models: Set<string>): Parsed {
+  if (!b || typeof b !== 'object') return { ok: false, message: 'Ungültige Rückmeldung.' };
+  if (b.rating !== 'up' && b.rating !== 'down') return { ok: false, message: '"rating" muss "up" oder "down" sein.' };
+  if (typeof b.model !== 'string' || !models.has(b.model)) return { ok: false, message: 'Unbekanntes Modell.' };
+  let reason: FeedbackReason | '' = '';
+  if (b.reason !== undefined && b.reason !== null && b.reason !== '') {
+    if (b.rating !== 'down' || !FEEDBACK_REASONS.includes(b.reason)) return { ok: false, message: 'Ungültiger Grund.' };
+    reason = b.reason;
+  }
+  const followUp = b.followUp === true;
+  if (b.case === undefined || b.case === null) {
+    if (followUp) return { ok: false, message: 'Ein nachgereichter Fall braucht Frage und Antwort.' };
+    return { ok: true, rating: b.rating, reason, model: b.model, followUp };
+  }
+  const c = b.case;
+  if (typeof c !== 'object' || typeof c.question !== 'string' || typeof c.answer !== 'string') return { ok: false, message: 'Der Fall braucht Frage und Antwort.' };
+  if (c.question.length > FEEDBACK_LIMITS.questionChars) return { ok: false, message: `Die Frage ist zu lang (höchstens ${FEEDBACK_LIMITS.questionChars.toLocaleString('de-DE')} Zeichen).` };
+  if (c.answer.length > FEEDBACK_LIMITS.answerChars) return { ok: false, message: `Die Antwort ist zu lang (höchstens ${FEEDBACK_LIMITS.answerChars.toLocaleString('de-DE')} Zeichen).` };
+  const tools = c.tools ?? [];
+  if (!Array.isArray(tools) || tools.length > FEEDBACK_LIMITS.tools || !tools.every((t: unknown) => typeof t === 'string' && TOOL_NAME.test(t))) {
+    return { ok: false, message: '"tools" muss eine Liste von Werkzeugnamen sein.' };
+  }
+  const question = stripBlocks(c.question);
+  const answer = c.answer.trim();
+  if (!question || !answer) return { ok: false, message: 'Der Fall braucht Frage und Antwort.' };
+  return { ok: true, rating: b.rating, reason, model: b.model, followUp, case: { question, answer, tools: [...new Set<string>(tools)] } };
+}
+
+/** Eingehängt unter /api/feedback (Anmeldung prüft app.ts für alle /api/*) */
+export function feedbackRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
-  r.post('/', (c) => c.json(errorBody('Noch nicht verfügbar.'), 501));
+  const allow = createThrottle(FEEDBACK_LIMITS.perMinute, 60_000);
+  r.post(
+    '/',
+    async (c, next) => {
+      const user = c.get('user');
+      if (!user) return c.json(errorBody('Nicht angemeldet.', 'unauthorized'), 401);
+      if (!allow(user.id)) return c.json(errorBody('Zu viele Rückmeldungen. Versuch es in einer Minute noch einmal.', 'rate_limited'), 429);
+      await next();
+    },
+    bodyLimit({ maxSize: FEEDBACK_LIMITS.bodyBytes, onError: (c) => c.json(errorBody('Die Rückmeldung ist zu groß (höchstens 64 KB).'), 413) }),
+    async (c) => {
+      let raw: unknown;
+      try {
+        raw = await c.req.json();
+      } catch {
+        return c.json(errorBody('Ungültiges JSON.'), 400);
+      }
+      const p = parseBody(raw, new Set(ctx.config.models.map((m) => m.id)));
+      if (!p.ok) return c.json(errorBody(p.message), 400);
+      const day = dayKey();
+      if (!p.followUp) {
+        ctx.db
+          .prepare(
+            `INSERT INTO feedback_daily(day,model,rating,reason,count) VALUES(?,?,?,?,1)
+             ON CONFLICT(day,model,rating,reason) DO UPDATE SET count=count+1`,
+          )
+          .run(day, p.model, p.rating, p.reason);
+      }
+      if (p.case) {
+        ctx.db
+          .prepare("INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,?,?,?,?,?,?,'neu')")
+          .run(randomUUID(), day, p.model, p.rating, p.reason, p.case.question, p.case.answer, JSON.stringify(p.case.tools));
+      }
+      return c.json({ ok: true });
+    },
+  );
   return r;
 }
 
+interface CaseRow {
+  id: string;
+  day: string;
+  model: string;
+  rating: 'up' | 'down';
+  reason: string;
+  question: string;
+  answer: string;
+  tools: string;
+  status: FeedbackCaseStatus;
+}
+
+function toCase(row: CaseRow): FeedbackCase {
+  let tools: string[] = [];
+  try {
+    const t = JSON.parse(row.tools);
+    if (Array.isArray(t)) tools = t.filter((x): x is string => typeof x === 'string');
+  } catch {
+    /* leer lassen */
+  }
+  return { ...row, reason: (row.reason || null) as FeedbackReason | null, tools };
+}
+
 /** Eingehängt unter /api/admin/feedback (die Rollenprüfung von /api/admin greift zusätzlich) */
-export function feedbackAdminRoutes(_ctx: Ctx): Hono<AppEnv> {
+export function feedbackAdminRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
-  r.all('*', (c) => c.json(errorBody('Noch nicht verfügbar.'), 501));
+  r.use('*', async (c, next) => {
+    if (!c.get('user')?.roles.includes('admin')) return c.json(errorBody('Dafür sind Administratorrechte nötig.', 'forbidden'), 403);
+    await next();
+  });
+
+  r.get('/summary', (c) => {
+    const asked = Number(c.req.query('days'));
+    const days = Math.max(1, Math.min(ctx.config.stats.retentionDays, Number.isFinite(asked) && asked > 0 ? Math.round(asked) : 30));
+    const rows = ctx.db
+      .prepare(
+        `SELECT model, rating, reason, SUM(count) AS count FROM feedback_daily WHERE day >= ?
+         GROUP BY model, rating, reason ORDER BY model, rating, reason`,
+      )
+      .all(cutoffDay(days - 1)) as { model: string; rating: 'up' | 'down'; reason: string; count: number }[];
+    return c.json({ days, rows: rows.map((x) => ({ model: x.model, rating: x.rating, reason: (x.reason || null) as FeedbackReason | null, count: Number(x.count) })) });
+  });
+
+  r.get('/cases', (c) => {
+    const rows = ctx.db
+      .prepare('SELECT id, day, model, rating, reason, question, answer, tools, status FROM feedback_cases WHERE day >= ? ORDER BY day DESC, rowid DESC LIMIT 500')
+      .all(cutoffDay(ctx.config.feedback.caseRetentionDays)) as unknown as CaseRow[];
+    return c.json({ cases: rows.map(toCase) });
+  });
+
+  r.patch('/cases/:id', bodyLimit({ maxSize: 1024, onError: (c) => c.json(errorBody('Zu groß.'), 413) }), async (c) => {
+    let b: any;
+    try {
+      b = await c.req.json();
+    } catch {
+      return c.json(errorBody('Ungültiges JSON.'), 400);
+    }
+    if (!STATUSES.includes(b?.status)) return c.json(errorBody('Ungültiger Status.'), 400);
+    const res = ctx.db.prepare('UPDATE feedback_cases SET status = ? WHERE id = ?').run(b.status, c.req.param('id'));
+    if (!Number(res.changes)) return c.json(errorBody('Diesen Fall gibt es nicht (mehr).'), 404);
+    return c.json({ ok: true });
+  });
+
+  r.delete('/cases/:id', (c) => {
+    const res = ctx.db.prepare('DELETE FROM feedback_cases WHERE id = ?').run(c.req.param('id'));
+    if (!Number(res.changes)) return c.json(errorBody('Diesen Fall gibt es nicht (mehr).'), 404);
+    return c.json({ ok: true });
+  });
+
   return r;
 }

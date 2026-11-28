@@ -1,1 +1,215 @@
-/* Funktion „rueckmeldung“ – Stile folgen im jeweiligen Arbeitspaket. Farben nur über Tokens. */
+/* Funktion „rueckmeldung“: Daumen an der Antwort, Feld mit Gründen, Vorschau, Abschnitt in der Verwaltung. Farben nur über Tokens. */
+
+/* Während das Feld offen ist, bleibt die Knopfleiste sichtbar und bricht um */
+.msg-actions:has(.feedback-panel) {
+  flex-wrap: wrap;
+  opacity: 1;
+}
+
+.feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.feedback-btn {
+  padding: 0 8px;
+}
+
+.feedback-btn.is-on,
+.feedback-btn.is-on:disabled {
+  background: var(--wash-2);
+  color: var(--ink);
+  opacity: 1;
+}
+
+.feedback-thanks {
+  padding: 0 4px;
+  color: var(--ink-3);
+  font-size: var(--fs-13);
+}
+
+.feedback-link {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.feedback-link:hover {
+  color: var(--ink);
+}
+
+.feedback-panel {
+  flex: 1 1 100%;
+  max-width: 560px;
+  margin: var(--s-2) 0 0 0.55rem;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--bg);
+  font-size: var(--fs-14);
+}
+
+.feedback-head {
+  margin: 0 0 var(--s-2);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.feedback-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--s-3);
+}
+
+.feedback-reason {
+  height: var(--h-s);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.feedback-reason:hover {
+  background: var(--wash-1);
+  color: var(--ink);
+}
+
+.feedback-reason.is-on {
+  border-color: var(--line-2);
+  background: var(--wash-3);
+  color: var(--ink);
+}
+
+.feedback-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.feedback-consent input {
+  flex: none;
+  margin-top: 2px;
+}
+
+.feedback-preview {
+  margin-top: var(--s-3);
+  padding: var(--s-3);
+  border-radius: var(--r-s);
+  background: var(--wash-1);
+  font-size: var(--fs-13);
+}
+
+.feedback-preview-note {
+  margin: 0 0 var(--s-2);
+  color: var(--ink-2);
+}
+
+.feedback-preview-note:last-child {
+  margin: var(--s-2) 0 0;
+}
+
+.feedback-preview dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px var(--s-3);
+  margin: 0;
+}
+
+.feedback-preview dt {
+  color: var(--ink-3);
+}
+
+.feedback-preview dd {
+  margin: 0;
+  color: var(--ink);
+}
+
+.feedback-preview pre,
+.feedback-case pre {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.feedback-actions {
+  display: flex;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+
+/* Verwaltung: Abschnitt „Rückmeldungen“ */
+.feedback-share {
+  color: var(--ink-2);
+}
+
+.feedback-cases {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feedback-case {
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+
+.feedback-case-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--s-3);
+  margin-bottom: var(--s-2);
+  color: var(--ink-3);
+  font-size: var(--fs-13);
+}
+
+.feedback-case-meta select {
+  margin-left: auto;
+}
+
+.feedback-case-q {
+  margin: 0 0 var(--s-2);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.feedback-case details {
+  margin-bottom: var(--s-2);
+  font-size: var(--fs-13);
+}
+
+.feedback-case summary {
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.feedback-case-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  margin-left: -10px;
+}
+
+.feedback-case.is-verworfen {
+  opacity: 0.6;
+}
