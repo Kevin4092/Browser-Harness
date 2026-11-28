@@ -121,6 +121,24 @@ export function budgetAttachments(list: Attachment[], contextWindow: number): { 
   return { list: out, cut };
 }
 
+export type SendDecision = 'send' | 'wait' | 'warn-failed' | 'stale' | 'none';
+
+/**
+ * Was beim Senden (oder wenn ein wartendes Senden fällig wird) passiert.
+ * `madeIn`: Sitzung, in der die Anhänge bzw. das wartende Senden entstanden sind (null: keine Anhänge).
+ * Aus einer anderen Sitzung wird nie gesendet; fehlgeschlagene Anhänge werden nicht still weggelassen.
+ */
+export function decideSend(i: { text: string; images: number; ready: number; failed: number; pending: number; madeIn: string | null; session: string }): SendDecision {
+  if (i.madeIn !== null && i.madeIn !== i.session) return 'stale';
+  if (i.pending > 0) return 'wait';
+  if (i.failed > 0) return 'warn-failed';
+  if (!i.text.trim() && !i.images && !i.ready) return 'none';
+  return 'send';
+}
+
+/** Warnung, wenn ein Anhang sich nicht lesen ließ und trotzdem gesendet werden soll */
+export const FAILED_ATTACHMENT_WARNING = 'Ein Anhang ließ sich nicht lesen. Entferne ihn, dann kann ich senden.';
+
 /** „Angebot.pdf angehängt (12 Seiten).“ */
 export function attachedMessage(name: string, r: { pages?: number }): string {
   return r.pages ? `${name} angehängt (${r.pages} ${r.pages === 1 ? 'Seite' : 'Seiten'}).` : `${name} angehängt.`;

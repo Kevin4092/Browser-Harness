@@ -13,6 +13,8 @@ import {
   checkAttachable,
   type DroppedEntry,
   type FolderRoot,
+  decideSend,
+  FAILED_ATTACHMENT_WARNING,
   resolveDropped,
   truncatedMessage,
 } from '../state/features/attachments';
@@ -29,6 +31,8 @@ interface PendingAttachment {
   pending: boolean;
   error?: string;
   result?: Attachment;
+  /** Sitzung, in der der Anhang entstanden ist */
+  session: string;
 }
 
 export interface Suggestion {
@@ -134,7 +138,7 @@ export function Composer() {
   const [dragOver, setDragOver] = useState(false);
   const [atts, setAtts] = useState<PendingAttachment[]>([]);
   /** Senden wurde gedrückt, während Anhänge noch gelesen werden */
-  const [queued, setQueued] = useState<{ later: boolean } | null>(null);
+  const [queued, setQueued] = useState<{ later: boolean; session: string } | null>(null);
   const attsRef = useRef(atts);
   attsRef.current = atts;
   const nextAttId = useRef(1);
@@ -156,6 +160,7 @@ export function Composer() {
   const voiceMode = useApp((s) => s.settings.voiceMode);
   const ocr = useApp((s) => !!(s.config?.features as { ocr?: boolean } | undefined)?.ocr);
   const contextWindow = useApp((s) => s.session.contextWindow);
+  const sessionId = useApp((s) => s.session.id);
   const anyPending = atts.some((a) => a.pending);
   const readyCount = atts.filter((a) => a.result).length;
   const canSend = !!text.trim() || images.length > 0 || readyCount > 0;
@@ -231,18 +236,34 @@ export function Composer() {
     setCaret(pos);
   }
 
+  /** Entscheidung über das Senden; `madeIn`: Sitzung des wartenden Sendens bzw. der Anhänge */
+  function decide(madeIn: string | null) {
+    return decideSend({
+      text,
+      images: images.length,
+      ready: readyCount,
+      failed: atts.filter((a) => a.error).length,
+      pending: atts.filter((a) => a.pending).length,
+      madeIn: madeIn ?? atts[0]?.session ?? null,
+      session: sessionId,
+    });
+  }
+
   function submit(later = false) {
-    if (anyPending) {
-      // Senden wartet, bis alle Anhänge gelesen sind
-      setQueued({ later });
-      return;
-    }
-    sendNow(later);
+    const d = decide(null);
+    if (d === 'wait') setQueued({ later, session: sessionId });
+    else if (d === 'warn-failed') app.toast(FAILED_ATTACHMENT_WARNING, 'warning');
+    else if (d === 'stale') clearAttachments();
+    else if (d === 'send') sendNow(later);
+  }
+
+  function clearAttachments() {
+    setAtts([]);
+    setQueued(null);
   }
 
   function sendNow(later: boolean) {
     const ready = atts.flatMap((a) => (a.result ? [a.result] : []));
-    if (!text.trim() && !images.length && !ready.length) return;
     let attachments = ready;
     if (ready.length) {
       const budget = budgetAttachments(ready, contextWindow);
@@ -256,14 +277,18 @@ export function Composer() {
     setCaret(0);
   }
 
+  // Sitzungswechsel: Anhänge und wartendes Senden gehören zur alten Sitzung und verfallen
+  useEffect(() => {
+    clearAttachments();
+  }, [sessionId]);
+
   useEffect(() => {
     if (!queued || anyPending) return;
     setQueued(null);
-    if (atts.some((a) => a.error)) {
-      app.toast('Ein Anhang ließ sich nicht lesen. Entferne ihn oder sende noch einmal.', 'warning');
-      return;
-    }
-    sendNow(queued.later);
+    const d = decide(queued.session);
+    if (d === 'warn-failed') app.toast(FAILED_ATTACHMENT_WARNING, 'warning');
+    else if (d === 'stale') clearAttachments();
+    else if (d === 'send') sendNow(queued.later);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, anyPending]);
 
@@ -305,7 +330,7 @@ export function Composer() {
         continue;
       }
       count++;
-      const item: PendingAttachment = { id: nextAttId.current++, name: f.name, pending: true };
+      const item: PendingAttachment = { id: nextAttId.current++, name: f.name, pending: true, session: sessionId };
       added.push(item);
       void readAttachment(item.id, f);
     }
@@ -413,7 +438,10 @@ export function Composer() {
     }
     if (imgs.length) void addImageFiles(imgs);
     if (!rest.length) return;
+    const droppedIn = app.state.session.id;
     const origins = await resolveDropped(rest, folderRoots(), { prefixed: app.state.folders.length > 1 });
+    // Sitzung während der Prüfung gewechselt: nichts in die neue Sitzung übernehmen
+    if (app.state.session.id !== droppedIn) return;
     const mentions: string[] = [];
     const files: File[] = [];
     for (const o of origins) {

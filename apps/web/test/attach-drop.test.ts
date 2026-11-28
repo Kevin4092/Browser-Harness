@@ -5,6 +5,7 @@ import {
   budgetAttachments,
   captureDropped,
   checkAttachable,
+  decideSend,
   type FolderRoot,
   resolveDropped,
 } from '../src/state/features/attachments';
@@ -154,6 +155,22 @@ describe('Grenzen und Budget', () => {
     expect(r.list[1]!.truncated && r.list[2]!.truncated).toBe(true);
     // gross2 war schon gekürzt gemeldet
     expect(r.cut).toEqual(['gross1']);
+  });
+
+  it('decideSend: Sitzung, Warten, Fehlschläge', () => {
+    const base = { text: 'Hallo', images: 0, ready: 1, failed: 0, pending: 0, madeIn: 's1', session: 's1' };
+    expect(decideSend(base)).toBe('send');
+    // Anhänge oder wartendes Senden aus einer anderen Sitzung: nie dorthin senden
+    expect(decideSend({ ...base, session: 's2' })).toBe('stale');
+    expect(decideSend({ ...base, pending: 1, session: 's2' })).toBe('stale');
+    expect(decideSend({ ...base, pending: 1 })).toBe('wait');
+    // fehlgeschlagener Anhang: nicht still weglassen
+    expect(decideSend({ ...base, failed: 1 })).toBe('warn-failed');
+    expect(decideSend({ ...base, ready: 0, failed: 1, text: '' })).toBe('warn-failed');
+    expect(decideSend({ ...base, ready: 0, text: '  ' })).toBe('none');
+    expect(decideSend({ ...base, ready: 0, images: 1, text: '' })).toBe('send');
+    // ohne Anhänge zählt die Sitzung nicht
+    expect(decideSend({ ...base, ready: 0, madeIn: null, session: 's2' })).toBe('send');
   });
 
   it('Meldungen wie im Entwurf', () => {
