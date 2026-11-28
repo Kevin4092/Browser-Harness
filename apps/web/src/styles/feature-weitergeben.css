@@ -1,1 +1,21 @@
-/* Funktion „weitergeben“ – Stile folgen im jeweiligen Arbeitspaket. Farben nur über Tokens. */
+/* Funktion „weitergeben“: Dialog „Sitzung weitergeben“. Farben nur über Tokens. */
+
+.share-title {
+  margin: 0 0 var(--s-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-steps {
+  margin-top: var(--s-4);
+}
+
+.share-steps.is-disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.share-hint {
+  margin-top: var(--s-4);
+}
