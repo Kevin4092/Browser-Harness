@@ -5,7 +5,9 @@ import {
   budgetAttachments,
   captureDropped,
   checkAttachable,
+  commandKind,
   decideSend,
+  reattachMessage,
   type FolderRoot,
   resolveDropped,
 } from '../src/state/features/attachments';
@@ -177,5 +179,37 @@ describe('Grenzen und Budget', () => {
     expect(attachedMessage('Angebot.pdf', { pages: 12 })).toBe('Angebot.pdf angehängt (12 Seiten).');
     expect(attachedMessage('Angebot.pdf', { pages: 1 })).toBe('Angebot.pdf angehängt (1 Seite).');
     expect(attachedMessage('notiz.txt', {})).toBe('notiz.txt angehängt.');
+  });
+});
+
+describe('Budget bei unbekanntem Kontextfenster', () => {
+  it('kürzt bei 0 oder NaN nicht alles weg, sondern nimmt eine vorsichtige Vorgabe', () => {
+    const list = [{ name: 'a', kind: 'text', text: 'x'.repeat(1000), truncated: false }];
+    for (const w of [0, Number.NaN, -5, Number.POSITIVE_INFINITY]) {
+      expect(budgetAttachments(list, w), String(w)).toEqual({ list, cut: [] });
+    }
+    const big = [{ name: 'b', kind: 'text', text: 'x'.repeat(59_000), truncated: false }];
+    const r = budgetAttachments(big, Number.NaN);
+    expect(r.list[0]!.text.length).toBe(Math.floor((ATTACH_LIMITS.fallbackContextTokens * ATTACH_LIMITS.charsPerToken) / 2));
+  });
+});
+
+describe('Befehle und Notizen mit Anhang', () => {
+  const isSlash = (t: string) => t === '/zusammenfassen' || t.startsWith('/zusammenfassen ');
+  it('erkennt Slash-Befehle und #-Notizen, sonst nichts', () => {
+    expect(commandKind('/zusammenfassen kurz', isSlash)).toBe('command');
+    expect(commandKind('/gibtsnicht', isSlash)).toBeNull();
+    expect(commandKind('# Ich heiße Mia', isSlash)).toBe('note');
+    expect(commandKind('## Überschrift', isSlash)).toBeNull();
+    expect(commandKind('Fasse zusammen', isSlash)).toBeNull();
+    expect(commandKind('  /zusammenfassen', isSlash)).toBe('command');
+  });
+});
+
+describe('Zurückspulen mit Anhängen', () => {
+  it('nennt die Anhänge, die neu angehängt werden müssen', () => {
+    expect(reattachMessage([])).toBeNull();
+    expect(reattachMessage(['Angebot.pdf'])).toBe('Der Anhang „Angebot.pdf“ ist nicht mehr dabei. Häng ihn erneut an, bevor du sendest.');
+    expect(reattachMessage(['a.txt', 'b.txt'])).toBe('Die Anhänge „a.txt“, „b.txt“ sind nicht mehr dabei. Häng sie erneut an, bevor du sendest.');
   });
 });

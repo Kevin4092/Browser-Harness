@@ -11,6 +11,7 @@ import {
   budgetAttachments,
   captureDropped,
   checkAttachable,
+  COMMAND_WITH_ATTACHMENT_WARNING,
   type DroppedEntry,
   type FolderRoot,
   decideSend,
@@ -283,6 +284,11 @@ export function Composer() {
 
   function sendNow(later: boolean) {
     const ready = atts.flatMap((a) => (a.result ? [a.result] : []));
+    // Befehl oder #-Notiz mit Anhang/Bild: nicht senden, Eingabe und Anhänge bleiben stehen
+    if ((ready.length || images.length) && app.commandKindOf(text)) {
+      app.toast(COMMAND_WITH_ATTACHMENT_WARNING, 'warning');
+      return;
+    }
     let attachments = ready;
     if (ready.length) {
       const budget = budgetAttachments(ready, contextWindow);

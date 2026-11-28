@@ -573,7 +573,7 @@ export class AgentRuntime {
       // aus einer importierten Nachricht wandert nichts unsichtbar mit
       const blocks = old && !old.imported ? attachmentBlocks(messageText(old)) : [];
       if (revertFiles) this.emitRestored(await this.agent.workspace.changesSince(turn));
-      if (blocks.length) await this.agent.editAndResend(turn, `${text}\n\n${blocks.join('\n\n')}`, { revertFiles, display: text });
+      if (blocks.length) await this.agent.editAndResend(turn, `${text}\n\n${blocks.join('\n\n')}`, { revertFiles, display: text, hookPrompt: text });
       else await this.agent.editAndResend(turn, text, { revertFiles });
     });
   }

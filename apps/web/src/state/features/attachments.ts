@@ -18,6 +18,8 @@ export const ATTACH_LIMITS = {
   maxChars: 60_000,
   /** Schätzung Zeichen je Token für das Budget (Hälfte des Kontextfensters) */
   charsPerToken: 3.5,
+  /** Kontextfenster (Token), wenn das Modell keines meldet (0, NaN): vorsichtige Vorgabe statt alles wegzukürzen */
+  fallbackContextTokens: 32_000,
 } as const;
 
 export type DropOrigin =
@@ -104,7 +106,8 @@ export function checkAttachable(file: Pick<File, 'name' | 'size'>, count: number
  * `cut`: Namen, die hier neu gekürzt wurden (vorher noch nicht als gekürzt markiert).
  */
 export function budgetAttachments(list: Attachment[], contextWindow: number): { list: Attachment[]; cut: string[] } {
-  let remaining = Math.max(0, Math.floor((contextWindow * ATTACH_LIMITS.charsPerToken) / 2));
+  const window = Number.isFinite(contextWindow) && contextWindow > 0 ? contextWindow : ATTACH_LIMITS.fallbackContextTokens;
+  let remaining = Math.max(0, Math.floor((window * ATTACH_LIMITS.charsPerToken) / 2));
   const caps = new Array<number>(list.length);
   const order = list.map((a, i) => ({ i, len: Math.min(a.text.length, ATTACH_LIMITS.maxChars) })).sort((a, b) => a.len - b.len);
   order.forEach(({ i, len }, k) => {
@@ -134,6 +137,29 @@ export function decideSend(i: { text: string; images: number; ready: number; fai
   if (i.failed > 0) return 'warn-failed';
   if (!i.text.trim() && !i.images && !i.ready) return 'none';
   return 'send';
+}
+
+/**
+ * Ist die Eingabe ein Slash-Befehl (`isSlash` prüft gegen die bekannten Befehle) oder eine #-Notiz?
+ * Beides funktioniert nicht zusammen mit Anhängen oder Bildern (app.submit).
+ */
+export function commandKind(text: string, isSlash: (trimmed: string) => boolean): 'command' | 'note' | null {
+  const t = text.trim();
+  if (t.startsWith('/') && isSlash(t)) return 'command';
+  if (/^#(?!#)\s*\S/.test(t)) return 'note';
+  return null;
+}
+
+/** Warnung, wenn ein Befehl oder eine Notiz zusammen mit Anhang oder Bild gesendet werden soll */
+export const COMMAND_WITH_ATTACHMENT_WARNING = 'Befehle und #-Notizen gehen nicht zusammen mit Anhängen oder Bildern. Entferne den Anhang oder schreib eine normale Nachricht.';
+
+/** Hinweis nach dem Zurückspulen: der Text kommt zurück ins Eingabefeld, die Anhänge nicht */
+export function reattachMessage(names: string[]): string | null {
+  if (!names.length) return null;
+  const list = names.map((n) => `„${n}“`).join(', ');
+  return names.length === 1
+    ? `Der Anhang ${list} ist nicht mehr dabei. Häng ihn erneut an, bevor du sendest.`
+    : `Die Anhänge ${list} sind nicht mehr dabei. Häng sie erneut an, bevor du sendest.`;
 }
 
 /** Warnung, wenn ein Anhang sich nicht lesen ließ und trotzdem gesendet werden soll */

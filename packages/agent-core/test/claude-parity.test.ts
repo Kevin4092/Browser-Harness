@@ -89,6 +89,26 @@ describe('Hooks', () => {
     expect(events.filter((e) => e.type === 'hook').length).toBeGreaterThanOrEqual(3);
   });
 
+  it('UserPromptSubmit sieht den getippten Text statt der Anhanginhalte; sonst wie bisher den Modelltext', async () => {
+    const fs = new MemoryFs('P', {
+      '.harness/einstellungen.json': JSON.stringify({ hooks: [{ event: 'UserPromptSubmit', language: 'shell', script: 'cat' }] }),
+    });
+    const model = new ScriptedModel(['ok', 'ok', 'ok']);
+    const agent = new Agent({ model, profile, fs, tools: tools(), host: autoHost, services: { shell: createShellService() } });
+    const lastUser = () => String(agent.state.messages.filter((m) => m.role === 'user').at(-1)!.content);
+    const hookPart = () => lastUser().split('<hinweise>')[1] ?? '';
+    // mit Anhang: Hook bekommt nur den getippten Text
+    await agent.send('Fasse zusammen.\n\n<anhang name="a.txt">\nGeheimer Vertragstext\n</anhang>', { display: 'Fasse zusammen.', hookPrompt: 'Fasse zusammen.' });
+    expect(hookPart()).toContain('Fasse zusammen.');
+    expect(hookPart()).not.toContain('Geheimer Vertragstext');
+    // ohne Anhang: unverändert der Modelltext
+    await agent.send('Schreib einen Brief');
+    expect(hookPart()).toContain('Schreib einen Brief');
+    // Befehl: Anzeige ist der Befehl, der Hook sieht weiterhin den ausgeschriebenen Auftrag
+    await agent.send('Ausgeschriebener Auftrag für Meier', { display: '/brief Meier' });
+    expect(hookPart()).toContain('Ausgeschriebener Auftrag für Meier');
+  });
+
   it('Stop-Hook kann Weiterarbeit verlangen', async () => {
     const fs = new MemoryFs('P', {
       '.harness/einstellungen.json': JSON.stringify({ hooks: [{ event: 'Stop', language: 'shell', script: 'if ! ls fertig.txt >/dev/null 2>&1; then echo "fertig.txt fehlt noch" >&2; exit 2; fi' }] }),

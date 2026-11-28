@@ -26,12 +26,13 @@ import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
 import { DB, openKV } from '../agent/stores/kv';
 import { DEFAULT_SETTINGS, type Settings, SettingsStore } from '../agent/stores/settings';
-import { buildConversation, IDLE, type LiveState, type Notice, reduceAgentEvent, sessionFromSnapshot, type SessionView } from './conversation';
+import { buildConversation, IDLE, type LiveState, type Notice, reduceAgentEvent, sessionFromSnapshot, type SessionView, textOf } from './conversation';
 import { createStore, type Store } from './store';
 import type { SourceRef } from '@bh/agent-core';
 import { formatTokens } from './tool-describe';
 import type { ComposerInsert } from '../ui/Composer';
-import { type Attachment, formatAttachments } from './features/attachment-format';
+import { ATTACHMENT_ONLY_TEXT, type Attachment, attachmentNames, formatAttachments } from './features/attachment-format';
+import { COMMAND_WITH_ATTACHMENT_WARNING, commandKind, reattachMessage } from './features/attachments';
 import { loadQuota, quotaLine, quotaWarning } from './features/quota';
 
 export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help' | 'archive' | 'assistants';
@@ -231,7 +232,13 @@ export class AppController {
 
   /** Eigenes Tageskontingent neu laden (nach dem Start und nach jedem beendeten Zug) */
   async refreshQuota(): Promise<void> {
-    const quota = await loadQuota(this.gateway).catch(() => null);
+    let quota: Awaited<ReturnType<typeof loadQuota>>;
+    try {
+      quota = await loadQuota(this.gateway);
+    } catch {
+      // Gateway kurz nicht erreichbar: der bisherige Stand bleibt stehen, statt die Anzeige zu leeren
+      return;
+    }
     this.set({ quota });
     const warning = quotaWarning(quota);
     if (warning) this.toast(warning, 'warning');
@@ -964,7 +971,11 @@ export class AppController {
 
   // ───────────────────────── Gespräch ─────────────────────────
 
-  /** Eingabe aus dem Eingabefeld: Slash-Befehl oder Nachricht */
+  /** Slash-Befehl (bekannt), #-Notiz oder nichts davon */
+  commandKindOf(text: string): 'command' | 'note' | null {
+    return commandKind(text, (t) => !!parseSlashCommand(t, this.state.skills, this.state.extensions.commands));
+  }
+
   /**
    * Eingabe aus dem Eingabefeld: Slash-Befehl, #-Notiz oder Nachricht.
    * Während der Arbeit wird eine Nachricht eingesteuert (fließt beim nächsten Schritt ein);
@@ -975,7 +986,12 @@ export class AppController {
     const plain = !images.length && !attachments.length;
     let trimmed = text.trim();
     if (!trimmed && plain) return;
-    if (!trimmed && attachments.length) trimmed = 'Siehe Anhang.';
+    // Befehl oder Notiz mit Anhang: nicht als Nachricht senden (der Composer warnt schon vorher und behält die Eingabe)
+    if (!plain && this.commandKindOf(trimmed)) {
+      this.notice(COMMAND_WITH_ATTACHMENT_WARNING, 'warning');
+      return;
+    }
+    if (!trimmed && attachments.length) trimmed = ATTACHMENT_ONLY_TEXT;
     if (trimmed.startsWith('/') && plain) {
       const cmd = parseSlashCommand(trimmed, this.state.skills, this.state.extensions.commands);
       if (cmd) {
@@ -1188,12 +1204,18 @@ export class AppController {
 
   async rewind(turn: number, files: boolean, conversation: boolean): Promise<string | null> {
     try {
-      const turnText = this.state.session.turns.find((t) => t.turn === turn)?.text ?? '';
+      const start = this.state.session.turns.find((t) => t.turn === turn);
+      const turnText = start?.text ?? '';
+      // Anhänge kommen nicht mit ins Eingabefeld zurück: darauf hinweisen statt sie still fallen zu lassen
+      const userMsg = start ? this.state.session.messages[start.index] : undefined;
+      const lostAttachments = conversation && userMsg?.role === 'user' ? attachmentNames(textOf(userMsg)) : [];
       const r = await this.call('rewind', { turn, files, conversation });
       this.set({ session: sessionFromSnapshot(r.session), live: { ...IDLE }, notices: [], dialog: null });
-      if (conversation) this.insertIntoComposer(turnText);
+      if (conversation) this.insertIntoComposer(lostAttachments.length && turnText === ATTACHMENT_ONLY_TEXT ? '' : turnText);
       const parts = [files ? (r.restored.length ? `${r.restored.length} Datei${r.restored.length === 1 ? '' : 'en'} wiederhergestellt` : 'Keine Dateien zu ändern') : 'Dateien unverändert', conversation ? 'Gespräch zurückgesetzt' : 'Gespräch unverändert'];
-      this.notice(`Zurückgespult: ${parts.join(', ')}.${r.warnings.length ? `\n${r.warnings.join('\n')}` : ''}`, r.warnings.length ? 'warning' : 'info');
+      const reattach = reattachMessage(lostAttachments);
+      const lines = [...r.warnings, ...(reattach ? [reattach] : [])];
+      this.notice(`Zurückgespult: ${parts.join(', ')}.${lines.length ? `\n${lines.join('\n')}` : ''}`, lines.length ? 'warning' : 'info');
       const changes = await this.call('sessionChanges', {}).catch(() => []);
       this.set({ changed: Object.fromEntries(changes.map((c) => [c.path, true as const])), filesVersion: this.state.filesVersion + 1 });
       void this.reloadTree();

@@ -62,7 +62,8 @@ peer.handle({
   unmountFolder: async (a) => rt().unmountFolder(a.id),
   listDir: (a) => rt().listDir(a.path),
   listFiles: (a) => rt().listFiles(a.limit),
-  send: (a) => rt().send(a.input, a.display ? { display: a.display } : {}),
+  // display kommt aus app.submit nur, wenn Anhänge oder Ressourcen angehängt sind: Hooks sehen dann den getippten Text
+  send: (a) => rt().send(a.input, a.display ? { display: a.display, hookPrompt: a.display } : {}),
   steer: (a) => rt().steer(a.input, a.display),
   runCommand: (a) => rt().runCommand(a.name, a.args),
   setThinking: (a) => rt().setThinking(a.mode),

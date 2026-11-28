@@ -161,6 +161,11 @@ export interface SendOptions {
   model?: ModelChoice;
   /** Nutzernachricht stammt aus einer importierten Sitzung (Neu erzeugen): Marke bleibt erhalten */
   imported?: boolean;
+  /**
+   * Text, den UserPromptSubmit-Hooks als `prompt` bekommen (Vorgabe: der Modelltext). Die Oberfläche setzt hier den
+   * getippten Text, wenn Anhänge oder Ressourcen angehängt sind, damit Hooks deren Inhalte nicht sehen.
+   */
+  hookPrompt?: string;
 }
 
 export class AgentBusyError extends Error {
@@ -416,7 +421,7 @@ export class Agent {
         const h = await this.runHooks('SessionStart', { session_id: this.state.id }, hookFs, signal);
         if (h.context) extra.push(h.context);
       }
-      const hp = await this.runHooks('UserPromptSubmit', { prompt: text, session_id: this.state.id }, hookFs, signal);
+      const hp = await this.runHooks('UserPromptSubmit', { prompt: sendOpts.hookPrompt ?? text, session_id: this.state.id }, hookFs, signal);
       if (hp.blocked) {
         this.emit({ type: 'error', message: `Auftrag von einem Hook blockiert: ${hp.blocked}` });
         reason = 'error';
@@ -969,12 +974,12 @@ export class Agent {
   }
 
   /** Nutzernachricht bearbeiten und neu senden; der alte Verlauf bleibt als Version erhalten. */
-  async editAndResend(turn: number, content: string | ContentPart[], opts: { revertFiles?: boolean; display?: string } = {}): Promise<void> {
+  async editAndResend(turn: number, content: string | ContentPart[], opts: { revertFiles?: boolean; display?: string; hookPrompt?: string } = {}): Promise<void> {
     if (this._running) throw new AgentBusyError();
     if (opts.revertFiles) await this.workspace.rewind(turn);
     this.snapshotAndTruncate(turn);
     this.emit({ type: 'todos', todos: [] });
-    await this.send(content, { display: opts.display });
+    await this.send(content, { display: opts.display, hookPrompt: opts.hookPrompt });
   }
 
   /** Zu einer anderen Version eines Zugs wechseln (nur das Gespräch; Dateien bleiben unverändert). */
