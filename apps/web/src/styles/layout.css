@@ -816,6 +816,15 @@ li:focus-within > .row-action {
   align-items: center;
 }
 
+.side-palette {
+  margin: 0 0.5rem 0.25rem;
+  white-space: nowrap;
+}
+
+.side-palette kbd {
+  margin-left: auto;
+}
+
 .side-subtitle {
   display: flex;
   align-items: center;
