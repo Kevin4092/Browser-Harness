@@ -67,7 +67,7 @@ peer.handle({
   runCommand: (a) => rt().runCommand(a.name, a.args),
   setThinking: (a) => rt().setThinking(a.mode),
   contextBreakdown: () => rt().contextBreakdown(),
-  exportMarkdown: () => rt().exportMarkdown(),
+  exportMarkdown: (a) => rt().exportMarkdown(a.id),
   fork: (a) => rt().fork(a.turn),
   review: () => rt().review(),
   quickMemory: (a) => rt().quickMemory(a.text),

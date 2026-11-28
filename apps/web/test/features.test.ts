@@ -147,9 +147,15 @@ describe('Neue Funktionen der Laufzeit', () => {
 
     await rt.send('Frage eins');
     await rt.send('Frage zwei');
-    const md = rt.exportMarkdown();
+    const md = await rt.exportMarkdown();
     expect(md).toContain('## Nutzer');
     expect(md).toContain('Antwort zwei');
+    const firstId = rt.current.state.id;
+    await rt.newSession();
+    expect(await rt.exportMarkdown()).not.toContain('Antwort zwei');
+    expect(await rt.exportMarkdown(firstId)).toContain('Antwort zwei');
+    await expect(rt.exportMarkdown('gibt-es-nicht')).rejects.toThrow('gibt es nicht mehr');
+    await rt.loadSession(firstId);
 
     const oldId = rt.current.state.id;
     const fork = await rt.fork(1);

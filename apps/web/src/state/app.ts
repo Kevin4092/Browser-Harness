@@ -969,7 +969,7 @@ export class AppController {
     const plain = !images.length && !attachments.length;
     let trimmed = text.trim();
     if (!trimmed && plain) return;
-    if (!trimmed && attachments.length && !images.length) trimmed = 'Siehe Anhang.';
+    if (!trimmed && attachments.length) trimmed = 'Siehe Anhang.';
     if (trimmed.startsWith('/') && plain) {
       const cmd = parseSlashCommand(trimmed, this.state.skills, this.state.extensions.commands);
       if (cmd) {
@@ -1115,9 +1115,12 @@ export class AppController {
     }
   }
 
-  async exportConversation(): Promise<void> {
-    const md = await this.call('exportMarkdown', {});
-    const name = `${this.state.session.title.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'Sitzung'}.md`;
+  /** Gespräch als Markdown herunterladen (ohne id: die aktuelle Sitzung) */
+  async exportConversation(id?: string): Promise<void> {
+    const other = id && id !== this.state.session.id ? id : undefined;
+    const md = await this.call('exportMarkdown', other ? { id: other } : {});
+    const title = other ? (this.state.sessions.find((m) => m.id === other)?.title ?? 'Sitzung') : this.state.session.title;
+    const name = `${title.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'Sitzung'}.md`;
     const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;

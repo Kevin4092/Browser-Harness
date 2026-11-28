@@ -167,13 +167,13 @@ describe('Anhänge beim Bearbeiten', () => {
     const content = formatAttachments('Fass zusammen.', [{ name: 'Angebot.pdf', kind: 'pdf', text: 'Preis 100', truncated: false }]);
     await rt.send(content, { display: 'Fass zusammen.' });
     let conv = buildConversation(sessionFromSnapshot(rt.snapshot()), IDLE);
-    expect(conv[0]).toMatchObject({ kind: 'user', text: 'Fass zusammen.', attachments: ['Angebot.pdf'] });
+    expect(conv[0]).toMatchObject({ kind: 'user', text: 'Fass zusammen.', attachments: [{ name: 'Angebot.pdf', kind: 'pdf' }] });
 
     await rt.editAndResend(0, 'Nur den Preis, bitte.', false);
     const last = model.calls.at(-1)!.messages.filter((m) => m.role === 'user').at(-1)!;
     expect(String(last.content)).toContain('<anhang name="Angebot.pdf"');
     expect(String(last.content).startsWith('Nur den Preis, bitte.')).toBe(true);
     conv = buildConversation(sessionFromSnapshot(rt.snapshot()), IDLE);
-    expect(conv[0]).toMatchObject({ kind: 'user', text: 'Nur den Preis, bitte.', attachments: ['Angebot.pdf'] });
+    expect(conv[0]).toMatchObject({ kind: 'user', text: 'Nur den Preis, bitte.', attachments: [{ name: 'Angebot.pdf', kind: 'pdf' }] });
   });
 });

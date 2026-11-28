@@ -37,3 +37,9 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | 
   }, [...deps, n]);
   return { data: state.data, error: state.error, loading: state.loading, reload: () => setN((x) => x + 1) };
 }
+
+/** Apple-Geräte: Cmd statt Strg */
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** Anzeige des Palettenkürzels (Strg+K, auf dem Mac ⌘K) */
+export const PALETTE_SHORTCUT = IS_MAC ? '⌘K' : 'Strg+K';

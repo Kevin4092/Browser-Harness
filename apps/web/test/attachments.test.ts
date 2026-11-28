@@ -49,6 +49,16 @@ describe('Anhang-Format', () => {
     expect(attachmentNames(formatAttachments('', [pdf, pdf]))).toEqual(['Angebot.pdf', 'Angebot (2).pdf']);
   });
 
+  it('lässt getippte Marken stehen, die kein Block sind', () => {
+    const typed = 'Was bedeutet <anhang>? Und <anhang name="x"> mitten im Satz </anhang> hier.';
+    expect(attachmentNames(typed)).toEqual([]);
+    expect(stripAttachments(typed)).toBe(typed);
+    const content = formatAttachments(typed, [pdf]);
+    expect(attachmentNames(content)).toEqual(['Angebot.pdf']);
+    expect(stripAttachments(content)).toBe(typed);
+    expect(stripAttachments('Text über <ressource>-Blöcke')).toBe('Text über <ressource>-Blöcke');
+  });
+
   it('entfernt Anhang- und Ressourcenblöcke', () => {
     const withRes = `Schau dir @wiki:seite an\n\n<ressource server="wiki" uri="seite">\nInhalt\n</ressource>`;
     const content = formatAttachments(withRes, [pdf]);

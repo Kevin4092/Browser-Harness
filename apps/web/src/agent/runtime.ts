@@ -674,8 +674,11 @@ export class AgentRuntime {
     return this.agent.contextBreakdown();
   }
 
-  exportMarkdown(): string {
-    return exportMarkdown(this.agent.state);
+  async exportMarkdown(id?: string): Promise<string> {
+    if (!id || id === this.agent.state.id) return exportMarkdown(this.agent.state);
+    const rec = await this.deps.sessions.get(id);
+    if (!rec) throw new Error('Diese Sitzung gibt es nicht mehr.');
+    return exportMarkdown(rec.state);
   }
 
   /** Neue Sitzung ab einem Zug abzweigen (ohne Zug: das ganze Gespräch) */

@@ -29,7 +29,7 @@ import { importSessionFile } from '../state/features/share';
 import { filterSessions } from '../agent/stores/sessions';
 import { relativeTime } from '../agent/stores/folders';
 import { app, type View } from '../state/app';
-import { useApp, useDebounced } from './hooks';
+import { PALETTE_SHORTCUT, useApp, useDebounced } from './hooks';
 import { fileIcon } from './icons';
 
 export function Sidebar() {
@@ -49,7 +49,7 @@ export function Sidebar() {
       <button type="button" className="nav-btn side-palette" data-tour="palette" onClick={() => app.openDialog({ type: 'palette' })}>
         <MagnifyingGlass size={18} aria-hidden />
         Suchen und springen
-        <kbd aria-label="Tastenkürzel Strg+K">Strg+K</kbd>
+        <kbd aria-label={`Tastenkürzel ${PALETTE_SHORTCUT}`}>{PALETTE_SHORTCUT}</kbd>
       </button>
       <div className="sidebar-scroll">
         <FolderSection />

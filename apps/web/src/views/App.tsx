@@ -24,7 +24,7 @@ export function App() {
       // Strg+K (Mac: Cmd+K): Befehlspalette – nicht, solange ein Dialog oder eine Rückfrage offen ist
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         const s = app.state;
-        if (s.phase !== 'ready' || s.view === 'start') return;
+        if (s.phase !== 'ready') return;
         e.preventDefault();
         if (!s.dialog && !s.pending.length && !s.tour && !document.querySelector('dialog[open]')) app.openDialog({ type: 'palette' });
         return;

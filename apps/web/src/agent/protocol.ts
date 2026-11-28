@@ -203,7 +203,8 @@ export interface WorkerApi {
   runCommand(arg: { name: string; args: string }): Promise<void>;
   setThinking(arg: { mode: ThinkingMode }): void;
   contextBreakdown(arg: Record<string, never>): Promise<ContextBreakdown>;
-  exportMarkdown(arg: Record<string, never>): string;
+  /** Gespräch als Markdown (ohne id: die aktuelle Sitzung) */
+  exportMarkdown(arg: { id?: string }): Promise<string>;
   fork(arg: { turn?: number }): Promise<SessionSnapshot>;
   review(arg: Record<string, never>): Promise<void>;
   quickMemory(arg: { text: string }): Promise<{ name: string; description: string } | null>;

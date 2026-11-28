@@ -194,7 +194,7 @@ function UserMessage({ item, running }: { item: Extract<ConvItem, { kind: 'user'
           </div>
         )}
         <p>{text}</p>
-        {attachments.length > 0 && <AttachmentChips items={attachments.map((name) => ({ name }))} />}
+        {attachments.length > 0 && <AttachmentChips items={attachments} />}
       </div>
       {turn !== undefined && version && (
         <div className="msg-versions">
