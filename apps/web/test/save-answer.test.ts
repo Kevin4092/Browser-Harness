@@ -61,6 +61,37 @@ describe('answerMarkdown', () => {
   });
 });
 
+describe('answerMarkdown: eingerückter Code', () => {
+  const quellen = '\n\n## Quellen\n\n1. a.txt\n';
+
+  it('lässt eingerückte Codeblöcke stehen (Leerzeichen, Tab, nach Leerzeilen im Block)', () => {
+    const code = 'So:\n\n    if [[ -f x ]]; then\n\n    fi [[ -d y ]]\n\n\t[[ -n z ]]\n\n';
+    expect(answerMarkdown(`${code}Beleg [[a.txt]].`, [])).toBe(`${code}Beleg [1].${quellen}`);
+    expect(answerMarkdown('    [[ -f x ]]', [])).toBe('    [[ -f x ]]');
+    expect(answerMarkdown('## Skript\n    [[ -f x ]]', [])).toBe('## Skript\n    [[ -f x ]]');
+    expect(answerMarkdown('```\na\n```\n    [[ -f x ]]', [])).toBe('```\na\n```\n    [[ -f x ]]');
+  });
+
+  it('hält eingerückte Fortsetzungen in Listen und Absätzen für Text', () => {
+    expect(answerMarkdown('- Punkt\n\n    Mehr [[a.txt]].', [])).toBe(`- Punkt\n\n    Mehr [1].${quellen}`);
+    expect(answerMarkdown('1. Eins\n    - Unterpunkt [[a.txt]]', [])).toBe(`1. Eins\n    - Unterpunkt [1]${quellen}`);
+    expect(answerMarkdown('- a\n    - b\n\n        Tief [[a.txt]]', [])).toBe(`- a\n    - b\n\n        Tief [1]${quellen}`);
+    expect(answerMarkdown('Absatz\n    weiter [[a.txt]]', [])).toBe(`Absatz\n    weiter [1]${quellen}`);
+  });
+
+  it('erkennt eingerückten und umzäunten Code in Listen und Zitatblöcken', () => {
+    for (const text of ['- Punkt\n\n      [[ -f x ]]', '- ```sh\n  [[ -f x ]]\n  ```', '>     [[ -f x ]]', '> ```sh\n> [[ -f x ]]\n> ```']) {
+      expect(answerMarkdown(text, [])).toBe(text);
+    }
+    expect(answerMarkdown('> ```\n> offen\n\nDanach [[a.txt]].', [])).toBe(`> \`\`\`\n> offen\n\nDanach [1].${quellen}`);
+  });
+
+  it('beendet die Liste mit einem nicht eingerückten Absatz', () => {
+    const text = '- Punkt\n\nAbsatz\n\n    [[ -f x ]]';
+    expect(answerMarkdown(text, [])).toBe(text);
+  });
+});
+
 describe('renderDocument', () => {
   it('liefert für Word und PDF Bytes mit richtiger Signatur', async () => {
     const documents = createDocumentService();
@@ -115,6 +146,23 @@ describe('saveAnswer', () => {
       { format: 'docx', markdown: '# Zusammenfassung', title: undefined },
       { format: 'pdf', markdown: '# Zusammenfassung', title: 'Zusammenfassung' },
     ]);
+  });
+
+  it('benennt nach dem Antworttext, nicht nach der angehängten Quellenliste', async () => {
+    for (const format of ['docx', 'pdf'] as const) {
+      const { deps, log } = fakeDeps();
+      await saveAnswer(format, 'Der Umsatz stieg [[bericht.pdf]].', 'Umsatzanalyse', deps);
+      expect(log.downloads.map((d) => d.name)).toEqual([`Umsatzanalyse.${format}`]);
+      expect(log.renders).toEqual([
+        { format, markdown: 'Der Umsatz stieg [1].\n\n## Quellen\n\n1. bericht.pdf\n', title: format === 'pdf' ? 'Umsatzanalyse' : undefined },
+      ]);
+    }
+  });
+
+  it('nimmt die Quellen aus den Werkzeugaufrufen mit', async () => {
+    const { deps, log } = fakeDeps();
+    await saveAnswer('docx', 'Text', 'A', deps, [{ kind: 'file', ref: 'x/b.txt', label: 'x/b.txt' }]);
+    expect(log.renders).toMatchObject([{ markdown: 'Text\n\n## Quellen\n\n1. b.txt\n' }]);
   });
 
   it('lädt ohne Auswahl-Dialog herunter', async () => {

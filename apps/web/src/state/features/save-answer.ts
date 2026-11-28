@@ -14,34 +14,77 @@ const TYPES: Record<SaveFormat, { mime: string; description: string }> = {
 
 // ───────────────────────── Markdown ─────────────────────────
 
-/** Zerlegt in Fließtext und umzäunte Codeblöcke; `open` ist der Zaun eines nicht geschlossenen Blocks. */
-function splitFences(markdown: string): { parts: { code: boolean; text: string }[]; open?: string } {
+const QUOTE = /^(?: {0,3}>[ \t]?)*/;
+
+/** Spalte des ersten Zeichens (Tabulator bis zur nächsten Vierergrenze) */
+function indentOf(line: string): number {
+  let col = 0;
+  for (const ch of /^[ \t]*/.exec(line)![0]) col += ch === '\t' ? 4 - (col % 4) : 1;
+  return col;
+}
+
+/**
+ * Zerlegt in Fließtext und Codeblöcke (umzäunt oder eingerückt, auch in Listen und Zitatblöcken);
+ * `open` ist der Zaun eines am Ende nicht geschlossenen Blocks. Im Zweifel gilt eine Zeile als Code:
+ * dort bleibt der Text, wie er ist.
+ */
+function splitCode(markdown: string): { parts: { code: boolean; text: string }[]; open?: string } {
   const parts: { code: boolean; text: string }[] = [];
-  let fence: string | undefined;
-  let buf = '';
-  const flush = (code: boolean) => {
-    if (buf) parts.push({ code, text: buf });
-    buf = '';
+  const add = (code: boolean, text: string) => {
+    const last = parts[parts.length - 1];
+    if (last?.code === code) last.text += text;
+    else parts.push({ code, text });
   };
+  let fence: { mark: string; depth: number } | undefined;
+  let depth = 0;
+  let lists: number[] = []; // Inhaltsspalte je offenem Listenpunkt
+  let paragraph = false; // läuft ein Absatz, setzt eine Einrückung ihn nur fort
+
   for (const line of markdown.split(/(?<=\n)/)) {
-    if (fence) {
-      buf += line;
-      const end = /^[ \t]*(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(line)?.[1];
-      if (end && end[0] === fence[0] && end.length >= fence.length) {
-        flush(true);
-        fence = undefined;
-      }
+    const quote = QUOTE.exec(line)![0];
+    const level = quote.split('>').length - 1;
+    if (fence && level >= fence.depth) {
+      const inner = line.replace(new RegExp(`^(?: {0,3}>[ \\t]?){${fence.depth}}`), '');
+      const end = /^[ \t]*(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(inner)?.[1];
+      add(true, line);
+      if (end && end[0] === fence.mark[0] && end.length >= fence.mark.length && indentOf(inner) < (lists.at(-1) ?? 0) + 4) fence = undefined;
       continue;
     }
-    const start = /^[ \t]*(`{3,}(?=[^`]*$)|~{3,})/.exec(line.trimEnd())?.[1];
-    if (start) {
-      flush(false);
-      fence = start;
+    fence = undefined; // ein Zaun im Zitatblock endet mit dem Zitatblock
+    if (level !== depth) {
+      lists = [];
+      if (level > depth) paragraph = false;
+      depth = level;
     }
-    buf += line;
+
+    const body = line.slice(quote.length).trimEnd();
+    if (!body) {
+      add(false, line);
+      paragraph = false;
+      continue;
+    }
+    const indent = indentOf(body);
+    const rule = /^[ \t]*([-*_])([ \t]*\1){2,}$/.test(body);
+    const marker = rule ? null : /^[ \t]*([-+*]|\d{1,9}[.)])([ \t]+|$)/.exec(body);
+    const rest = body.slice(marker ? marker[0].length : 0).trimStart();
+    const start = /^(`{3,}(?=[^`]*$)|~{3,})/.exec(rest)?.[1];
+    const heading = /^#{1,6}([ \t]|$)/.test(rest);
+    if (!paragraph || marker || rule || start || heading) {
+      while (lists.length && indent < lists[lists.length - 1]!) lists.pop();
+    }
+    if (indent >= (lists.at(-1) ?? 0) + 4) {
+      add(!paragraph, line);
+      continue;
+    }
+    if (marker) {
+      const gap = marker[2]!.length;
+      lists.push(indent + marker[1]!.length + (gap >= 1 && gap <= 4 ? gap : 1));
+    }
+    if (start) fence = { mark: start, depth: level };
+    add(start !== undefined, line);
+    paragraph = !start && !heading && !rule && rest !== '';
   }
-  flush(fence !== undefined);
-  return { parts, open: fence };
+  return { parts, open: fence && fence.depth === 0 ? fence.mark : undefined };
 }
 
 /** Inline-Code (Gruppe 1) oder Zitat `[[…]]` – was zuerst beginnt, gewinnt */
@@ -63,7 +106,7 @@ function sourceLine(s: SourceRef): string {
  * `fromTools` sind die Quellen aus den Werkzeugaufrufen des Zugs.
  */
 export function answerMarkdown(markdown: string, fromTools: SourceRef[]): string {
-  const { parts, open } = splitFences(markdown);
+  const { parts, open } = splitCode(markdown);
   const citable = parts
     .filter((p) => !p.code)
     .map((p) => p.text.replace(CODE_OR_CITATION, (m) => (m.startsWith('`') ? ' ' : m)))
@@ -89,7 +132,7 @@ export function answerMarkdown(markdown: string, fromTools: SourceRef[]): string
 // ───────────────────────── Dateiname ─────────────────────────
 
 function firstHeading(markdown: string): string | undefined {
-  for (const part of splitFences(markdown).parts) {
+  for (const part of splitCode(markdown).parts) {
     if (part.code) continue;
     for (const m of part.text.matchAll(/^ {0,3}#{1,6}[ \t]+(.+)$/gm)) {
       const text = m[1]!
@@ -148,9 +191,10 @@ export interface SaveDeps {
 /**
  * Erst den Ort wählen lassen (der Dialog braucht den frischen Klick), dann erzeugen und schreiben;
  * ohne Auswahl-Dialog wird heruntergeladen. Abbruch im Dialog ist kein Fehler.
+ * `text` ist die Antwort, wie sie ist: Der Name kommt aus ihr, nicht aus der angehängten Quellenliste.
  */
-export async function saveAnswer(format: SaveFormat, markdown: string, sessionTitle: string, deps: SaveDeps): Promise<void> {
-  const base = baseName(markdown, sessionTitle);
+export async function saveAnswer(format: SaveFormat, text: string, sessionTitle: string, deps: SaveDeps, fromTools: SourceRef[] = []): Promise<void> {
+  const base = baseName(text, sessionTitle);
   let name = `${base}.${format}`;
   const { mime, description } = TYPES[format];
   try {
@@ -164,7 +208,7 @@ export async function saveAnswer(format: SaveFormat, markdown: string, sessionTi
       }
     }
     // Word setzt den Titel sichtbar vor den Text, deshalb bekommt ihn nur das PDF (als Eigenschaft der Datei).
-    const bytes = await deps.render({ format, markdown, title: format === 'pdf' ? base : undefined });
+    const bytes = await deps.render({ format, markdown: answerMarkdown(text, fromTools), title: format === 'pdf' ? base : undefined });
     if (handle) {
       const writable = await handle.createWritable();
       try {

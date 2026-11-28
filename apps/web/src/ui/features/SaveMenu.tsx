@@ -4,7 +4,7 @@ import { FileDoc, FilePdf, Printer } from '@phosphor-icons/react';
 import { useRef } from 'react';
 import { app } from '../../state/app';
 import type { ConvItem } from '../../state/conversation';
-import { answerMarkdown, printAnswer, type SaveFormat, saveAnswer, type SavePicker } from '../../state/features/save-answer';
+import { printAnswer, type SaveDeps, type SaveFormat, saveAnswer, type SavePicker } from '../../state/features/save-answer';
 import { ActionMenu } from '../ActionMenu';
 
 type AssistantItem = Extract<ConvItem, { kind: 'assistant' }>;
@@ -26,12 +26,13 @@ function save(format: SaveFormat, { text, turn, lastOfTurn }: AssistantItem) {
   const fromTools =
     turn !== undefined && lastOfTurn ? sourcesForTurn({ turns: session.turns, messages: session.messages } as SessionState, turn) : [];
   const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
-  void saveAnswer(format, answerMarkdown(text, fromTools), session.title, {
+  const deps: SaveDeps = {
     render: (arg) => app.feature.call('renderDocument', arg),
     toast: (message, tone) => app.toast(message, tone),
     picker: picker?.bind(window),
     download,
-  });
+  };
+  void saveAnswer(format, text, session.title, deps, fromTools);
 }
 
 export function SaveMenu({ item }: { item: AssistantItem }) {
