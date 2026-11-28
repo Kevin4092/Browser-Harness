@@ -126,7 +126,7 @@ export function HelpView() {
         <ul>
           <li><strong>Daumen</strong> unter der letzten Antwort eines Auftrags: Daumen hoch zählt sofort. Beim Daumen runter fragt ein Feld, was nicht gepasst hat; der Grund ist freiwillig, gesendet wird mit „Senden“.</li>
           <li><strong>Gezählt</strong> werden nur Tag, Modell, Wertung und Grund – ohne deinen Namen und ohne Inhalte.</li>
-          <li><strong>Frage und Antwort</strong> gehen nur mit, wenn du das Häkchen setzt (es ist aus). Vorher siehst du genau, was gesendet wird, auch die Namen der benutzten Werkzeuge. Angehängte Dateien gehen nicht mit, die Antwort kann aber daraus zitieren. Die Administratoren können den Fall lesen; nach einer festgelegten Frist wird er gelöscht. Nach einem Daumen hoch geht das über „Als gutes Beispiel einreichen“.</li>
+          <li><strong>Frage und Antwort</strong> gehen nur mit, wenn du das Häkchen setzt (es ist aus). Das Häkchen gibt es nur, wenn deine Organisation das Einreichen eingeschaltet hat. Vorher siehst du genau, was gesendet wird, auch die Namen der benutzten Werkzeuge. Deine Dateien und die Eingaben der Werkzeuge gehen nicht mit; zitiert die Antwort aus einer Datei, geht dieses Zitat aber mit, so wie in der Vorschau zu sehen. Die Administratoren können den Fall lesen; nach einer festgelegten Frist wird er gelöscht. Nach einem Daumen hoch geht das über „Als gutes Beispiel einreichen“.</li>
           <li>Eine gesendete Rückmeldung lässt sich nicht zurücknehmen.</li>
         </ul>
       </section>
@@ -136,7 +136,7 @@ export function HelpView() {
         <ul>
           <li><strong>Weitergeben:</strong> Menü ⋯ an der Sitzung → „Weitergeben …“ oder /export. „Zum Weiterarbeiten (Sitzungsdatei)“ lässt sich importieren, „Zum Lesen (Markdown)“ öffnet jeder Editor.</li>
           <li>Es gibt keinen Link: Du lädst eine Datei herunter und schickst sie selbst. Sie enthält das Gespräch im Klartext.</li>
-          <li><strong>Arbeitsschritte:</strong> In der Sitzungsdatei sind sie nur dabei, wenn du „Arbeitsschritte mitgeben“ ankreuzt (es ist aus). Die Markdown-Datei enthält sie immer, mit gekürzten Ergebnissen. Sie können Inhalte gelesener Dateien enthalten.</li>
+          <li><strong>Arbeitsschritte:</strong> In der Sitzungsdatei sind sie nur dabei, wenn du „Arbeitsschritte mitgeben“ ankreuzt (es ist aus). Ohne sie fehlen auch Zusammenfassungen des Verlaufs und eingebundene Ressourcen. Die Markdown-Datei enthält sie immer, mit gekürzten Ergebnissen. Sie können Inhalte gelesener Dateien enthalten.</li>
           <li><strong>Angehängte Dateien:</strong> Ihr Text gehört zu deiner Nachricht und steht in der Sitzungsdatei, auch ohne Arbeitsschritte.</li>
           <li><strong>Importieren:</strong> „Sitzung importieren“ (Symbol bei den Sitzungen in der Seitenleiste) oder über {PALETTE_SHORTCUT}. Der bisherige Verlauf erscheint als reiner Text ohne Formatierung. Beim Import wird nichts ausgeführt, und die Dateien, um die es ging, kommen nicht mit.</li>
         </ul>

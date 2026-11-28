@@ -2,6 +2,7 @@
  * Daumen hoch/runter an einer Antwort, Gründe und freiwilliges Einreichen.
  * Nur an der letzten Antwort eines Zugs. Daumen hoch zählt sofort; Daumen runter öffnet ein kleines Feld mit Gründen.
  * Frage und Antwort gehen nur mit Häkchen hinaus (Vorgabe aus), und das Häkchen klappt die Vorschau des Gesendeten auf.
+ * Häkchen und „Als gutes Beispiel einreichen“ gibt es nur, wenn das Gateway Fälle annimmt (features.feedbackCases).
  */
 import type { FeedbackReason } from '@bh/model-client';
 import { ThumbsDown, ThumbsUp } from '@phosphor-icons/react';
@@ -24,8 +25,12 @@ import { useApp } from '../hooks';
 
 type AssistantItem = Extract<ConvItem, { kind: 'assistant' }>;
 
+/** Nimmt das Gateway eingereichte Fälle an? (feedback.casesEnabled, Vorgabe aus) */
+const casesEnabled = (s: { config?: { features?: unknown } | null }) => !!(s.config?.features as { feedbackCases?: boolean } | undefined)?.feedbackCases;
+
 export function FeedbackButtons({ item }: { item: AssistantItem }) {
   const session = useApp((s) => s.session);
+  const casesOn = useApp(casesEnabled);
   const key = feedbackStorageKey(session.id, item);
   const [stored, setStored] = useState<StoredRating | null>(() => readRating(key));
   const [panel, setPanel] = useState<null | 'up' | 'down'>(null);
@@ -49,8 +54,9 @@ export function FeedbackButtons({ item }: { item: AssistantItem }) {
     setBusy(true);
     try {
       const body = buildFeedbackBody({ rating, reason: opts.reason, model: session.modelId, withCase: !!opts.caseData, caseData: opts.caseData, followUp: opts.followUp });
-      await sendFeedback(app.gateway, body);
-      remember({ rating, submitted: true, ...(body.case || stored?.caseSent ? { caseSent: true } : {}) });
+      const { caseStored } = await sendFeedback(app.gateway, body);
+      if (body.case && !caseStored) app.toast('Deine Wertung ist gezählt. Den Fall hat der Server nicht gespeichert, heute ist die Grenze erreicht.', 'info');
+      remember({ rating, submitted: true, ...(caseStored || stored?.caseSent ? { caseSent: true } : {}) });
       setPanel(null);
       setThanks(true);
       return true;
@@ -63,7 +69,7 @@ export function FeedbackButtons({ item }: { item: AssistantItem }) {
   };
 
   const done = !!stored?.submitted;
-  const canSubmitCase = !!feedbackCaseFor(session, item);
+  const canSubmitCase = casesOn && !!feedbackCaseFor(session, item);
   const up = stored?.rating === 'up';
   const down = stored?.rating === 'down';
   const doneTitle = 'Deine Rückmeldung ist gesendet.';
@@ -105,6 +111,7 @@ export function FeedbackButtons({ item }: { item: AssistantItem }) {
         <FeedbackPanel
           kind={panel}
           item={item}
+          casesOn={casesOn}
           busy={busy}
           onCancel={() => setPanel(null)}
           onSend={(reason, caseData) => (panel === 'up' ? send('up', { caseData, followUp: true }) : send('down', { reason, caseData }))}
@@ -117,12 +124,14 @@ export function FeedbackButtons({ item }: { item: AssistantItem }) {
 function FeedbackPanel({
   kind,
   item,
+  casesOn,
   busy,
   onCancel,
   onSend,
 }: {
   kind: 'up' | 'down';
   item: AssistantItem;
+  casesOn: boolean;
   busy: boolean;
   onCancel(): void;
   onSend(reason: FeedbackReason | null, caseData: FeedbackCaseData | null): Promise<boolean>;
@@ -130,7 +139,7 @@ function FeedbackPanel({
   const session = useApp((s) => s.session);
   const [reason, setReason] = useState<FeedbackReason | null>(null);
   const [withCase, setWithCase] = useState(false);
-  const caseData = useMemo(() => feedbackCaseFor(session, item), [session, item]);
+  const caseData = useMemo(() => (casesOn ? feedbackCaseFor(session, item) : null), [casesOn, session, item]);
   const id = useId();
   const canSend = !busy && (kind === 'down' || (withCase && !!caseData));
 
@@ -197,7 +206,9 @@ function FeedbackPreview({ kind, reason, model, data }: { kind: 'up' | 'down'; r
         <dt>Werkzeuge</dt>
         <dd>{data.tools.length ? data.tools.join(', ') : 'keine'}</dd>
       </dl>
-      <p className="feedback-preview-note">Nicht gesendet werden dein Name, deine Abteilung, die Sitzung, Dateiinhalte und Werkzeugeingaben.</p>
+      <p className="feedback-preview-note">
+        Nicht gesendet werden dein Name, deine Abteilung, die Sitzung, deine Dateien und Werkzeugeingaben. Zitiert die Antwort aus einer Datei, geht dieses Zitat mit, so wie oben zu sehen.
+      </p>
     </div>
   );
 }

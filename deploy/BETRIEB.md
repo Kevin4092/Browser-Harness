@@ -83,7 +83,7 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `static` | `webDir`, `officeDir`, `pyodideDir` |
 | `cors.origins` | Standard leer (kein CORS). Nur füllen, wenn eine andere Herkunft zugreifen muss |
 | `stats` | `minGroupSize` (Abteilungen unter dieser Personenzahl werden zusammengefasst), `retentionDays` (gilt auch für die Zählung der Rückmeldungen) |
-| `feedback` | `caseRetentionDays`: Tage, nach denen freiwillig eingereichte Rückmeldefälle gelöscht werden (Standard 180, mindestens 1; siehe Abschnitt 7) |
+| `feedback` | `casesEnabled`: Nutzer dürfen Fälle (Frage und Antwort) einreichen (Standard `false`; erst nach Freigabe durch Betriebsrat und Datenschutz einschalten, siehe Abschnitt 7). Das anonyme Zählen ist davon unabhängig immer an. `caseRetentionDays`: Tage, nach denen eingereichte Rückmeldefälle gelöscht werden (Standard 180, mindestens 1) |
 
 Umgebungsvariablen: `BH_CONFIG`, `BH_PORT`, `BH_HOST`, `BH_PUBLIC_URL`, `BH_DATA_DIR`, `BH_AUTH_MODE`, `BH_SESSION_SECRET`,
 `BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_LIBREOFFICE`, `BH_PYODIDE_DIR`.
@@ -249,8 +249,10 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
 - Angehängte Dateien liest der Browser selbst. Ihr Text steht in der Sitzung im Browser und geht mit der Nachricht an den Modellserver
   (Bilder ohne Bildmodell an die eingerichtete Texterkennung).
 - Weitergegebene Sitzungen laufen nicht über das Gateway, und es gibt keine Freigabelinks: Der Nutzer lädt eine Datei im Klartext herunter
-  und verschickt sie selbst. In der Sitzungsdatei sind die Arbeitsschritte (mit möglichen Dateiinhalten) nur auf Wunsch enthalten; der
-  Text angehängter Dateien gehört zur Nachricht des Nutzers und steht immer darin, auch ohne Arbeitsschritte. Der Markdown-Export enthält
+  und verschickt sie selbst. In der Sitzungsdatei sind die Arbeitsschritte (mit möglichen Dateiinhalten) nur auf Wunsch enthalten; ohne
+  sie fallen auch Denkprozess, Verlaufszusammenfassungen (ersetzt durch einen Platzhalter), eingebundene Ressourcen und Hinweise von
+  Hooks weg. Der Text angehängter Dateien gehört zur Nachricht des Nutzers und steht immer darin, auch ohne Arbeitsschritte. Der
+  Markdown-Export enthält
   immer alle Werkzeugaufrufe und von jedem Ergebnis bis zu 3000 Zeichen, also möglicherweise Dateiinhalte. Beim Import wird nichts
   ausgeführt; der übernommene Verlauf erscheint als reiner Text ohne Formatierung. Wer solche Dateien verschicken darf, regelt die Firma.
 - Ob jemand den Rundgang schon beantwortet oder gesehen hat, liegt als einzelner Wahrheitswert bei den persönlichen Daten auf dem
@@ -259,14 +261,17 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
 
 **Rückmeldungen zu Antworten**
 
-> **Vor der Nutzung freigeben lassen:** Betriebsrat und Datenschutzbeauftragte müssen die Funktion genehmigen, vor allem die
-> eingereichten Fälle. Die Konfiguration hat keinen Schalter, um sie abzustellen. Die Freigabe muss deshalb vorliegen, bevor
-> dieser Stand an die Nutzer geht.
+> **Fälle erst nach Freigabe einschalten:** Das Einreichen von Fällen ist abgeschaltet (`feedback.casesEnabled: false`, auch in
+> `deploy/config/gateway-config.json`). Erst einschalten, wenn Betriebsrat und Datenschutzbeauftragte zugestimmt haben. Solange es
+> aus ist, zeigt die Oberfläche weder das Häkchen noch „Als gutes Beispiel einreichen“, und das Gateway speichert keine Fälle
+> (eine mitgeschickte Wertung zählt weiter, ein nachgereichter Fall wird mit 404 abgewiesen). Auch die anonyme Zählung sollte
+> den beiden Stellen bekannt sein.
 
 - **Zählung:** Jede Rückmeldung (Daumen hoch oder runter, optional ein Grund) erhöht einen Zähler je Tag, Modell, Wertung und Grund.
   Er enthält keine Nutzerkennung, keine Abteilung und keine Inhalte. Bei sehr wenigen Nutzern kann ein einzelner Zählerstand trotzdem
-  Rückschlüsse zulassen; eine Mindestgruppengröße gibt es hier nicht. Aufbewahrung: `stats.retentionDays`.
-- **Freiwillige Fälle:** Nur wenn der Nutzer das Häkchen setzt (Vorgabe aus) und die Vorschau sieht, speichert das Gateway Frage,
+  Rückschlüsse zulassen; eine Mindestgruppengröße gibt es hier nicht. Aufbewahrung: `stats.retentionDays`. Wertungen für ein Modell,
+  das nicht mehr eingerichtet ist, zählen unter `unbekannt`.
+- **Freiwillige Fälle:** Nur wenn `feedback.casesEnabled` an ist, der Nutzer das Häkchen setzt (Vorgabe aus) und die Vorschau sieht, speichert das Gateway Frage,
   Antwort, Namen der benutzten Werkzeuge, Tag, Modell, Wertung und Grund. Ohne Nutzerkennung und ohne Uhrzeit. Blöcke angehängter
   Dateien und Ressourcen werden aus der Frage entfernt. Frage und Antwort selbst können Namen, Dateiinhalte (als Zitat oder
   Zusammenfassung) und andere personenbezogene Daten enthalten.
@@ -279,6 +284,8 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
 - **Auskunft und Löschung:** Weil Fälle keine Nutzerkennung tragen, kann ein Nutzer eine Einsendung nicht selbst zurückziehen. Auf Bitte
   sucht ein Administrator den Fall am Inhalt heraus und löscht ihn.
 - **Missbrauchsschutz:** höchstens 30 Rückmeldungen je Nutzer und Minute (nur im Arbeitsspeicher geführt), höchstens 64 KB je Meldung.
+  Höchstens 20 Fälle je Nutzer und Tag (ebenfalls nur im Arbeitsspeicher, nach einem Neustart neu gezählt) und höchstens 5000 Fälle
+  insgesamt; darüber zählt eine Wertung weiter, der Fall wird nicht gespeichert (die Oberfläche sagt das dem Nutzer).
   Wer nach einem Daumen hoch noch ein gutes Beispiel einreicht, wird nicht doppelt gezählt (`followUp`); ohne Nutzerbezug kann das
   Gateway das nicht nachprüfen.
 

@@ -95,6 +95,6 @@
   },
 
   "stats": { "minGroupSize": 5, "retentionDays": 400 },
-  "feedback": { "caseRetentionDays": 180 },
+  "feedback": { "caseRetentionDays": 180, "casesEnabled": false },
   "cors": { "origins": [] }
 }

@@ -4,14 +4,17 @@
  *
  * Datenschutzgrenze: Ohne Häkchen gehen nur Wertung, Grund und Modell hinaus. Mit Häkchen zusätzlich die Frage wie
  * getippt (ohne Anhang- und Ressourcenblöcke), der Antworttext und die Namen der benutzten Werkzeuge – nie
- * Werkzeugeingaben, Dateiinhalte, Nutzer, Abteilung oder Sitzung.
+ * Werkzeugeingaben, Dateien, Nutzer, Abteilung oder Sitzung (Zitate aus Dateien in der Antwort gehen mit; die Vorschau zeigt sie).
  */
 import type { FeedbackBody, FeedbackCase, FeedbackReason, GatewayClient } from '@bh/model-client';
 import { textOf, type ConvItem, type SessionView } from '../conversation';
-import { stripAttachments } from './attachment-format';
+import { ATTACHMENT_ONLY_TEXT, stripAttachments } from './attachment-format';
 
 export const QUESTION_MAX = 8_000;
 export const ANSWER_MAX = 32_000;
+/** Wie im Gateway (feedback.ts): Namen, die es ablehnen würde, gehen nicht hinaus */
+const TOOL_NAME = /^[\w.:-]{1,100}$/;
+const TOOLS_MAX = 100;
 
 export const REASONS: readonly { id: FeedbackReason; label: string }[] = [
   { id: 'falsch', label: 'Falsch' },
@@ -35,7 +38,8 @@ export function feedbackCaseFor(session: SessionView, item: Pick<AssistantItem, 
   if (item.turn === undefined) return null;
   const start = session.turns.find((t) => t.turn === item.turn);
   const user = start ? session.messages[start.index] : undefined;
-  if (!start || !user || user.role !== 'user') return null;
+  // Importierte Fragen stammen aus einer anderen Sitzung (womöglich von jemand anderem)
+  if (!start || !user || user.role !== 'user' || user.imported) return null;
   const question = stripAttachments(user.display ?? textOf(user)).slice(0, QUESTION_MAX);
   const tools: string[] = [];
   for (let i = start.index + 1; i <= item.index && i < session.messages.length; i++) {
@@ -43,12 +47,12 @@ export function feedbackCaseFor(session: SessionView, item: Pick<AssistantItem, 
     if (m.role !== 'assistant') continue;
     for (const call of m.tool_calls ?? []) {
       const name = session.tools[call.id]?.call?.name ?? call.function.name;
-      if (name && !tools.includes(name)) tools.push(name);
+      if (name && TOOL_NAME.test(name) && !tools.includes(name) && tools.length < TOOLS_MAX) tools.push(name);
     }
   }
   const answer = item.text.trim().slice(0, ANSWER_MAX);
   // Nur-Anhang-Frage oder Zug ohne Antworttext: nichts zum Nachstellen
-  if (!question.trim() || !answer) return null;
+  if (!question.trim() || question.trim() === ATTACHMENT_ONLY_TEXT || !answer) return null;
   return { question, answer, tools };
 }
 
@@ -73,8 +77,10 @@ export function buildFeedbackBody(o: {
   return body;
 }
 
-export async function sendFeedback(gateway: Pick<GatewayClient, 'feedback'>, body: FeedbackBody): Promise<void> {
-  await gateway.feedback(body);
+/** Sendet die Rückmeldung; `caseStored: false`, wenn das Gateway einen mitgeschickten Fall nicht gespeichert hat. */
+export async function sendFeedback(gateway: Pick<GatewayClient, 'feedback'>, body: FeedbackBody): Promise<{ caseStored: boolean }> {
+  const res = await gateway.feedback(body);
+  return { caseStored: !!body.case && res?.caseStored !== false };
 }
 
 // ───────────────────────── lokale Merkliste ─────────────────────────

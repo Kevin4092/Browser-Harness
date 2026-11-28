@@ -186,6 +186,8 @@ export interface GatewayConfig {
     stt?: boolean;
     /** Vorlesen über einen Sprachdienst des Servers (sonst lokale Browserstimmen) */
     tts?: boolean;
+    /** Rückmeldung: Fälle (Frage und Antwort) dürfen eingereicht werden (feedback.casesEnabled) */
+    feedbackCases?: boolean;
   };
   /** Ankündigungen für alle Nutzer (Banner) */
   announcements?: Announcement[];
@@ -592,9 +594,10 @@ export class GatewayClient {
     return this.request('GET', '/api/me/usage');
   }
 
-  /** Rückmeldung zu einer Antwort; ohne case nur Zähler */
-  async feedback(body: FeedbackBody): Promise<void> {
-    await this.request('POST', '/api/feedback', body);
+  /** Rückmeldung zu einer Antwort; ohne case nur Zähler. caseStored: false, wenn der Fall nicht gespeichert wurde (abgeschaltet, Obergrenze) */
+  async feedback(body: FeedbackBody): Promise<{ caseStored?: boolean }> {
+    const res = await this.request<{ caseStored?: boolean } | undefined>('POST', '/api/feedback', body);
+    return res && typeof res === 'object' ? res : {};
   }
 
   /** Verwaltung: Summen der Rückmeldungen */

@@ -3,7 +3,8 @@
  * /api/admin/feedback (Summen, Fälle; nur Administratoren). Tabellen: feedback_daily, feedback_cases (db.ts).
  *
  * Datenschutzgrenze: Gezählt wird nur (Tag, Modell, Wertung, Grund). Ein Fall (Frage, Antwort, Werkzeugnamen) wird nur
- * gespeichert, wenn der Client ihn ausdrücklich mitschickt (Häkchen mit Vorschau). Nie gespeichert werden Nutzer,
+ * gespeichert, wenn feedback.casesEnabled an ist und der Client ihn ausdrücklich mitschickt (Häkchen mit Vorschau).
+ * Obergrenzen: je Nutzer und Tag `casesPerUserDay` Fälle (nur im Arbeitsspeicher), insgesamt `casesTotal`. Nie gespeichert werden Nutzer,
  * Abteilung, Sitzung oder eine genaue Uhrzeit; die Drossel hält die Nutzerkennung nur kurz im Arbeitsspeicher.
  */
 import { randomUUID } from 'node:crypto';
@@ -22,7 +23,12 @@ export const FEEDBACK_LIMITS = {
   answerChars: 32_000,
   tools: 100,
   perMinute: 30,
+  casesPerUserDay: 20,
+  casesTotal: 5_000,
 } as const;
+
+/** Modellname, unter dem Wertungen für nicht mehr eingerichtete Modelle gezählt werden */
+export const UNKNOWN_MODEL = 'unbekannt';
 
 const TOOL_NAME = /^[\w.:-]{1,100}$/;
 const BLOCK_RE = /^<anhang name="[^>\n]*>\n[\s\S]*?\n<\/anhang>(?=\n|$)/gm;
@@ -61,6 +67,29 @@ function createThrottle(limit: number, windowMs: number) {
   };
 }
 
+/** Fälle je Nutzer und Kalendertag, nur im Arbeitsspeicher (beim Tageswechsel geleert). */
+function createDailyCap(limit: number) {
+  let day = '';
+  const counts = new Map<string, number>();
+  const roll = () => {
+    const today = dayKey();
+    if (today !== day) {
+      day = today;
+      counts.clear();
+    }
+  };
+  return {
+    allowed(key: string): boolean {
+      roll();
+      return (counts.get(key) ?? 0) < limit;
+    },
+    take(key: string): void {
+      roll();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    },
+  };
+}
+
 type Parsed =
   | { ok: true; rating: 'up' | 'down'; reason: FeedbackReason | ''; model: string; followUp: boolean; case?: { question: string; answer: string; tools: string[] } }
   | { ok: false; message: string };
@@ -68,7 +97,9 @@ type Parsed =
 function parseBody(b: any, models: Set<string>): Parsed {
   if (!b || typeof b !== 'object') return { ok: false, message: 'Ungültige Rückmeldung.' };
   if (b.rating !== 'up' && b.rating !== 'down') return { ok: false, message: '"rating" muss "up" oder "down" sein.' };
-  if (typeof b.model !== 'string' || !models.has(b.model)) return { ok: false, message: 'Unbekanntes Modell.' };
+  if (typeof b.model !== 'string' || !b.model) return { ok: false, message: 'Unbekanntes Modell.' };
+  // Ein inzwischen entferntes Modell soll die Wertung nicht scheitern lassen; der Name wird nicht übernommen
+  const model = models.has(b.model) ? b.model : UNKNOWN_MODEL;
   let reason: FeedbackReason | '' = '';
   if (b.reason !== undefined && b.reason !== null && b.reason !== '') {
     if (b.rating !== 'down' || !FEEDBACK_REASONS.includes(b.reason)) return { ok: false, message: 'Ungültiger Grund.' };
@@ -77,7 +108,7 @@ function parseBody(b: any, models: Set<string>): Parsed {
   const followUp = b.followUp === true;
   if (b.case === undefined || b.case === null) {
     if (followUp) return { ok: false, message: 'Ein nachgereichter Fall braucht Frage und Antwort.' };
-    return { ok: true, rating: b.rating, reason, model: b.model, followUp };
+    return { ok: true, rating: b.rating, reason, model, followUp };
   }
   const c = b.case;
   if (typeof c !== 'object' || typeof c.question !== 'string' || typeof c.answer !== 'string') return { ok: false, message: 'Der Fall braucht Frage und Antwort.' };
@@ -90,13 +121,14 @@ function parseBody(b: any, models: Set<string>): Parsed {
   const question = stripBlocks(c.question);
   const answer = c.answer.trim();
   if (!question || !answer) return { ok: false, message: 'Der Fall braucht Frage und Antwort.' };
-  return { ok: true, rating: b.rating, reason, model: b.model, followUp, case: { question, answer, tools: [...new Set<string>(tools)] } };
+  return { ok: true, rating: b.rating, reason, model, followUp, case: { question, answer, tools: [...new Set<string>(tools)] } };
 }
 
 /** Eingehängt unter /api/feedback (Anmeldung prüft app.ts für alle /api/*) */
 export function feedbackRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const allow = createThrottle(FEEDBACK_LIMITS.perMinute, 60_000);
+  const daily = createDailyCap(FEEDBACK_LIMITS.casesPerUserDay);
   r.post(
     '/',
     async (c, next) => {
@@ -115,6 +147,12 @@ export function feedbackRoutes(ctx: Ctx): Hono<AppEnv> {
       }
       const p = parseBody(raw, new Set(ctx.config.models.map((m) => m.id)));
       if (!p.ok) return c.json(errorBody(p.message), 400);
+      const userId = c.get('user')!.id;
+      // Fälle abgeschaltet: eine Wertung zählt weiter, ein nachgereichter Fall hat kein Ziel
+      if (!ctx.config.feedback.casesEnabled && p.followUp) return c.json(errorBody('Das Einreichen von Fällen ist abgeschaltet.', 'not_found'), 404);
+      const totalFull = () => Number((ctx.db.prepare('SELECT COUNT(*) AS n FROM feedback_cases').get() as { n: number }).n) >= FEEDBACK_LIMITS.casesTotal;
+      const storeCase = !!p.case && ctx.config.feedback.casesEnabled && daily.allowed(userId) && !totalFull();
+      if (p.followUp && !storeCase) return c.json(errorBody('Heute können keine weiteren Fälle eingereicht werden.', 'rate_limited'), 429);
       const day = dayKey();
       if (!p.followUp) {
         ctx.db
@@ -124,12 +162,13 @@ export function feedbackRoutes(ctx: Ctx): Hono<AppEnv> {
           )
           .run(day, p.model, p.rating, p.reason);
       }
-      if (p.case) {
+      if (p.case && storeCase) {
+        daily.take(userId);
         ctx.db
           .prepare("INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,?,?,?,?,?,?,'neu')")
           .run(randomUUID(), day, p.model, p.rating, p.reason, p.case.question, p.case.answer, JSON.stringify(p.case.tools));
       }
-      return c.json({ ok: true });
+      return c.json({ ok: true, ...(p.case && !storeCase ? { caseStored: false } : {}) });
     },
   );
   return r;

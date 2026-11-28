@@ -115,8 +115,11 @@ export interface ResolvedConfig {
   cors: { origins: string[] };
   security: { officeScriptSrc: string[] };
   stats: { minGroupSize: number; retentionDays: number };
-  /** Rückmeldungen: eingereichte Fälle verfallen nach so vielen Tagen (Zähler folgen stats.retentionDays) */
-  feedback: { caseRetentionDays: number };
+  /**
+   * Rückmeldungen: eingereichte Fälle verfallen nach so vielen Tagen (Zähler folgen stats.retentionDays).
+   * casesEnabled: Fälle (Frage und Antwort) dürfen eingereicht werden; Vorgabe aus, das anonyme Zählen bleibt an.
+   */
+  feedback: { caseRetentionDays: number; casesEnabled: boolean };
   testModel: { enabled: boolean; chunkDelayMs: number };
   upstreamTimeoutMs: number;
 }
@@ -297,7 +300,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     cors: { origins: strList(raw.cors?.origins) },
     security: { officeScriptSrc: raw.security?.officeScriptSrc ? strList(raw.security.officeScriptSrc) : ['https://appsforoffice.microsoft.com'] },
     stats: { minGroupSize: num(raw.stats?.minGroupSize, 5), retentionDays: num(raw.stats?.retentionDays, 400) },
-    feedback: { caseRetentionDays: Math.max(1, Math.round(num(raw.feedback?.caseRetentionDays, 180))) },
+    feedback: { caseRetentionDays: Math.max(1, Math.round(num(raw.feedback?.caseRetentionDays, 180))), casesEnabled: raw.feedback?.casesEnabled === true },
     testModel: { enabled: testEnabled, chunkDelayMs: num(raw.testModel?.chunkDelayMs, 25) },
     upstreamTimeoutMs: num(raw.upstreamTimeoutMs, 120_000),
   };

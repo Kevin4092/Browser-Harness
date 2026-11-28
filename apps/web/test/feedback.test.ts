@@ -12,6 +12,7 @@ import {
   REASONS,
   writeRating,
 } from '../src/state/features/feedback';
+import { ATTACHMENT_ONLY_TEXT } from '../src/state/features/attachment-format';
 
 function session(messages: ChatMessage[], extra: Partial<SessionView> = {}): SessionView {
   return {
@@ -107,6 +108,27 @@ describe('Rückmeldung: Nutzlast', () => {
     expect(() => buildFeedbackBody({ rating: 'up', model: 'm', withCase: false, followUp: true })).toThrow();
     const ok = buildFeedbackBody({ rating: 'up', model: 'm', withCase: true, caseData: { question: 'q', answer: 'a', tools: [] }, followUp: true });
     expect(ok).toMatchObject({ followUp: true, case: { question: 'q', answer: 'a' } });
+  });
+
+  it('kein Fall bei importierter Frage oder bloßem „Siehe Anhang.“', () => {
+    const imported = session([{ role: 'user', content: 'Frage aus einer anderen Sitzung', imported: true } as ChatMessage, { role: 'assistant', content: 'Antwort' }] as ChatMessage[]);
+    expect(feedbackCaseFor(imported, { ...item, index: 1, text: 'Antwort' })).toBeNull();
+    expect(ATTACHMENT_ONLY_TEXT).toBe('Siehe Anhang.');
+    const onlyFile = session([{ role: 'user', content: `${ATTACHMENT_ONLY_TEXT}\n\n<anhang name="a.txt">\nx\n</anhang>`, display: ATTACHMENT_ONLY_TEXT }, { role: 'assistant', content: 'Antwort' }] as ChatMessage[]);
+    expect(feedbackCaseFor(onlyFile, { ...item, index: 1, text: 'Antwort' })).toBeNull();
+  });
+
+  it('lässt Werkzeugnamen weg, die das Gateway ablehnen würde', () => {
+    const s = session([
+      { role: 'user', content: 'Frage' },
+      { role: 'assistant', content: '', tool_calls: [
+        { id: 'a', type: 'function', function: { name: 'mcp__wiki__suche', arguments: '{}' } },
+        { id: 'b', type: 'function', function: { name: 'Werkzeug mit Leerzeichen', arguments: '{}' } },
+        { id: 'c', type: 'function', function: { name: 'x'.repeat(101), arguments: '{}' } },
+      ] },
+      { role: 'assistant', content: 'Antwort' },
+    ] as ChatMessage[]);
+    expect(feedbackCaseFor(s, { ...item, index: 2, text: 'Antwort' })?.tools).toEqual(['mcp__wiki__suche']);
   });
 
   it('ohne Zug kein Fall', () => {

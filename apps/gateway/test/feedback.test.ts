@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { AppEnv } from '../src/context.js';
 import { dayKey } from '../src/db.js';
-import { feedbackAdminRoutes, purgeFeedbackCases } from '../src/feedback.js';
+import { FEEDBACK_LIMITS, feedbackAdminRoutes, purgeFeedbackCases } from '../src/feedback.js';
 import { BASE, makeApp, post } from './helpers.js';
 
 const TOKENS = [
@@ -12,6 +12,7 @@ const TOKENS = [
 const USER = { Authorization: `Bearer ${'s'.repeat(20)}` };
 const ADMIN = { Authorization: `Bearer ${'c'.repeat(20)}` };
 
+const CASES_ON = { feedback: { casesEnabled: true } };
 const CASE = { question: 'Wie viele Zeilen hat Umsatz.xlsx?', answer: 'Die Datei hat 42 Zeilen.', tools: ['Read', 'Python'] };
 
 function rows(db: any, table: string): Record<string, unknown>[] {
@@ -63,7 +64,6 @@ describe('Rückmeldungen: Zählen', () => {
       { rating: 'mittel', model: 'testmodell' },
       { rating: 'down', reason: 'egal', model: 'testmodell' },
       { rating: 'up', reason: 'falsch', model: 'testmodell' },
-      { rating: 'up', model: 'gibt-es-nicht' },
       { rating: 'up' },
       { rating: 'up', model: 'testmodell', followUp: true },
     ]) {
@@ -72,6 +72,12 @@ describe('Rückmeldungen: Zählen', () => {
     const bad = await app.request(`${BASE}/api/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{kaputt' });
     expect(bad.status).toBe(400);
     expect(rows(ctx.db, 'feedback_daily')).toHaveLength(0);
+  });
+
+  it('zählt eine Wertung für ein Modell, das nicht mehr eingerichtet ist, unter "unbekannt"', async () => {
+    const { app, ctx } = makeApp();
+    expect((await post(app, '/api/feedback', { rating: 'up', model: 'gibt-es-nicht' })).status).toBe(200);
+    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ model: 'unbekannt', count: 1 });
   });
 
   it('verlangt die Anmeldung', async () => {
@@ -83,7 +89,7 @@ describe('Rückmeldungen: Zählen', () => {
 
 describe('Rückmeldungen: eingereichte Fälle', () => {
   it('speichert einen Fall nur mit "case"', async () => {
-    const { app, ctx } = makeApp();
+    const { app, ctx } = makeApp(CASES_ON);
     await post(app, '/api/feedback', { rating: 'down', reason: 'unvollstaendig', model: 'testmodell' });
     expect(rows(ctx.db, 'feedback_cases')).toHaveLength(0);
     await post(app, '/api/feedback', { rating: 'down', reason: 'unvollstaendig', model: 'testmodell', case: CASE });
@@ -96,7 +102,7 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
   });
 
   it('zählt ein nachgereichtes gutes Beispiel nicht doppelt', async () => {
-    const { app, ctx } = makeApp();
+    const { app, ctx } = makeApp(CASES_ON);
     await post(app, '/api/feedback', { rating: 'up', model: 'testmodell' });
     const res = await post(app, '/api/feedback', { rating: 'up', model: 'testmodell', followUp: true, case: CASE });
     expect(res.status).toBe(200);
@@ -105,7 +111,7 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
   });
 
   it('entfernt Anhang- und Ressourcenblöcke aus der Frage', async () => {
-    const { app, ctx } = makeApp();
+    const { app, ctx } = makeApp(CASES_ON);
     const question = 'Fasse zusammen.\n\n<anhang name="geheim.txt">\nVertraulich\n</anhang>\n<ressource server="wiki">\nIntern\n</ressource>';
     await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: { ...CASE, question } });
     const c = rows(ctx.db, 'feedback_cases')[0]!;
@@ -113,7 +119,7 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
   });
 
   it('speichert keine Nutzerkennung, Abteilung oder Sitzung', async () => {
-    const { app, ctx } = makeApp();
+    const { app, ctx } = makeApp(CASES_ON);
     await post(app, '/api/feedback', { rating: 'down', reason: 'datei', model: 'testmodell', case: CASE, user: 'dev', session: 's-123', department: 'Entwicklung' });
     for (const table of ['feedback_daily', 'feedback_cases']) {
       const cols = (ctx.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
@@ -128,7 +134,7 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
   });
 
   it('prüft die Grenzen', async () => {
-    const { app, ctx } = makeApp();
+    const { app, ctx } = makeApp(CASES_ON);
     const long = (n: number) => 'x'.repeat(n);
     expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: { ...CASE, question: long(8000) } })).status).toBe(200);
     expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: { ...CASE, question: long(8001) } })).status).toBe(400);
@@ -150,6 +156,53 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
     expect((await post(app, '/api/feedback', { rating: 'up', model: 'testmodell' }, USER)).status).toBe(429);
     // anderer Nutzer ist nicht betroffen
     expect((await post(app, '/api/feedback', { rating: 'up', model: 'testmodell' }, ADMIN)).status).toBe(200);
+  });
+});
+
+describe('Rückmeldungen: Fälle abgeschaltet (Vorgabe)', () => {
+  it('meldet den Schalter in /api/config', async () => {
+    const off = await (await makeApp().app.request(`${BASE}/api/config`)).json();
+    expect(off.features.feedbackCases).toBe(false);
+    const on = await (await makeApp(CASES_ON).app.request(`${BASE}/api/config`)).json();
+    expect(on.features.feedbackCases).toBe(true);
+  });
+
+  it('zählt die Wertung, speichert aber keinen Fall; ein nachgereichter Fall ergibt 404', async () => {
+    const { app, ctx } = makeApp();
+    expect(ctx.config.feedback.casesEnabled).toBe(false);
+    expect((await post(app, '/api/feedback', { rating: 'down', reason: 'falsch', model: 'testmodell', case: CASE })).status).toBe(200);
+    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ count: 1 });
+    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(0);
+    expect((await post(app, '/api/feedback', { rating: 'up', model: 'testmodell', followUp: true, case: CASE })).status).toBe(404);
+    expect(rows(ctx.db, 'feedback_daily')).toHaveLength(1);
+    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(0);
+  });
+});
+
+describe('Rückmeldungen: Obergrenzen für Fälle', () => {
+  it('nimmt je Nutzer und Tag höchstens 20 Fälle an, zählt aber weiter', async () => {
+    const { app, ctx } = makeApp({ ...CASES_ON, serviceTokens: TOKENS });
+    for (let i = 0; i < 20; i++) {
+      expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: CASE }, USER)).status).toBe(200);
+    }
+    // der 21. Fall wird gezählt, aber nicht gespeichert
+    expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: CASE }, USER)).status).toBe(200);
+    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(20);
+    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ count: 21 });
+    // nachgereicht über der Grenze: abgewiesen, nicht gezählt
+    expect((await post(app, '/api/feedback', { rating: 'up', model: 'testmodell', followUp: true, case: CASE }, USER)).status).toBe(429);
+    // anderer Nutzer ist nicht betroffen
+    expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: CASE }, ADMIN)).status).toBe(200);
+    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(21);
+  });
+
+  it('speichert über der Gesamtgrenze keine weiteren Fälle', async () => {
+    const { app, ctx } = makeApp(CASES_ON);
+    const ins = ctx.db.prepare("INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,'testmodell','down','','F','A','[]','neu')");
+    for (let i = 0; i < FEEDBACK_LIMITS.casesTotal; i++) ins.run(`c${i}`, dayKey());
+    expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: CASE })).status).toBe(200);
+    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(FEEDBACK_LIMITS.casesTotal);
+    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ count: 1 });
   });
 });
 
@@ -181,7 +234,7 @@ describe('Rückmeldungen: Verwaltung', () => {
   });
 
   it('listet, ändert und löscht Fälle', async () => {
-    const { app } = makeApp();
+    const { app } = makeApp(CASES_ON);
     await post(app, '/api/feedback', { rating: 'down', reason: 'missverstanden', model: 'testmodell', case: CASE });
     await post(app, '/api/feedback', { rating: 'up', model: 'testmodell', case: { ...CASE, question: 'Zweite Frage' } });
     const list = await (await req(app, 'GET', '/api/admin/feedback/cases')).json();
