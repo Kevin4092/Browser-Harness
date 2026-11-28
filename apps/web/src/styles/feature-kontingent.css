@@ -1,1 +1,24 @@
-/* Funktion „kontingent“ – Stile folgen im jeweiligen Arbeitspaket. Farben nur über Tokens. */
+/* Funktion „kontingent“: Eintrag in der Statuszeile (Balken = Rest) und Hinweis über der Eingabe. */
+.statusbar .quota.is-low {
+  color: var(--ink);
+}
+
+.statusbar .quota.is-low .context-bar > span {
+  background: var(--danger);
+}
+
+.quota-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0 0 var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-s);
+  background: var(--wash-1);
+  color: var(--ink);
+  font-size: var(--fs-14);
+}
+
+.quota-banner svg {
+  flex: none;
+}
