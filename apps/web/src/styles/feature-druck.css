@@ -1,1 +1,104 @@
-/* Funktion „druck“ – Stile folgen im jeweiligen Arbeitspaket. Farben nur über Tokens. */
+/* Funktion „druck“: Menüknopf „Speichern“ und Drucken einer Antwort. Farben nur über Tokens. */
+
+/* Der Knopf von ActionMenu zeigt nur „⋯“ – hier mit Beschriftung wie die Nachbarknöpfe. */
+.save-menu {
+  display: inline-flex;
+}
+
+.save-menu > .action-menu > .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 0 10px;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.save-menu > .action-menu > .icon-btn::after {
+  content: 'Speichern';
+}
+
+.save-menu .action-list {
+  left: 0;
+  right: auto;
+  width: 260px;
+}
+
+.save-menu .action-heading {
+  margin: 0;
+  padding: 0 10px 6px 36px;
+  line-height: 1.4;
+}
+
+/*
+ * Drucken: <html data-print="antwort"> und .is-printing an der Antwort (printAnswer).
+ * Alles außer der Antwort und ihren Vorfahren fällt weg; die Vorfahren verlieren Raster, Höhe und
+ * Rollbereich, damit lange Antworten über mehrere Seiten laufen.
+ */
+@media print {
+  /* Auf Papier immer hell */
+  html[data-print='antwort'] {
+    color-scheme: light;
+  }
+
+  html[data-print='antwort'] body *:not(:has(.is-printing), .is-printing, .is-printing *) {
+    display: none !important;
+  }
+
+  html[data-print='antwort'],
+  html[data-print='antwort'] body,
+  html[data-print='antwort'] body :has(.is-printing),
+  html[data-print='antwort'] .is-printing {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: none !important;
+  }
+
+  /* Bedienelemente und Denkprozess gehören nicht zur Antwort */
+  html[data-print='antwort'] .is-printing :is(.msg-actions, .reasoning, .html-toggle, .diagram button) {
+    display: none !important;
+  }
+
+  /* Nichts hinter einem Rollbalken abschneiden */
+  html[data-print='antwort'] .is-printing :is(.md pre, .code, .diagram-svg, .katex-display) {
+    overflow: visible !important;
+    white-space: pre-wrap;
+  }
+
+  html[data-print='antwort'] .is-printing .katex-display {
+    white-space: normal;
+  }
+
+  html[data-print='antwort'] .is-printing .md table {
+    display: table;
+    width: 100%;
+    overflow: visible;
+  }
+
+  html[data-print='antwort'] .is-printing :is(tr, img, .diagram-svg, .katex-display) {
+    break-inside: avoid;
+  }
+
+  html[data-print='antwort'] .is-printing :is(h1, h2, h3, h4) {
+    break-after: avoid;
+  }
+
+  /* Im dunklen Design gezeichnete Diagramme behalten ihren dunklen Grund, sonst wäre die Schrift unlesbar */
+  html[data-print='antwort'][data-theme='dark'] .is-printing .diagram-svg {
+    color-scheme: dark;
+    color: var(--ink);
+    background: var(--bg);
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
