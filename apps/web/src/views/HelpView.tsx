@@ -1,6 +1,8 @@
 import { BUILTIN_COMMANDS } from '@bh/agent-core';
+import { Signpost } from '@phosphor-icons/react';
 import { app } from '../state/app';
-import { useApp } from '../ui/hooks';
+import { startTour } from '../state/features/tour';
+import { PALETTE_SHORTCUT, useApp } from '../ui/hooks';
 
 const SHORTCUTS: [string, string][] = [
   ['Enter', 'Nachricht senden – während ich arbeite: einsteuern'],
@@ -11,6 +13,8 @@ const SHORTCUTS: [string, string][] = [
   ['#', 'Am Anfang der Eingabe: Notiz direkt ins Gedächtnis'],
   ['/', 'Befehl oder Skill auswählen'],
   ['Pfeiltasten, Tab', 'Vorschlag auswählen und übernehmen'],
+  [PALETTE_SHORTCUT, 'Suchen und springen: Sitzungen, Assistenten, Befehle, Dateien und Aktionen'],
+  ['Umschalt + Enter in „Suchen und springen“', 'Gefundene Datei mit @ in die Eingabe setzen'],
   ['Enter in einer Rückfrage', 'Erlauben'],
 ];
 
@@ -36,6 +40,11 @@ export function HelpView() {
         <p>Du gibst einen Ordner auf deinem Rechner frei. Ich kann die Dateien darin lesen, durchsuchen und – mit deiner Erlaubnis – ändern, umbenennen oder neue Dateien anlegen. Word, Excel, PDF und PowerPoint lese ich direkt; für Auswertungen und Umbauten nutze ich Python im Browser.</p>
         <p>Vor jeder Änderung zeige ich dir, was sich ändert: eingefügter Text grün unterstrichen, gelöschter Text rot durchgestrichen – wie „Änderungen nachverfolgen“ in Word. Jeder Schritt lässt sich mit „Hierhin zurück“ rückgängig machen; gelöschte Dateien landen im Ordner „.papierkorb“.</p>
         <p>Im Ordner kann eine Datei <strong>ANWEISUNGEN.md</strong> liegen. Was darin steht, beachte ich in jeder Sitzung. Mit /init lege ich sie für dich an.</p>
+        <p>
+          <button type="button" className="btn btn-quiet" onClick={() => startTour()}>
+            <Signpost size={18} aria-hidden /> Rundgang wiederholen
+          </button>
+        </p>
       </section>
 
       <section className="settings-section">
@@ -95,6 +104,51 @@ export function HelpView() {
       </section>
 
       <section className="settings-section prose">
+        <h2 className="section-title">Dateien anhängen</h2>
+        <ul>
+          <li><strong>Von außerhalb:</strong> Mit dem Knopf „Anhängen“, durch Ziehen oder Einfügen gibst du mir Dateien, die nicht in deinem Ordner liegen, auch ganz ohne Ordner. Höchstens 5 pro Nachricht, je bis 25 MB.</li>
+          <li><strong>Nur zum Lesen:</strong> Zum Bearbeiten lege die Datei in deinen Ordner. Der gelesene Text geht mit deiner Nachricht an den Modellserver und bleibt in der Sitzung.</li>
+          <li><strong>Lange Dateien</strong> lese ich nur am Anfang; das sage ich dann. Aus gescannten PDFs gewinne ich beim Anhängen keinen Text. Bilder sehe ich direkt, wenn das Modell das kann, sonst per Texterkennung, falls der Server sie anbietet.</li>
+          <li><strong>Aus deinem Ordner:</strong> Ziehst du in Edge oder Chrome eine Datei aus dem freigegebenen Ordner herein, erwähne ich sie mit @, statt sie anzuhängen.</li>
+        </ul>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Antworten speichern und drucken</h2>
+        <ul>
+          <li><strong>Speichern</strong> unter einer Antwort: „Als Word-Dokument“, „Als PDF“ oder „Drucken …“. Quellenverweise werden zu Nummern mit einer Liste „Quellen“.</li>
+          <li>In Word und PDF erscheinen Diagramme und Formeln als Text, und das PDF ersetzt manche Sonderzeichen. Für das Abbild wählst du „Drucken …“ und dort „Als PDF speichern“.</li>
+        </ul>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Rückmeldung zu Antworten</h2>
+        <ul>
+          <li><strong>Daumen</strong> unter der letzten Antwort eines Auftrags: Daumen hoch zählt sofort. Beim Daumen runter fragt ein Feld, was nicht gepasst hat; der Grund ist freiwillig, gesendet wird mit „Senden“.</li>
+          <li><strong>Gezählt</strong> werden nur Tag, Modell, Wertung und Grund – ohne deinen Namen und ohne Inhalte.</li>
+          <li><strong>Frage und Antwort</strong> gehen nur mit, wenn du das Häkchen setzt (es ist aus). Vorher siehst du genau, was gesendet wird, auch die Namen der benutzten Werkzeuge. Angehängte Dateien gehen nicht mit, die Antwort kann aber daraus zitieren. Die Administratoren können den Fall lesen; nach einer festgelegten Frist wird er gelöscht. Nach einem Daumen hoch geht das über „Als gutes Beispiel einreichen“.</li>
+          <li>Eine gesendete Rückmeldung lässt sich nicht zurücknehmen.</li>
+        </ul>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Sitzung weitergeben</h2>
+        <ul>
+          <li><strong>Weitergeben:</strong> Menü ⋯ an der Sitzung → „Weitergeben …“ oder /export. „Zum Weiterarbeiten (Sitzungsdatei)“ lässt sich importieren, „Zum Lesen (Markdown)“ öffnet jeder Editor.</li>
+          <li>Es gibt keinen Link: Du lädst eine Datei herunter und schickst sie selbst. Sie enthält das Gespräch im Klartext. „Arbeitsschritte mitgeben“ ist aus; sie können Inhalte gelesener Dateien enthalten.</li>
+          <li><strong>Importieren:</strong> „Sitzung importieren“ (Symbol bei den Sitzungen in der Seitenleiste) oder über {PALETTE_SHORTCUT}. Der bisherige Verlauf erscheint als reiner Text ohne Formatierung. Beim Import wird nichts ausgeführt, und die Dateien, um die es ging, kommen nicht mit.</li>
+        </ul>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Suchen und springen, Tageskontingent</h2>
+        <ul>
+          <li><strong>Suchen und springen</strong> ({PALETTE_SHORTCUT} oder der Knopf in der Seitenleiste): Tipp ein paar Buchstaben und wähle mit Pfeiltasten und Enter eine Sitzung, einen Assistenten, einen Befehl, eine Datei oder eine Aktion.</li>
+          <li><strong>Tageskontingent:</strong> Hat die Firma eine Tagesgrenze eingerichtet, steht unter der Eingabe, wie viel heute noch übrig ist; /kosten nennt die Zahlen. Wird es knapp, weise ich dich darauf hin. Ist es aufgebraucht, geht es am nächsten Tag weiter.</li>
+        </ul>
+      </section>
+
+      <section className="settings-section prose">
         <h2 className="section-title">Mehr Kontrolle</h2>
         <ul>
           <li><strong>Denkmodus</strong> (Statuszeile oder /denken): automatisch (nur wenn du „denk gründlich nach“ schreibst), an oder aus. Den Denkprozess kannst du über jeder Antwort aufklappen.</li>
@@ -104,7 +158,7 @@ export function HelpView() {
           <li><strong>Firmensysteme (MCP):</strong> /mcp zeigt Werkzeuge, Ressourcen und Prompts. Ressourcen erwähnst du mit @system:adresse, Prompts startest du wie Befehle.</li>
           <li><strong>Kontext:</strong> /kontext zeigt, was den Platz im Gespräch belegt; /komprimieren schafft Platz.</li>
           <li><strong>Abzweigen:</strong> /abzweigen oder „Ab hier abzweigen“ an einer deiner Nachrichten beginnt eine neue Sitzung mit dem bisherigen Gespräch – die alte bleibt unverändert.</li>
-          <li><strong>Prüfen und Exportieren:</strong> /prüfen lässt mich alle Änderungen dieser Sitzung kontrollieren, /export lädt das Gespräch als Markdown-Datei herunter.</li>
+          <li><strong>Prüfen:</strong> /prüfen lässt mich alle Änderungen dieser Sitzung kontrollieren.</li>
           <li><strong>#-Notiz:</strong> „# Berichte immer mit Quellenangabe“ landet sofort im Gedächtnis, ohne Modellaufruf.</li>
         </ul>
       </section>

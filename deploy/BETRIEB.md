@@ -82,7 +82,8 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `limits` | Größenlimits für Anfragen und Nutzerdaten |
 | `static` | `webDir`, `officeDir`, `pyodideDir` |
 | `cors.origins` | Standard leer (kein CORS). Nur füllen, wenn eine andere Herkunft zugreifen muss |
-| `stats` | `minGroupSize` (Abteilungen unter dieser Personenzahl werden zusammengefasst), `retentionDays` |
+| `stats` | `minGroupSize` (Abteilungen unter dieser Personenzahl werden zusammengefasst), `retentionDays` (gilt auch für die Zählung der Rückmeldungen) |
+| `feedback` | `caseRetentionDays`: Tage, nach denen freiwillig eingereichte Rückmeldefälle gelöscht werden (Standard 180, mindestens 1; siehe Abschnitt 7) |
 
 Umgebungsvariablen: `BH_CONFIG`, `BH_PORT`, `BH_HOST`, `BH_PUBLIC_URL`, `BH_DATA_DIR`, `BH_AUTH_MODE`, `BH_SESSION_SECRET`,
 `BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_LIBREOFFICE`, `BH_PYODIDE_DIR`.
@@ -221,7 +222,8 @@ Typisch sind 50.000 bis 500.000 Eingabe-Token je Aufgabe.
   (Hauptagent) werden vor Hintergrundanfragen (Unteragenten) bedient.
 - **Je Nutzer begrenzen:** `quotas.maxConcurrentPerUser` (Standard 4), damit einzelne Nutzer mit vielen Unteragenten nicht alles belegen.
 - **Tageskontingent:** `quotas.tokensPerDayPerUser` (Eingabe plus Ausgabe). Bei Überschreitung antwortet das Gateway mit 403 und einer
-  verständlichen Meldung. Dienst-Tokens sind ausgenommen.
+  verständlichen Meldung. Dienst-Tokens sind ausgenommen. Nutzer sehen ihren eigenen Stand von heute in der Web-App
+  (`GET /api/me/usage`): Anzeige unter der Eingabe und in `/kosten`, Hinweis unter 20 % Rest.
 - **Speicher der GPU:** Der KV-Cache begrenzt, wie viele lange Kontexte gleichzeitig Platz haben. Als Richtwert gilt: gleichzeitige
   Sitzungen ≈ KV-Cache-Kapazität in Token ÷ mittlere Kontextlänge. Den Wert für das eigene Modell aus dem vLLM-Start-Log
   („GPU KV cache size“) ablesen.
@@ -240,9 +242,41 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
 - Modellanfragen werden an den eigenen Modellserver weitergereicht und **nicht gespeichert oder protokolliert**. Das Zugriffsprotokoll
   enthält nur Methode, Pfad (ohne Query), Statuscode und Dauer.
 - In SQLite stehen: persönliche Daten, die Nutzer selbst ablegen (Gedächtnis, Einstellungen), Wissenssammlungen samt Einträgen (von Nutzern
-  angelegt, mit Freigaben), ein Verzeichnis von Name und Abteilung für die Kollegensuche sowie Verbrauchszähler.
-- Verbrauchszähler je Nutzer und Tag (Token, Anzahl Anfragen) dienen **ausschließlich der Kontingentprüfung** und werden von keinem Endpunkt
-  einzeln ausgegeben.
+  angelegt, mit Freigaben), ein Verzeichnis von Name und Abteilung für die Kollegensuche, Verbrauchszähler, die Zählung der
+  Rückmeldungen und die freiwillig eingereichten Rückmeldefälle (die einzige Stelle, an der Gesprächsinhalte auf dem Gateway liegen).
+- Verbrauchszähler je Nutzer und Tag (Token, Anzahl Anfragen) dienen der Kontingentprüfung. Ausgegeben wird davon einzeln nur der eigene
+  Wert von heute an den Nutzer selbst (`GET /api/me/usage`), nie an Dritte und nie als Verlauf.
+- Angehängte Dateien liest der Browser selbst. Ihr Text steht in der Sitzung im Browser und geht mit der Nachricht an den Modellserver
+  (Bilder ohne Bildmodell an die eingerichtete Texterkennung).
+- Weitergegebene Sitzungen laufen nicht über das Gateway, und es gibt keine Freigabelinks: Der Nutzer lädt eine Datei im Klartext herunter
+  und verschickt sie selbst. Arbeitsschritte (mit möglichen Dateiinhalten) sind nur auf Wunsch enthalten. Beim Import wird nichts
+  ausgeführt; der übernommene Verlauf erscheint als reiner Text ohne Formatierung. Wer solche Dateien verschicken darf, regelt die Firma.
+- Ob jemand den Rundgang schon gesehen hat, merkt sich nur der Browser.
+
+**Rückmeldungen zu Antworten**
+
+> **Vor der Nutzung freigeben lassen:** Betriebsrat und Datenschutzbeauftragte müssen die Funktion genehmigen, vor allem die
+> eingereichten Fälle. Die Konfiguration hat keinen Schalter, um sie abzustellen. Die Freigabe muss deshalb vorliegen, bevor
+> dieser Stand an die Nutzer geht.
+
+- **Zählung:** Jede Rückmeldung (Daumen hoch oder runter, optional ein Grund) erhöht einen Zähler je Tag, Modell, Wertung und Grund.
+  Er enthält keine Nutzerkennung, keine Abteilung und keine Inhalte. Bei sehr wenigen Nutzern kann ein einzelner Zählerstand trotzdem
+  Rückschlüsse zulassen; eine Mindestgruppengröße gibt es hier nicht. Aufbewahrung: `stats.retentionDays`.
+- **Freiwillige Fälle:** Nur wenn der Nutzer das Häkchen setzt (Vorgabe aus) und die Vorschau sieht, speichert das Gateway Frage,
+  Antwort, Namen der benutzten Werkzeuge, Tag, Modell, Wertung und Grund. Ohne Nutzerkennung und ohne Uhrzeit. Blöcke angehängter
+  Dateien und Ressourcen werden aus der Frage entfernt. Frage und Antwort selbst können Namen, Dateiinhalte (als Zitat oder
+  Zusammenfassung) und andere personenbezogene Daten enthalten.
+- **Verfall:** Fälle werden nach `feedback.caseRetentionDays` Tagen gelöscht (Standard 180), beim Start und danach täglich; abgelaufene
+  Fälle zeigt die Verwaltung auch vorher nicht mehr an. Sicherungen der Datenbank und heruntergeladene Eval-Entwürfe erfasst der
+  Verfall **nicht**; dafür braucht es eigene Löschfristen.
+- **Zugriff:** nur die Rolle `admin` unter **Verwaltung → Rückmeldungen** (Zählung der letzten 30 Tage je Modell, Gründe, Fälle). Dort lassen
+  sich Fälle als übernommen oder verworfen markieren, als Eval-Entwurf herunterladen (siehe `evals/README.md`) und löschen.
+  Eine eigene Rolle zum Sichten gibt es nicht.
+- **Auskunft und Löschung:** Weil Fälle keine Nutzerkennung tragen, kann ein Nutzer eine Einsendung nicht selbst zurückziehen. Auf Bitte
+  sucht ein Administrator den Fall am Inhalt heraus und löscht ihn.
+- **Missbrauchsschutz:** höchstens 30 Rückmeldungen je Nutzer und Minute (nur im Arbeitsspeicher geführt), höchstens 64 KB je Meldung.
+  Wer nach einem Daumen hoch noch ein gutes Beispiel einreicht, wird nicht doppelt gezählt (`followUp`); ohne Nutzerbezug kann das
+  Gateway das nicht nachprüfen.
 
 **Statistik für Administratoren** (`GET /api/admin/stats`): Aggregation nach Tag, Abteilung, Modell und Werkzeug. Es gibt keine Inhalte, keine
 Rangliste und keine Auswertung je Person. Nutzerzahlen erscheinen nur als Summen. Abteilungen mit weniger als `stats.minGroupSize`
@@ -251,8 +285,8 @@ werden gar nicht nach Abteilung getrennt. Aufbewahrung: `stats.retentionDays` (S
 
 **Mitbestimmung:** Ein System, das Verhalten oder Leistung von Beschäftigten technisch überwachen *könnte*, unterliegt in Deutschland der
 Mitbestimmung (§ 87 Abs. 1 Nr. 6 BetrVG). Empfohlen: Betriebsrat und Datenschutzbeauftragten früh einbinden, die Punkte oben als
-Betriebsvereinbarung festhalten (keine Inhaltsprotokolle, keine Personenauswertung, Mindestgruppengröße, Aufbewahrungsfrist,
-Zugriff auf `/api/admin` nur für benannte Administratoren) und das Verzeichnis der Verarbeitungstätigkeiten ergänzen.
+Betriebsvereinbarung festhalten (keine Inhaltsprotokolle, keine Personenauswertung, Mindestgruppengröße, Aufbewahrungsfristen,
+freiwillige Rückmeldefälle samt Zweck und Verfall, Zugriff auf `/api/admin` nur für benannte Administratoren) und das Verzeichnis der Verarbeitungstätigkeiten ergänzen.
 Eine Datenschutz-Folgenabschätzung ist je nach Einsatzzweck zu prüfen.
 
 **Weitere Schutzmaßnahmen im Gateway:** Sicherheitsheader (CSP, HSTS bei HTTPS, `nosniff`, Frame-Schutz), kein CORS, Größenlimits, Prüfung des
@@ -265,7 +299,8 @@ Sie über MCP-Server an, nicht über den Webabruf.
 - **Update:** neuen Stand holen, dann `docker compose up -d --build`. Die SQLite-Datenbank liegt im Volume `gateway-data` und bleibt erhalten;
   neue Tabellen legt das Gateway beim Start selbst an.
 - **Vor größeren Updates:** Datenbank sichern, z. B. `docker compose exec gateway sh -c 'cp /data/gateway.db /data/gateway.db.bak'` oder das
-  Volume sichern. Die Datei `gateway.db-wal` gehört dazu, solange das Gateway läuft.
+  Volume sichern. Die Datei `gateway.db-wal` gehört dazu, solange das Gateway läuft. Sicherungen enthalten auch eingereichte
+  Rückmeldefälle (Abschnitt 7) und müssen entsprechend geschützt und befristet werden.
 - **Modellwechsel:** neuer Eintrag in `models`, dann `defaultModel` umstellen. Vorher Evals laufen lassen.
 - **Skills und Anweisungen** ohne Neustart ändern: Dateien in `skillsDir` bzw. Anweisungsdateien bearbeiten, oder Anweisungen und
   Richtlinien über `PUT /api/admin/config` setzen.
@@ -300,6 +335,8 @@ Sie über MCP-Server an, nicht über den Webabruf.
 | `GET /healthz`, `GET /metrics` | Zustand, Prometheus-Metriken (Rolle `admin` oder `metrics`) |
 | `GET /auth/login?returnTo=`, `/auth/callback`, `/auth/logout` | Anmeldung |
 | `GET /api/me`, `GET /api/config` | Nutzer; Konfiguration (Modelle, Anweisungen, Richtlinien, Skills, MCP, Funktionen) |
+| `GET /api/me/usage` | Eigenes Tageskontingent von heute |
+| `POST /api/feedback` | Rückmeldung zu einer Antwort (Zählung, auf Wunsch mit Fall) |
 | `GET /api/skills/:name` | Skill samt Zusatzdateien |
 | `GET /v1/models`, `POST /v1/chat/completions` | Modellzugang (OpenAI-kompatibel, Streaming, Warteschlange über `X-BH-Priority`) |
 | `POST /api/tools/web-search`, `web-fetch`, `ocr`, `embed`, `convert` | Server-Werkzeuge |
@@ -307,3 +344,4 @@ Sie über MCP-Server an, nicht über den Webabruf.
 | `GET/PUT /api/user-data/:key`, `POST /api/events` | Nutzerdaten, Nutzungsereignisse (nur Metadaten) |
 | `/api/knowledge…`, `GET /api/users?q=` | Wissenssammlungen und Kollegensuche |
 | `GET /api/admin/stats`, `GET/PUT /api/admin/config` | Verwaltung (Rolle `admin`) |
+| `GET /api/admin/feedback/summary`, `/cases`; `PATCH`/`DELETE /api/admin/feedback/cases/:id` | Rückmeldungen (Rolle `admin`) |
