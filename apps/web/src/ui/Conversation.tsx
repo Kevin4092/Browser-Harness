@@ -28,6 +28,7 @@ import { speak, stopSpeaking, useSpeakingId, useSpeechMode } from './speech';
 import { ToolGroup } from './ToolRows';
 import { AttachmentChips } from './features/AttachmentChips';
 import { FeedbackButtons } from './features/FeedbackButtons';
+import { ImportedMessage } from './features/ImportedMessage';
 import { SaveMenu } from './features/SaveMenu';
 
 export function Conversation() {
@@ -108,6 +109,8 @@ function Item({ item, knowledgeOk, running }: { item: ConvItem; knowledgeOk: boo
       return <AssistantMessage item={item} knowledgeOk={knowledgeOk} running={running} />;
     case 'tools':
       return <ToolGroup entries={item.entries} />;
+    case 'imported':
+      return <ImportedMessage item={item} />;
     case 'summary':
       return (
         <details className="summary">

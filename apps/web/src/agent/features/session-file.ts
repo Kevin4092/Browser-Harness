@@ -3,9 +3,10 @@
  *
  * Die Datei kommt beim Import von jemand anderem und ist fremde Eingabe: Sie wird von Hand geprüft,
  * jedes Feld einzeln übernommen (unbekannte Felder fallen weg), Bilder nur als data-URL, Links nur http(s).
- * Rechte, Regeln, Modus, Modell, Ordner und Einstellungen kommen nie aus der Datei.
+ * Rechte, Regeln, Modus, Modell, Ordner und Einstellungen kommen nie aus der Datei. Importierte Nachrichten tragen
+ * `imported: true`; die Oberfläche zeigt sie wörtlich als reinen Text, damit alles, was das Modell bekommt, sichtbar ist.
  */
-import { type PermissionMode, type SessionState, SUMMARY_PREFIX, type TodoItem, TOOL_IMAGES_PREFIX, type ToolCallView, type ToolResultView } from '@bh/agent-core';
+import { type PermissionMode, type SessionState, type TodoItem, TOOL_IMAGES_PREFIX, type ToolCallView, type ToolResultView } from '@bh/agent-core';
 import type { ChatMessage, ContentPart, ToolCall } from '@bh/model-client';
 import type { SessionRecord, ToolEntry } from '../protocol';
 
@@ -111,8 +112,11 @@ function isEmpty(content: ChatMessage['content']): boolean {
   return content.length === 0 || content.every((p) => p.type === 'text' && !p.text.trim());
 }
 
+/** Wie isSyntheticUser (erster Textteil) und wie die Gesprächsansicht (alle Textteile) */
 function isToolImages(m: ChatMessage): boolean {
-  return m.role === 'user' && textOf(m.content).startsWith(TOOL_IMAGES_PREFIX);
+  if (m.role !== 'user') return false;
+  const first = typeof m.content === 'string' ? m.content : (m.content?.find((p) => p.type === 'text')?.text ?? '');
+  return first.startsWith(TOOL_IMAGES_PREFIX) || textOf(m.content).startsWith(TOOL_IMAGES_PREFIX);
 }
 
 /**
@@ -236,9 +240,25 @@ export function importSessionRecord(json: string, ctx: ImportContext): SessionRe
   const rawTurns = state.turns === undefined ? [] : state.turns;
   if (!Array.isArray(rawTurns)) throw new CorruptFile('Züge');
   const turns = rawTurns.map((t, i) => readTurn(t, i + 1, raw.length, ctx.now));
-  // Bilder aus Werkzeugergebnissen zeigt das Gespräch nicht an – sie fallen weg
-  const { messages, turns: nextTurns } = normalizeHistory(raw, turns, { withSteps: true, dropToolImages: true });
-  const tools = makeVisible(messages, isObj(record.tools) ? record.tools : {});
+  // Bilder aus Werkzeugergebnissen fallen weg (Prüfung nach dem Entfernen unsichtbarer Zeichen in readMessage)
+  const { messages, turns: normalizedTurns } = normalizeHistory(raw, turns, { withSteps: true, dropToolImages: true });
+  // Werkzeugaufrufe bekommen neue Kennungen; jede Nachricht trägt die Marke „importiert“ (Anzeige als reiner Text)
+  // (je Aufruf neu; die Abfolge ist gültig, Antworten folgen direkt auf ihren Aufrufer)
+  let n = 0;
+  let current = new Map<string, string>();
+  for (const m of messages) {
+    m.imported = true;
+    if (m.tool_calls) {
+      current = new Map();
+      for (const c of m.tool_calls) {
+        const id = `${ctx.id}_w${++n}`;
+        current.set(c.id, id);
+        c.id = id;
+      }
+    }
+    if (m.role === 'tool') m.tool_call_id = current.get(m.tool_call_id!) ?? m.tool_call_id;
+  }
+  const nextTurns = normalizedTurns.map((t) => ({ ...t, text: textOf(messages[t.index]!.content).slice(0, 200) }));
 
   const todos = Array.isArray(state.todos) ? state.todos.map(readTodo).filter((t): t is TodoItem => !!t) : [];
   const assistantId = typeof state.assistantId === 'string' && ctx.assistantIds.includes(state.assistantId) ? state.assistantId : undefined;
@@ -261,134 +281,21 @@ export function importSessionRecord(json: string, ctx: ImportContext): SessionRe
     activatedTools: [],
   };
   if (assistantId) next.assistantId = assistantId;
-  return { state: next, tools, folders: [] };
+  // Werkzeugeinträge kommen nicht aus der Datei: die Ansicht zeigt Aufrufe und Ergebnisse aus den Nachrichten
+  return { state: next, tools: {}, folders: [] };
 }
 
-// ───────────────────────── Sichtbarkeit ─────────────────────────
-//
-// Grundsatz für importierte Sitzungen: Alles, was das Modell aus der Datei bekommt, sieht auch die
-// empfangende Person im Gespräch. Versteckte Kanäle werden geschlossen oder sichtbar gemacht.
+// ───────────────────────── Bereinigung ─────────────────────────
 
-/** Unsichtbare Zeichen: weiche Trennung, Nullbreite, Bidi-Steuerung, Variantenwähler, Tag-Zeichen (Ebene 14) */
-const INVISIBLE = /[­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ\u{E0000}-\u{E0FFF}]/gu;
+/**
+ * Unsichtbare Zeichen und Steuerzeichen (außer Zeilenumbruch und Tab): weiche Trennung, Nullbreite, Bidi-Steuerung,
+ * Variantenwähler, Tag-Zeichen (Ebene 14). Wird auf jeden Text angewendet, bevor irgendetwas anderes geprüft wird.
+ */
+// eslint-disable-next-line no-control-regex
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{E0000}-\u{E0FFF}]/gu;
 
 export function stripInvisible(text: string): string {
-  return text.replace(INVISIBLE, '');
-}
-
-/** Anhang- und Ressourcenmarken entschärfen: der Inhalt erscheint als gewöhnlicher Text in der Blase */
-export function neutralizeBlocks(text: string): string {
-  return text.replace(/<(\/?)(anhang|ressource)\b/gi, '‹$1$2');
-}
-
-/** Höchstlänge, die die Werkzeugzeile vollständig zeigt (ToolDetails kürzt darüber) */
-const TOOL_VISIBLE_MAX = 6000;
-/** Werkzeuge, deren Zeile keine Details zeigt */
-const TOOLS_WITHOUT_DETAILS = new Set(['Todo']);
-
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-
-/**
- * Markdown so entschärfen, dass nichts versteckt gerendert wird: außerhalb von Code-Zäunen werden
- * `<` (HTML, Kommentare), `[` (Links, Linktitel, Verweise, Zitate), `$` und `\` (Formeln) zu Entitäten,
- * sie erscheinen also als Zeichen. Besondere Blöcke (mermaid, html, svg) werden zu gewöhnlichem Code.
- * Code-Zäune bleiben unverändert, ihr Inhalt wird ohnehin wörtlich gezeigt.
- */
-export function visibleMarkdown(src: string): string {
-  const lines = src.replace(/^```(?=mermaid|html|svg)/gm, '```quelltext-').split('\n');
-  const out: string[] = [];
-  let fence: { ch: string; len: number } | null = null;
-  for (const line of lines) {
-    if (fence) {
-      out.push(line);
-      const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-      if (m && m[1]![0] === fence.ch && m[1]!.length >= fence.len) fence = null;
-      continue;
-    }
-    const open = FENCE_OPEN.exec(line);
-    if (open && !(open[1]![0] === '`' && open[2]!.includes('`'))) {
-      fence = { ch: open[1]![0]!, len: open[1]!.length };
-      out.push(line);
-      continue;
-    }
-    out.push(line.replace(/[<[$\\]/g, (c) => `&#${c.charCodeAt(0)};`.replace('&#60;', '&lt;')));
-  }
-  return out.join('\n');
-}
-
-function parseArgs(args: string): Record<string, unknown> {
-  try {
-    const v: unknown = JSON.parse(args);
-    return isObj(v) ? (cleanStrings(cloneJson(v, 0)) as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function cleanStrings(v: unknown): unknown {
-  if (typeof v === 'string') return stripInvisible(v);
-  if (Array.isArray(v)) return v.map(cleanStrings);
-  if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [stripInvisible(k), cleanStrings(x)]));
-  return v;
-}
-
-function clip(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const note = '\n… (beim Import gekürzt)';
-  return text.slice(0, max - note.length) + note;
-}
-
-/**
- * Nachrichten für die Anzeige angleichen (an Ort und Stelle) und die Werkzeugeinträge aus den Nachrichten bauen:
- * Eingabe und Ergebnis stehen im sichtbaren Ergebnistext, und genau dieser Text geht ans Modell.
- * Aus der Datei kommen nur Zustand (ok, abgelehnt), Dauer und Art.
- */
-function makeVisible(messages: ChatMessage[], rawTools: Record<string, unknown>): Record<string, ToolEntry> {
-  const tools: Record<string, ToolEntry> = {};
-  const calls = new Map<string, { call: ToolCall; input: Record<string, unknown> }>();
-  for (const m of messages) {
-    if (m.role === 'user') {
-      if (typeof m.content === 'string') m.content = visibleUserText(m.content);
-      else if (m.content) m.content = m.content.map((p) => (p.type === 'text' ? { type: 'text', text: visibleUserText(p.text) } : p));
-    } else if (m.role === 'assistant') {
-      const text = stripInvisible(textOf(m.content));
-      m.content = text ? visibleMarkdown(text) : m.tool_calls ? null : '';
-      if (m.reasoning) m.reasoning = stripInvisible(m.reasoning);
-      for (const c of m.tool_calls ?? []) {
-        c.function.name = stripInvisible(c.function.name);
-        const input = parseArgs(c.function.arguments);
-        c.function.arguments = TOOLS_WITHOUT_DETAILS.has(c.function.name) ? '{}' : JSON.stringify(input);
-        calls.set(c.id, { call: c, input });
-      }
-    } else if (m.role === 'tool') {
-      const entry = calls.get(m.tool_call_id ?? '');
-      if (!entry) continue;
-      const { call, input } = entry;
-      const name = call.function.name;
-      let content = '';
-      if (!TOOLS_WITHOUT_DETAILS.has(name)) {
-        content = clip(`Eingabe: ${call.function.arguments}\n\n${stripInvisible(textOf(m.content))}`, TOOL_VISIBLE_MAX);
-      }
-      m.content = content;
-      m.name = name;
-      const raw = Object.hasOwn(rawTools, call.id) ? rawTools[call.id] : undefined;
-      const fileEntry = readToolEntry(raw, 0);
-      const result: ToolResultView = { ok: fileEntry?.result?.ok ?? true, content, durationMs: fileEntry?.result?.durationMs ?? 0 };
-      if (fileEntry?.result?.denied) result.denied = true;
-      tools[call.id] = {
-        id: call.id,
-        call: { id: call.id, name, label: name, title: '', input, kind: fileEntry?.call?.kind ?? 'meta' },
-        result,
-      };
-    }
-  }
-  return tools;
-}
-
-function visibleUserText(text: string): string {
-  const t = neutralizeBlocks(stripInvisible(text));
-  // Zusammenfassungen zeigt das Gespräch als Markdown
-  return t.startsWith(SUMMARY_PREFIX) ? SUMMARY_PREFIX + visibleMarkdown(t.slice(SUMMARY_PREFIX.length)) : t;
+  return text.replace(/\r\n?/g, '\n').replace(INVISIBLE, '');
 }
 
 // ───────────────────────── Prüfung einzelner Teile ─────────────────────────
@@ -400,12 +307,10 @@ function isObj(v: unknown): v is Record<string, unknown> {
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g;
 
 function cleanTitle(v: unknown): string {
   if (typeof v !== 'string') return '';
-  return v.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, 200).trim();
+  return stripInvisible(v).replace(/\s+/g, ' ').trim().slice(0, 200).trim();
 }
 
 const DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -426,7 +331,7 @@ function isWebUrl(v: unknown): v is string {
 }
 
 function readContent(v: unknown, role: string, at: number): ChatMessage['content'] {
-  if (typeof v === 'string') return v;
+  if (typeof v === 'string') return stripInvisible(v);
   if (v === null || v === undefined) {
     if (role === 'user') throw new CorruptFile(`Nachricht ${at} ohne Inhalt`);
     return null;
@@ -437,7 +342,7 @@ function readContent(v: unknown, role: string, at: number): ChatMessage['content
     if (!isObj(p)) throw new CorruptFile(`Inhalt von Nachricht ${at}`);
     if (p.type === 'text') {
       if (typeof p.text !== 'string') throw new CorruptFile(`Text in Nachricht ${at}`);
-      parts.push({ type: 'text', text: p.text });
+      parts.push({ type: 'text', text: stripInvisible(p.text) });
     } else if (p.type === 'image_url') {
       const img = isObj(p.image_url) ? p.image_url : null;
       if (!img || !isDataImage(img.url)) continue; // fremde Adressen fallen weg
@@ -455,7 +360,7 @@ function readToolCall(v: unknown, at: number): ToolCall {
   const name = str(v.function.name);
   const args = str(v.function.arguments);
   if (name === undefined || args === undefined) throw new CorruptFile(`Werkzeugaufruf in Nachricht ${at}`);
-  return { id: v.id, type: 'function', function: { name, arguments: args } };
+  return { id: stripInvisible(v.id), type: 'function', function: { name: stripInvisible(name), arguments: stripInvisible(args) } };
 }
 
 function readMessage(v: unknown, at: number): ChatMessage {
@@ -466,14 +371,15 @@ function readMessage(v: unknown, at: number): ChatMessage {
   if (role === 'assistant' && v.tool_calls !== undefined) {
     if (!Array.isArray(v.tool_calls)) throw new CorruptFile(`Werkzeugaufrufe in Nachricht ${at}`);
     const calls = v.tool_calls.map((c) => readToolCall(c, at));
+    if (new Set(calls.map((c) => c.id)).size !== calls.length) throw new CorruptFile(`doppelte Werkzeugaufrufe in Nachricht ${at}`);
     if (calls.length) m.tool_calls = calls;
   }
   if (role === 'tool') {
     if (typeof v.tool_call_id !== 'string') throw new CorruptFile(`Werkzeugantwort in Nachricht ${at}`);
-    m.tool_call_id = v.tool_call_id;
-    if (typeof v.name === 'string') m.name = v.name;
+    m.tool_call_id = stripInvisible(v.tool_call_id);
+    if (typeof v.name === 'string') m.name = stripInvisible(v.name);
   }
-  if (role === 'assistant' && typeof v.reasoning === 'string' && v.reasoning) m.reasoning = v.reasoning;
+  if (role === 'assistant' && typeof v.reasoning === 'string' && v.reasoning) m.reasoning = stripInvisible(v.reasoning);
   // display fällt weg: die Anzeige muss genau das zeigen, was das Modell bekommt
   if (role === 'user' && v.steered === true) m.steered = true;
   return m;

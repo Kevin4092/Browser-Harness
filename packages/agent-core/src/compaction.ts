@@ -88,6 +88,8 @@ export async function compactMessages(
   });
   const summary = typeof res.message.content === 'string' ? res.message.content : messageText(res.message);
   const summaryMsg: ChatMessage = { role: 'user', content: `${SUMMARY_PREFIX}\n${summary.trim()}` };
+  // Zusammenfassung aus importiertem Verlauf: wie dieser wörtlich anzeigen (nichts Verstecktes)
+  if (head.some((m) => m.imported)) summaryMsg.imported = true;
   if (!tail.length) {
     // Der laufende Zug selbst wurde zusammengefasst: direkt weiterarbeiten lassen
     return [{ ...summaryMsg, content: `${summaryMsg.content}\n\nSetze die Arbeit an der unterbrochenen Stelle fort.` }];

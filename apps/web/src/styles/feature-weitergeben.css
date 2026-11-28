@@ -1,4 +1,4 @@
-/* Funktion „weitergeben“: Dialog „Sitzung weitergeben“. Farben nur über Tokens. */
+/* Funktion „weitergeben“: Dialog „Sitzung weitergeben“ und importierte Nachrichten. Farben nur über Tokens. */
 
 .share-title {
   margin: 0 0 var(--s-3);
@@ -18,4 +18,69 @@
 
 .share-hint {
   margin-top: var(--s-4);
+}
+
+/* Importierte Nachrichten: wörtlich, reiner Text */
+.imported-msg {
+  align-self: stretch;
+  border-left: 2px solid var(--line-2);
+  padding: var(--s-2) 0 var(--s-2) var(--s-3);
+  margin-top: var(--s-2);
+}
+
+.imported-msg.is-user {
+  background: var(--wash-1);
+  border-radius: 0 var(--r-s) var(--r-s) 0;
+}
+
+.imported-label {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-13);
+  color: var(--ink-3);
+}
+
+.imported-text {
+  margin: 0;
+  font-family: inherit;
+  font-size: var(--fs-14);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.imported-msg.is-tool .imported-text,
+.imported-call .imported-text {
+  font-family: var(--font-code);
+  font-size: var(--fs-13);
+}
+
+.imported-long > summary {
+  cursor: pointer;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  margin-bottom: var(--s-2);
+}
+
+.imported-call {
+  margin-top: var(--s-2);
+}
+
+.imported-call-name {
+  margin: 0 0 2px;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+.imported-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+
+.imported-images img {
+  max-height: 160px;
+  border-radius: var(--r-s);
 }
