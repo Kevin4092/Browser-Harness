@@ -249,9 +249,13 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
 - Angehängte Dateien liest der Browser selbst. Ihr Text steht in der Sitzung im Browser und geht mit der Nachricht an den Modellserver
   (Bilder ohne Bildmodell an die eingerichtete Texterkennung).
 - Weitergegebene Sitzungen laufen nicht über das Gateway, und es gibt keine Freigabelinks: Der Nutzer lädt eine Datei im Klartext herunter
-  und verschickt sie selbst. Arbeitsschritte (mit möglichen Dateiinhalten) sind nur auf Wunsch enthalten. Beim Import wird nichts
+  und verschickt sie selbst. In der Sitzungsdatei sind die Arbeitsschritte (mit möglichen Dateiinhalten) nur auf Wunsch enthalten; der
+  Text angehängter Dateien gehört zur Nachricht des Nutzers und steht immer darin, auch ohne Arbeitsschritte. Der Markdown-Export enthält
+  immer alle Werkzeugaufrufe und von jedem Ergebnis bis zu 3000 Zeichen, also möglicherweise Dateiinhalte. Beim Import wird nichts
   ausgeführt; der übernommene Verlauf erscheint als reiner Text ohne Formatierung. Wer solche Dateien verschicken darf, regelt die Firma.
-- Ob jemand den Rundgang schon gesehen hat, merkt sich nur der Browser.
+- Ob jemand den Rundgang schon beantwortet oder gesehen hat, liegt als einzelner Wahrheitswert bei den persönlichen Daten auf dem
+  Gateway (Schlüssel `onboarding`), damit die Frage auf einem zweiten Rechner nicht erneut erscheint. Ist das Gateway dabei nicht
+  erreichbar, wird der Wert beim nächsten Start nachgetragen.
 
 **Rückmeldungen zu Antworten**
 

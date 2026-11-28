@@ -59,7 +59,7 @@ Stand 11.11.2026. Ziel: so viel wie möglich von Claude Code übernehmen. Alle z
 | Checkpoints / Zurückspulen (Code und/oder Gespräch) | Hierhin zurück | ✅ | |
 | Sitzung fortsetzen / umbenennen | Sitzungsliste | ✅ | |
 | Sitzung abzweigen (fork) | Abzweigen | ✅ | ab einer Nachricht neue Sitzung |
-| /export | /export | ✅ | als Markdown herunterladen |
+| /export | /export | ✅ | Dialog „Sitzung weitergeben“: Sitzungsdatei oder Markdown |
 | /init | /init | ✅ | |
 | /review, /security-review | /pruefen | ✅ | Änderungen der Sitzung prüfen lassen |
 | /add-dir | /ordner | ✅ | |

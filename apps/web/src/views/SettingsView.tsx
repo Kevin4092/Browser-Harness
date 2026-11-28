@@ -202,7 +202,8 @@ export function SettingsView() {
         <div className="prose">
           <p>Deine Dateien bleiben auf deinem Rechner. Zum Modell gehen nur die Inhalte, die ich für eine Aufgabe lese – und zwar ausschließlich an den Modellserver der Firma, nicht an Cloud-Dienste.</p>
           <p>Der Server protokolliert keine Inhalte, nur Metadaten wie Zeitpunkt, Anzahl der Token und welche Werkzeuge genutzt wurden. Statistiken werden nur zusammengefasst ausgewertet, nicht pro Person.</p>
-          <p>Sitzungen, Sicherungskopien und der Suchindex liegen in diesem Browser. Persönliche Anweisungen, Skills und das Gedächtnis werden zusätzlich auf dem Firmenserver gespeichert, damit sie auf jedem Rechner gelten.</p>
+          <p>Eine Ausnahme: Reichst du bei einer Rückmeldung freiwillig Frage und Antwort ein, werden beide auf dem Firmenserver gespeichert und sind für die Administratoren sichtbar, bis sie nach einer festgelegten Frist gelöscht werden.</p>
+          <p>Sitzungen, Sicherungskopien und der Suchindex liegen in diesem Browser. Persönliche Anweisungen, Skills, das Gedächtnis und der Vermerk, ob du den Rundgang gesehen hast, werden zusätzlich auf dem Firmenserver gespeichert, damit sie auf jedem Rechner gelten.</p>
         </div>
       </section>
 

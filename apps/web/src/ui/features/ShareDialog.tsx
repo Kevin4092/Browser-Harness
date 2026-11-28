@@ -1,6 +1,6 @@
 /**
  * Dialog „Sitzung weitergeben“ (Dialog { type: 'share'; sessionId? }).
- * Sitzungsdatei zum Weiterarbeiten oder Markdown zum Lesen; Arbeitsschritte nur auf Wunsch.
+ * Sitzungsdatei zum Weiterarbeiten (Arbeitsschritte nur auf Wunsch) oder Markdown zum Lesen (Arbeitsschritte immer).
  */
 import { DownloadSimple } from '@phosphor-icons/react';
 import { useState } from 'react';
@@ -61,10 +61,17 @@ export function ShareDialog({ sessionId, onClose }: { sessionId?: string; onClos
           </span>
         </label>
       </fieldset>
-      <label className={`toggle share-steps${format === 'session' ? '' : ' is-disabled'}`}>
-        <input type="checkbox" checked={format === 'session' && withSteps} disabled={format !== 'session'} onChange={(e) => setWithSteps(e.target.checked)} />
-        <span>Arbeitsschritte mitgeben. Sie können Inhalte gelesener Dateien enthalten.</span>
-      </label>
+      {format === 'session' ? (
+        <>
+          <label className="toggle share-steps">
+            <input type="checkbox" checked={withSteps} onChange={(e) => setWithSteps(e.target.checked)} />
+            <span>Arbeitsschritte mitgeben. Sie können Inhalte gelesener Dateien enthalten.</span>
+          </label>
+          <p className="quiet small share-hint">Der Text angehängter Dateien gehört zu deiner Nachricht und steht auch ohne Arbeitsschritte in der Sitzungsdatei.</p>
+        </>
+      ) : (
+        <p className="warning-text share-hint">Die Markdown-Datei enthält immer die Arbeitsschritte mit gekürzten Ergebnissen und damit möglicherweise Inhalte gelesener Dateien.</p>
+      )}
       <p className="warning-text share-hint">Die Datei enthält das Gespräch im Klartext. Gib sie nur an Personen weiter, die den Inhalt sehen dürfen.</p>
       {err && <p className="error-text">{err}</p>}
     </Dialog>

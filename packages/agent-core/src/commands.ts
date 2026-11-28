@@ -22,7 +22,7 @@ export const BUILTIN_COMMANDS: BuiltinCommand[] = [
   { name: 'kosten', aliases: ['cost', 'verbrauch'], description: 'Tokenverbrauch der Sitzung anzeigen' },
   { name: 'index', description: 'Semantischen Suchindex für den Ordner aufbauen' },
   { name: 'kontext', aliases: ['context'], description: 'Zeigen, was den Kontext füllt (Systemprompt, Werkzeuge, Anweisungen, Verlauf)' },
-  { name: 'export', description: 'Gespräch als Markdown-Datei herunterladen' },
+  { name: 'export', description: 'Sitzung weitergeben (Sitzungsdatei oder Markdown)' },
   { name: 'abzweigen', aliases: ['fork'], description: 'Neue Sitzung mit dem bisherigen Gespräch beginnen' },
   { name: 'prüfen', aliases: ['pruefen', 'review'], description: 'Alle Änderungen dieser Sitzung vom Assistenten prüfen lassen' },
   { name: 'denken', aliases: ['think'], args: '[an|aus|auto]', description: 'Denkmodus des Modells umschalten' },

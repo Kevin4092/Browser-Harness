@@ -135,7 +135,9 @@ export function HelpView() {
         <h2 className="section-title">Sitzung weitergeben</h2>
         <ul>
           <li><strong>Weitergeben:</strong> Menü ⋯ an der Sitzung → „Weitergeben …“ oder /export. „Zum Weiterarbeiten (Sitzungsdatei)“ lässt sich importieren, „Zum Lesen (Markdown)“ öffnet jeder Editor.</li>
-          <li>Es gibt keinen Link: Du lädst eine Datei herunter und schickst sie selbst. Sie enthält das Gespräch im Klartext. „Arbeitsschritte mitgeben“ ist aus; sie können Inhalte gelesener Dateien enthalten.</li>
+          <li>Es gibt keinen Link: Du lädst eine Datei herunter und schickst sie selbst. Sie enthält das Gespräch im Klartext.</li>
+          <li><strong>Arbeitsschritte:</strong> In der Sitzungsdatei sind sie nur dabei, wenn du „Arbeitsschritte mitgeben“ ankreuzt (es ist aus). Die Markdown-Datei enthält sie immer, mit gekürzten Ergebnissen. Sie können Inhalte gelesener Dateien enthalten.</li>
+          <li><strong>Angehängte Dateien:</strong> Ihr Text gehört zu deiner Nachricht und steht in der Sitzungsdatei, auch ohne Arbeitsschritte.</li>
           <li><strong>Importieren:</strong> „Sitzung importieren“ (Symbol bei den Sitzungen in der Seitenleiste) oder über {PALETTE_SHORTCUT}. Der bisherige Verlauf erscheint als reiner Text ohne Formatierung. Beim Import wird nichts ausgeführt, und die Dateien, um die es ging, kommen nicht mit.</li>
         </ul>
       </section>
