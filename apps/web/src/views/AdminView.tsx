@@ -1,11 +1,12 @@
-import type { PolicyRule } from '@bh/model-client';
-import { Plus, Trash } from '@phosphor-icons/react';
+import type { FeedbackCase, FeedbackCaseStatus, FeedbackSummary, PolicyRule } from '@bh/model-client';
+import { DownloadSimple, Plus, Trash } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import type { Announcement } from '@bh/model-client';
 import { app } from '../state/app';
 import { useApp } from '../ui/hooks';
 import { formatTokens } from '../state/tool-describe';
 import { useAsync } from '../ui/hooks';
+import { evalDraft, reasonLabel } from '../state/features/feedback';
 
 interface AdminStats {
   range: { from: string; to: string };
@@ -63,6 +64,7 @@ export function AdminView() {
         {stats.error && <p className="error-text">{stats.error}</p>}
         {stats.data && <Stats s={stats.data} />}
       </section>
+      <FeedbackSection />
       <AnnouncementEditor />
       <ConfigEditor />
     </main>
@@ -187,6 +189,156 @@ function Stats({ s: raw }: { s: AdminStats }) {
       )}
       {!s.byDay.length && <p className="quiet">Im Zeitraum gab es noch keine Nutzung.</p>}
     </>
+  );
+}
+
+const CASE_STATUS: Record<FeedbackCaseStatus, string> = { neu: 'Neu', uebernommen: 'Übernommen', verworfen: 'Verworfen' };
+
+/** Anteil hoch/runter je Modell (aus den Tagessummen) */
+export function feedbackByModel(rows: FeedbackSummary['rows']): { model: string; up: number; down: number }[] {
+  const map = new Map<string, { model: string; up: number; down: number }>();
+  for (const r of rows) {
+    const m = map.get(r.model) ?? { model: r.model, up: 0, down: 0 };
+    m[r.rating] += r.count;
+    map.set(r.model, m);
+  }
+  return [...map.values()].sort((a, b) => b.up + b.down - (a.up + a.down));
+}
+
+function downloadJson(name: string, data: unknown) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function FeedbackSection() {
+  const summary = useAsync(() => app.gateway.feedbackSummary(30), []);
+  const cases = useAsync(() => app.gateway.feedbackCases(), []);
+  const [list, setList] = useState<FeedbackCase[]>([]);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (cases.data) setList(cases.data.cases);
+  }, [cases.data]);
+
+  const setStatus = async (c: FeedbackCase, status: FeedbackCaseStatus) => {
+    setError(undefined);
+    try {
+      await app.gateway.updateFeedbackCase(c.id, status);
+      setList((l) => l.map((x) => (x.id === c.id ? { ...x, status } : x)));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const remove = async (c: FeedbackCase) => {
+    if (!confirm('Diesen Fall endgültig löschen? Das lässt sich nicht rückgängig machen.')) return;
+    setError(undefined);
+    try {
+      await app.gateway.deleteFeedbackCase(c.id);
+      setList((l) => l.filter((x) => x.id !== c.id));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const s = summary.data;
+  const byModel = s ? feedbackByModel(s.rows) : [];
+  const reasons = new Map<string, number>();
+  for (const r of s?.rows ?? []) if (r.rating === 'down') reasons.set(reasonLabel(r.reason), (reasons.get(reasonLabel(r.reason)) ?? 0) + r.count);
+
+  return (
+    <section className="settings-section" aria-labelledby="rueckmeldungen-h">
+      <h2 id="rueckmeldungen-h" className="section-title">
+        Rückmeldungen
+      </h2>
+      {summary.loading && <p className="quiet">Wird geladen …</p>}
+      {summary.error && <p className="error-text">{summary.error}</p>}
+      {s && (
+        <>
+          <p className="quiet small">Letzte {s.days} Tage · Nur Summen, ohne Personenbezug.</p>
+          {byModel.length ? (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Modell</th>
+                  <th scope="col">Hoch</th>
+                  <th scope="col">Runter</th>
+                  <th scope="col">Anteil hoch</th>
+                </tr>
+              </thead>
+              <tbody>
+                {byModel.map((m) => (
+                  <tr key={m.model}>
+                    <td>{m.model}</td>
+                    <td>{n(m.up)}</td>
+                    <td>{n(m.down)}</td>
+                    <td className="feedback-share">{Math.round((m.up / Math.max(1, m.up + m.down)) * 100)} %</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="quiet">Im Zeitraum gab es noch keine Rückmeldungen.</p>
+          )}
+          {reasons.size > 0 && (
+            <>
+              <h3 className="sub-title">Gründe bei Daumen runter</h3>
+              <Bars items={[...reasons].sort((a, b) => b[1] - a[1]).map(([label, value]) => ({ label, value }))} unit={n} />
+            </>
+          )}
+        </>
+      )}
+
+      <h3 className="sub-title">Kandidaten für Evals</h3>
+      <p className="quiet small">Freiwillig eingereichte Fälle, ohne Namen. Sie verfallen automatisch. Prüf vor dem Übernehmen, ob Namen oder Vertrauliches im Text stehen.</p>
+      {cases.loading && <p className="quiet">Wird geladen …</p>}
+      {cases.error && <p className="error-text">{cases.error}</p>}
+      {error && <p className="error-text">{error}</p>}
+      {cases.data && !list.length && <p className="quiet">Es wurden noch keine Fälle eingereicht.</p>}
+      {list.length > 0 && (
+        <ul className="feedback-cases">
+          {list.map((c) => (
+            <li key={c.id} className={`feedback-case is-${c.status}`}>
+              <div className="feedback-case-meta">
+                <span>{fmtDay(c.day)}</span>
+                <span>{c.model}</span>
+                <span>{c.rating === 'up' ? 'Gutes Beispiel' : `Daumen runter, ${reasonLabel(c.reason)}`}</span>
+                {c.tools.length > 0 && <span>Werkzeuge: {c.tools.join(', ')}</span>}
+                <select aria-label="Status" value={c.status} onChange={(e) => void setStatus(c, e.target.value as FeedbackCaseStatus)}>
+                  {(Object.keys(CASE_STATUS) as FeedbackCaseStatus[]).map((k) => (
+                    <option key={k} value={k}>
+                      {CASE_STATUS[k]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="feedback-case-q">{c.question.length > 300 ? `${c.question.slice(0, 299)}…` : c.question}</p>
+              <details>
+                <summary>Frage und Antwort ganz anzeigen</summary>
+                <p className="quiet small">Frage</p>
+                <pre>{c.question}</pre>
+                <p className="quiet small">Antwort</p>
+                <pre>{c.answer}</pre>
+              </details>
+              <div className="feedback-case-actions">
+                <button type="button" className="quiet-btn" onClick={() => downloadJson(`${evalDraft(c).id}.json`, evalDraft(c))}>
+                  <DownloadSimple size={14} aria-hidden /> Als Eval-Entwurf herunterladen
+                </button>
+                <button type="button" className="quiet-btn" onClick={() => void remove(c)}>
+                  <Trash size={14} aria-hidden /> Löschen
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

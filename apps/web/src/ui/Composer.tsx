@@ -1,12 +1,39 @@
 import { completeCommands } from '@bh/agent-core';
 import type { ContentPart } from '@bh/model-client';
-import { ArrowBendDownRight, ArrowUp, At, Image as ImageIcon, Microphone, Notebook, Stop, X } from '@phosphor-icons/react';
+import { ArrowBendDownRight, ArrowUp, At, Microphone, Notebook, Paperclip, Stop, X } from '@phosphor-icons/react';
 import { type Recording, startRecording } from './speech';
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../state/app';
+import type { Attachment } from '../state/features/attachment-format';
+import {
+  ATTACH_LIMITS,
+  attachedMessage,
+  budgetAttachments,
+  captureDropped,
+  checkAttachable,
+  type DroppedEntry,
+  type FolderRoot,
+  decideSend,
+  FAILED_ATTACHMENT_WARNING,
+  resolveDropped,
+  truncatedMessage,
+} from '../state/features/attachments';
+import { AttachmentChips } from './features/AttachmentChips';
 import { useApp } from './hooks';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** Anhang im Eingabefeld: wird gelesen, ist fertig (result) oder ließ sich nicht lesen (error) */
+interface PendingAttachment {
+  id: number;
+  name: string;
+  kind?: string;
+  pending: boolean;
+  error?: string;
+  result?: Attachment;
+  /** Sitzung, in der der Anhang entstanden ist */
+  session: string;
+}
 
 export interface Suggestion {
   value: string;
@@ -102,6 +129,25 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
+export interface ComposerInsert {
+  text: string;
+  append?: boolean;
+  /** `text` ist ein Befehlsname; die bisherige Eingabe bleibt als Argument erhalten */
+  command?: boolean;
+}
+
+/** Neuer Inhalt des Eingabefelds nach einem Einfügen von außen */
+export function applyComposerInsert(current: string, insert: ComposerInsert): string {
+  if (insert.command) {
+    // wie parseSlashCommand: nach dem Befehlswort Leerraum oder Ende, ein Pfad wie „/home/x“ zählt nicht
+    const word = /^\s*\/[\p{L}\p{N}_:.-]*(?=\s|$)/u.exec(current);
+    const rest = word ? current.slice(word[0].length) : current.trim() ? ` ${current.trimStart()}` : '';
+    return `/${insert.text}${rest || ' '}`;
+  }
+  if (insert.append) return `${current}${current && !/\s$/.test(current) ? ' ' : ''}${insert.text}`;
+  return insert.text;
+}
+
 export function Composer() {
   const [text, setText] = useState('');
   const [images, setImages] = useState<string[]>([]);
@@ -109,6 +155,12 @@ export function Composer() {
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [atts, setAtts] = useState<PendingAttachment[]>([]);
+  /** Senden wurde gedrückt, während Anhänge noch gelesen werden */
+  const [queued, setQueued] = useState<{ later: boolean; session: string } | null>(null);
+  const attsRef = useRef(atts);
+  attsRef.current = atts;
+  const nextAttId = useRef(1);
   const ta = useRef<HTMLTextAreaElement>(null);
   /** Cursorposition, die nach dem nächsten Rendern gesetzt wird (synchron, damit schnelles Tippen nicht verrutscht) */
   const pendingCaret = useRef<number | null>(null);
@@ -125,12 +177,18 @@ export function Composer() {
   const hasFolder = useApp((s) => s.folders.length > 0);
   const stt = useApp((s) => !!(s.config?.features as { stt?: boolean } | undefined)?.stt);
   const voiceMode = useApp((s) => s.settings.voiceMode);
+  const ocr = useApp((s) => !!(s.config?.features as { ocr?: boolean } | undefined)?.ocr);
+  const contextWindow = useApp((s) => s.session.contextWindow);
+  const sessionId = useApp((s) => s.session.id);
+  const anyPending = atts.some((a) => a.pending);
+  const readyCount = atts.filter((a) => a.result).length;
+  const canSend = !!text.trim() || images.length > 0 || readyCount > 0;
 
   useEffect(() => {
     if (!insert) return;
     let next = insert.text;
     setText((cur) => {
-      next = insert.append ? `${cur}${cur && !/\s$/.test(cur) ? ' ' : ''}${insert.text}` : insert.text;
+      next = applyComposerInsert(cur, insert);
       return next;
     });
     requestAnimationFrame(() => {
@@ -197,12 +255,113 @@ export function Composer() {
     setCaret(pos);
   }
 
+  /** Entscheidung über das Senden; `madeIn`: Sitzung des wartenden Sendens bzw. der Anhänge */
+  function decide(madeIn: string | null) {
+    return decideSend({
+      text,
+      images: images.length,
+      ready: readyCount,
+      failed: atts.filter((a) => a.error).length,
+      pending: atts.filter((a) => a.pending).length,
+      madeIn: madeIn ?? atts[0]?.session ?? null,
+      session: sessionId,
+    });
+  }
+
   function submit(later = false) {
-    if (!text.trim() && !images.length) return;
-    void app.submit(text, images, { later });
+    const d = decide(null);
+    if (d === 'wait') setQueued({ later, session: sessionId });
+    else if (d === 'warn-failed') app.toast(FAILED_ATTACHMENT_WARNING, 'warning');
+    else if (d === 'stale') clearAttachments();
+    else if (d === 'send') sendNow(later);
+  }
+
+  function clearAttachments() {
+    setAtts([]);
+    setQueued(null);
+  }
+
+  function sendNow(later: boolean) {
+    const ready = atts.flatMap((a) => (a.result ? [a.result] : []));
+    let attachments = ready;
+    if (ready.length) {
+      const budget = budgetAttachments(ready, contextWindow);
+      attachments = budget.list;
+      for (const name of budget.cut) app.toast(truncatedMessage(name), 'info');
+    }
+    void app.submit(text, images, { later, attachments });
     setText('');
     setImages([]);
+    setAtts([]);
     setCaret(0);
+  }
+
+  // Sitzungswechsel: Anhänge und wartendes Senden gehören zur alten Sitzung und verfallen
+  useEffect(() => {
+    clearAttachments();
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!queued || anyPending) return;
+    setQueued(null);
+    const d = decide(queued.session);
+    if (d === 'warn-failed') app.toast(FAILED_ATTACHMENT_WARNING, 'warning');
+    else if (d === 'stale') clearAttachments();
+    else if (d === 'send') sendNow(queued.later);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued, anyPending]);
+
+  function updateAtt(id: number, patch: Partial<PendingAttachment>) {
+    setAtts((l) => l.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+  }
+
+  async function readAttachment(id: number, file: File) {
+    let data: ArrayBuffer;
+    try {
+      data = await file.arrayBuffer();
+    } catch {
+      updateAtt(id, { pending: false, error: `„${file.name}“ lässt sich nicht lesen.` });
+      return;
+    }
+    try {
+      const r = await app.feature.call('extractUpload', { name: file.name, data }, [data]);
+      if (!attsRef.current.some((a) => a.id === id)) return;
+      updateAtt(id, { pending: false, kind: r.kind, result: { name: file.name, kind: r.kind, text: r.text, truncated: r.truncated } });
+      app.toast(r.truncated ? truncatedMessage(file.name) : attachedMessage(file.name, r), 'info');
+    } catch (e) {
+      updateAtt(id, { pending: false, error: (e as Error).message || `„${file.name}“ lässt sich nicht lesen.` });
+    }
+  }
+
+  /** Fremddateien anhängen: Text wird im Worker gewonnen, nie über den Namen im Ordner gesucht */
+  function addAttachments(files: File[]) {
+    let count = attsRef.current.filter((a) => !a.error).length;
+    const added: PendingAttachment[] = [];
+    for (const f of files) {
+      if (f.type.startsWith('image/') && !vision && !ocr) {
+        app.toast('Das gewählte Modell kann keine Bilder sehen, und auf diesem Server ist keine Texterkennung eingerichtet. Lege das Bild in deinen Ordner oder wähle ein Modell mit Bildverständnis.', 'warning');
+        continue;
+      }
+      const problem = checkAttachable(f, count);
+      if (problem) {
+        app.toast(problem, 'warning');
+        if (count >= ATTACH_LIMITS.maxCount) break;
+        continue;
+      }
+      count++;
+      const item: PendingAttachment = { id: nextAttId.current++, name: f.name, pending: true, session: sessionId };
+      added.push(item);
+      void readAttachment(item.id, f);
+    }
+    if (added.length) setAtts((l) => [...l, ...added]);
+  }
+
+  /** Bilder gehen bei Modellen mit Bildverständnis als Bild mit, alles andere als Anhang */
+  function addFiles(files: File[]) {
+    const imgs = vision ? files.filter((f) => f.type.startsWith('image/')) : [];
+    const rest = files.filter((f) => !imgs.includes(f));
+    if (imgs.length) void addImageFiles(imgs);
+    if (rest.length) addAttachments(rest);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -254,22 +413,63 @@ export function Composer() {
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
     const files = [...e.clipboardData.files];
-    if (files.some((f) => f.type.startsWith('image/'))) {
-      e.preventDefault();
-      void addImageFiles(files);
-    }
+    if (!files.length) return;
+    // Eingefügte Dateien haben kein Handle: Bilder wie bisher, alles andere als Anhang
+    e.preventDefault();
+    addFiles(files);
   }
 
-  function insertMention(path: string) {
-    const pos = ta.current?.selectionStart ?? text.length;
-    const pre = text.slice(0, pos);
-    const add = `${pre && !/\s$/.test(pre) ? ' ' : ''}${mentionFor(path)} `;
-    const next = pre + add + text.slice(pos);
-    setText(next);
+  function insertMentions(paths: string[]) {
+    if (!paths.length) return;
+    let caretAt = 0;
+    const sel = ta.current?.selectionStart;
+    setText((cur) => {
+      const pos = Math.min(sel ?? cur.length, cur.length);
+      const pre = cur.slice(0, pos);
+      const add = `${pre && !/\s$/.test(pre) ? ' ' : ''}${paths.map(mentionFor).join(' ')} `;
+      caretAt = pos + add.length;
+      return pre + add + cur.slice(pos);
+    });
     requestAnimationFrame(() => {
       ta.current?.focus();
-      ta.current?.setSelectionRange(pos + add.length, pos + add.length);
+      ta.current?.setSelectionRange(caretAt, caretAt);
+      setCaret(caretAt);
     });
+  }
+
+  /** Eingebundene native Ordner mit ihren Handles (für die Herkunftsprüfung) */
+  function folderRoots(): FolderRoot[] {
+    const s = app.state;
+    return s.folders
+      .filter((f) => f.kind === 'native')
+      .flatMap((f) => {
+        const recent = s.recent.find((r) => r.id === f.id);
+        return recent ? [{ name: f.name, handle: recent.handle }] : [];
+      });
+  }
+
+  async function handleDropped(entries: DroppedEntry[]) {
+    const imgs: File[] = [];
+    const rest: DroppedEntry[] = [];
+    for (const en of entries) {
+      if (vision && en.file?.type.startsWith('image/')) imgs.push(en.file);
+      else rest.push(en);
+    }
+    if (imgs.length) void addImageFiles(imgs);
+    if (!rest.length) return;
+    const droppedIn = app.state.session.id;
+    const origins = await resolveDropped(rest, folderRoots(), { prefixed: app.state.folders.length > 1 });
+    // Sitzung während der Prüfung gewechselt: nichts in die neue Sitzung übernehmen
+    if (app.state.session.id !== droppedIn) return;
+    const mentions: string[] = [];
+    const files: File[] = [];
+    for (const o of origins) {
+      if (o.kind === 'mention') mentions.push(o.path);
+      else if (o.kind === 'attachment') files.push(o.file);
+      else app.toast(o.reason, 'warning');
+    }
+    insertMentions(mentions);
+    if (files.length) addAttachments(files);
   }
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
@@ -277,17 +477,12 @@ export function Composer() {
     setDragOver(false);
     const internal = e.dataTransfer.getData('application/x-bh-path');
     if (internal) {
-      insertMention(internal);
+      insertMentions([internal]);
       return;
     }
-    const files = [...e.dataTransfer.files];
-    const imgs = files.filter((f) => f.type.startsWith('image/'));
-    if (imgs.length) void addImageFiles(imgs);
-    for (const f of files.filter((x) => !x.type.startsWith('image/'))) {
-      const match = fileIndex.find((p) => p === f.name || p.endsWith(`/${f.name}`));
-      if (match) insertMention(match);
-      else app.toast(`„${f.name}“ liegt nicht im freigegebenen Ordner. Ziehe Dateien aus dem Dateibaum hierher oder lege sie in den Ordner.`, 'warning');
-    }
+    // Synchron, solange das Drop-Ereignis läuft: danach liefert DataTransfer keine Einträge mehr
+    const entries = captureDropped(e.dataTransfer);
+    void handleDropped(entries);
   }
 
   return (
@@ -357,6 +552,7 @@ export function Composer() {
             ))}
           </div>
         )}
+        <AttachmentChips items={atts} onRemove={(i) => setAtts((l) => l.filter((_, k) => k !== i))} />
         <textarea
           ref={ta}
           value={text}
@@ -405,33 +601,36 @@ export function Composer() {
             />
           )}
             <button type="button" className="quiet-btn" onClick={() => fileInput.current?.click()}>
-              <ImageIcon size={16} aria-hidden /> Bild
+              <Paperclip size={16} aria-hidden /> Anhängen
             </button>
             <input
               ref={fileInput}
               type="file"
-              accept="image/*"
               multiple
               hidden
               onChange={(e) => {
-                void addImageFiles([...(e.target.files ?? [])]);
+                addFiles([...(e.target.files ?? [])]);
                 e.target.value = '';
               }}
             />
           </div>
-          {text.trim().startsWith('#') && !text.trim().startsWith('##') ? (
+          {queued && anyPending ? (
+            <span className="composer-hint" role="status">
+              Wird gesendet, sobald die Anhänge gelesen sind.
+            </span>
+          ) : text.trim().startsWith('#') && !text.trim().startsWith('##') && !atts.length ? (
             <span className="composer-hint">
               <Notebook size={14} aria-hidden /> Wird als Notiz ins Gedächtnis übernommen
             </span>
           ) : running && text.trim() ? (
             <span className="composer-hint">Enter: einsteuern · Strg+Enter: nach Abschluss senden</span>
           ) : null}
-          {running && !text.trim() && !images.length ? (
+          {running && !text.trim() && !images.length && !atts.length ? (
             <button type="button" className="send-btn is-stop" onClick={() => app.abort()} aria-label="Abbrechen (Esc)" title="Abbrechen (Esc)">
               <Stop size={18} />
             </button>
           ) : (
-            <button type="button" className="send-btn" onClick={() => submit()} disabled={!text.trim() && !images.length} aria-label={running ? 'Einsteuern (Enter)' : 'Senden (Enter)'} title={running ? 'Einsteuern (Enter)' : 'Senden (Enter)'}>
+            <button type="button" className="send-btn" onClick={() => submit()} disabled={!canSend && !anyPending} aria-label={running ? 'Einsteuern (Enter)' : 'Senden (Enter)'} title={running ? 'Einsteuern (Enter)' : 'Senden (Enter)'}>
               <ArrowUp size={18} />
             </button>
           )}

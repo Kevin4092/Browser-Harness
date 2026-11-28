@@ -142,6 +142,17 @@ Regeln für gute Aufgaben und Checks:
 
 Nach dem Anlegen: `npx vitest run evals` und `npx tsx evals/src/run.ts --reference --tasks <id>`.
 
+### Aufgaben aus Rückmeldungen
+
+Unter **Verwaltung → Rückmeldungen → Kandidaten für Evals** stehen Fälle, die Nutzer freiwillig mit Frage und Antwort
+eingereicht haben (ohne Namen, nur für Administratoren, Verfall nach `feedback.caseRetentionDays`, Vorgabe 180 Tage).
+„Als Eval-Entwurf herunterladen“ liefert eine JSON-Datei mit `id`, `title`, `category` („Rückmeldung“), `prompt`
+(die Frage wie getippt) und `note` (Wertung, Grund, benutzte Werkzeuge und die damalige Antwort). Das ist nur ein
+Anfang: Ein Entwickler schreibt daraus von Hand eine Aufgabe in `src/tasks/*.ts`, anonymisiert dabei Namen und Firmen
+(Regel 5), legt in `setup` erfundene Beispieldateien an, die den Fall nachstellen (Dateiinhalte werden nie eingereicht),
+formuliert `check` nach der Notiz und ergänzt eine `reference`. `category` passt er an die vorhandenen Kategorien an.
+Danach den Fall in der Verwaltung auf „Übernommen“ setzen (oder löschen).
+
 ## Aufgaben im Überblick
 
 `npx tsx evals/src/run.ts --list` zeigt die aktuelle Liste. Derzeit: Rechnungsdaten aus PDFs in Excel,

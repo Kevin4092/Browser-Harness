@@ -317,6 +317,8 @@ export interface FeedbackBody {
   model: string;
   /** Nur mit Häkchen: Frage wie getippt, Antworttext, Namen der benutzten Werkzeuge */
   case?: { question: string; answer: string; tools: string[] };
+  /** Nachgereichter Fall zu einer schon gezählten Wertung (zählt nicht noch einmal) */
+  followUp?: true;
 }
 
 export type FeedbackCaseStatus = 'neu' | 'uebernommen' | 'verworfen';
