@@ -48,7 +48,10 @@ export function feedbackCaseFor(session: SessionView, item: Pick<AssistantItem, 
       if (name && !tools.includes(name)) tools.push(name);
     }
   }
-  return { question, answer: item.text.trim().slice(0, ANSWER_MAX), tools };
+  const answer = item.text.trim().slice(0, ANSWER_MAX);
+  // Nur-Anhang-Frage oder Zug ohne Antworttext: nichts zum Nachstellen
+  if (!question.trim() || !answer) return null;
+  return { question, answer, tools };
 }
 
 /** Baut die Nutzlast. Ohne Häkchen (`withCase`) enthält sie keinen Text. */
@@ -62,8 +65,11 @@ export function buildFeedbackBody(o: {
 }): FeedbackRequest {
   const body: FeedbackRequest = { rating: o.rating, model: o.model };
   if (o.rating === 'down' && o.reason) body.reason = o.reason;
-  if (o.withCase && o.caseData && o.caseData.question.trim() && o.caseData.answer.trim()) {
-    body.case = { question: o.caseData.question, answer: o.caseData.answer, tools: [...o.caseData.tools] };
+  const caseOk = !!(o.withCase && o.caseData && o.caseData.question.trim() && o.caseData.answer.trim());
+  // Ein nachgereichter Fall darf nie als bloße Zählung hinausgehen (sonst doppelt gezählt)
+  if (o.followUp && !caseOk) throw new Error('Ohne Frage und Antwort gibt es nichts einzureichen.');
+  if (caseOk) {
+    body.case = { question: o.caseData!.question, answer: o.caseData!.answer, tools: [...o.caseData!.tools] };
     if (o.followUp) body.followUp = true;
   }
   return body;

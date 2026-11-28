@@ -95,6 +95,20 @@ describe('Rückmeldung: Nutzlast', () => {
     expect(c.answer.length).toBe(ANSWER_MAX);
   });
 
+  it('kein Fall bei leerer Frage oder leerer Antwort', () => {
+    const onlyAttachment = session([{ role: 'user', content: '<anhang name="a.txt">\nx\n</anhang>', display: '' }, { role: 'assistant', content: 'Antwort' }] as ChatMessage[]);
+    expect(feedbackCaseFor(onlyAttachment, { ...item, index: 1, text: 'Antwort' })).toBeNull();
+    expect(feedbackCaseFor(session(messages), { ...item, text: '   ' })).toBeNull();
+  });
+
+  it('ein nachgereichter Fall wird nie als bloße Zählung gesendet', () => {
+    expect(() => buildFeedbackBody({ rating: 'up', model: 'm', withCase: true, caseData: { question: ' ', answer: 'a', tools: [] }, followUp: true })).toThrow();
+    expect(() => buildFeedbackBody({ rating: 'up', model: 'm', withCase: true, caseData: null, followUp: true })).toThrow();
+    expect(() => buildFeedbackBody({ rating: 'up', model: 'm', withCase: false, followUp: true })).toThrow();
+    const ok = buildFeedbackBody({ rating: 'up', model: 'm', withCase: true, caseData: { question: 'q', answer: 'a', tools: [] }, followUp: true });
+    expect(ok).toMatchObject({ followUp: true, case: { question: 'q', answer: 'a' } });
+  });
+
   it('ohne Zug kein Fall', () => {
     const s = session(messages, { turns: [] });
     expect(feedbackCaseFor(s, { ...item, turn: undefined })).toBeNull();

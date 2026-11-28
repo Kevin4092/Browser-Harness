@@ -63,6 +63,7 @@ export function FeedbackButtons({ item }: { item: AssistantItem }) {
   };
 
   const done = !!stored?.submitted;
+  const canSubmitCase = !!feedbackCaseFor(session, item);
   const up = stored?.rating === 'up';
   const down = stored?.rating === 'down';
   const doneTitle = 'Deine Rückmeldung ist gesendet.';
@@ -94,7 +95,7 @@ export function FeedbackButtons({ item }: { item: AssistantItem }) {
           <ThumbsDown size={14} aria-hidden />
         </button>
         {thanks && <span className="feedback-thanks" role="status">Danke.</span>}
-        {done && up && !stored?.caseSent && panel !== 'up' && (
+        {done && up && !stored?.caseSent && canSubmitCase && panel !== 'up' && (
           <button type="button" className="feedback-link" onClick={() => setPanel('up')}>
             Als gutes Beispiel einreichen
           </button>
