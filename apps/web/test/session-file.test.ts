@@ -453,3 +453,54 @@ describe('Import: Marke übersteht Speichern, Laden und Weiterarbeiten', () => {
     expect(kinds).toEqual(['imported', 'imported', 'imported', 'imported', 'user', 'assistant']);
   });
 });
+
+describe('Import: Züge und Versionen', () => {
+  const file = () => {
+    const messages = [
+      { role: 'user', content: 'eins\n\n<anhang name="a.txt" art="text">\nGeheim\n</anhang>' },
+      { role: 'assistant', content: 'A1' },
+      { role: 'user', content: 'zwei' },
+      { role: 'assistant', content: 'A2' },
+    ];
+    const turns = [
+      { turn: 1, index: 0, text: 'x', time: 1 },
+      { turn: 7, index: 2, text: 'y', time: 2 },
+      { turn: 9, index: 2, text: 'doppelt', time: 3 },
+    ];
+    return envelope({}, { state: { title: 'T', messages, turns, todos: [] }, tools: {}, folders: [] });
+  };
+
+  it('nummeriert Züge neu (0..n-1, je Nachricht einmal)', () => {
+    const rec = importSessionRecord(file(), ctx());
+    expect(rec.state.turns.map((t) => [t.turn, t.index])).toEqual([[0, 0], [1, 2]]);
+  });
+
+  it('Bearbeiten und Neu erzeugen machen aus importiertem Inhalt keine unmarkierte Nachricht', async () => {
+    const b = runtime(['B3', 'B3 neu', 'B3 bearbeitet', 'A2 neu', 'A1 bearbeitet']);
+    await b.init({ config, settings: settings(), pyodideURL: '', pdfWorkerSrc: '' });
+    await b.importSession(file());
+    await b.send('drei');
+    const st = () => b.current.state;
+    expect(st().turns.map((t) => t.turn)).toEqual([0, 1, 2]);
+    // eigene Nachricht: neu erzeugen und bearbeiten bleiben eigene, ohne fremde Anhangsblöcke
+    await b.regenerate(2, false);
+    await b.editAndResend(2, 'drei bearbeitet', false);
+    let own = st().messages[st().turns.find((t) => t.turn === 2)!.index]!;
+    expect(own).toEqual({ role: 'user', content: 'drei bearbeitet' });
+    // importierte Nachricht neu erzeugen: bleibt markiert und unverändert
+    await b.regenerate(1, false);
+    const re = st().messages[st().turns.find((t) => t.turn === 1)!.index]!;
+    expect(re).toMatchObject({ role: 'user', content: 'zwei', imported: true });
+    expect(re.display).toBeUndefined();
+    // importierte Nachricht bearbeiten: nur der getippte Text, keine Anhangsblöcke dahinter
+    await b.editAndResend(0, 'eins neu', false);
+    own = st().messages[0]!;
+    expect(own).toEqual({ role: 'user', content: 'eins neu' });
+    expect(st().messages.slice(1).every((m) => !JSON.stringify(m).includes('Geheim'))).toBe(true);
+  });
+
+  it('entfernt weitere unsichtbare Zeichen, Emoji-Verbinder bleiben', () => {
+    const rec = importRaw([{ role: 'user', content: 'a‍b￹c￻ 👨‍👩‍👧 ❤️ x️y' }]);
+    expect(rec.state.messages[0]!.content).toBe('abc 👨‍👩‍👧 ❤️ xy');
+  });
+});

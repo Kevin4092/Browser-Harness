@@ -159,6 +159,8 @@ export interface SendOptions {
   allowTools?: string[];
   /** Anderes Modell für diesen Auftrag */
   model?: ModelChoice;
+  /** Nutzernachricht stammt aus einer importierten Sitzung (Neu erzeugen): Marke bleibt erhalten */
+  imported?: boolean;
 }
 
 export class AgentBusyError extends Error {
@@ -432,6 +434,7 @@ export class Agent {
 
       const userMsg: ChatMessage = { role: 'user', content };
       if (sendOpts.display || extra.length) userMsg.display = displayText;
+      if (sendOpts.imported) userMsg.imported = true;
       this.state.turns.push({ turn, index: this.state.messages.length, text: displayText.slice(0, 200), time: Date.now() });
       if (this.state.title === 'Neue Sitzung' && displayText.trim()) this.state.title = displayText.trim().replace(/\s+/g, ' ').slice(0, 60);
       this.pushMessage(userMsg);
@@ -916,7 +919,7 @@ export class Agent {
   }
 
   /** Aktuellen Verlauf ab Zug `turn` sichern und abschneiden; liefert Inhalt und Anzeige der Nutzernachricht. */
-  private snapshotAndTruncate(turn: number): { content: string | ContentPart[]; display?: string } {
+  private snapshotAndTruncate(turn: number): { content: string | ContentPart[]; display?: string; imported?: boolean } {
     const t = this.state.turns.find((x) => x.turn === turn);
     if (!t) throw new Error(`Zug ${turn} nicht gefunden`);
     if (t.index < 0) throw new Error('Dieser Teil des Gesprächs wurde bereits zusammengefasst und kann nicht neu erzeugt werden.');
@@ -948,7 +951,7 @@ export class Agent {
     this.state.turns = this.state.turns.filter((x) => x.turn < turn);
     this.state.todos = [];
     this.state.liveVersion[key] = Math.max(liveN, ...list.map((x) => x.n)) + 1;
-    return { content: userMsg.content ?? '', display: userMsg.display };
+    return { content: userMsg.content ?? '', display: userMsg.display, imported: userMsg.imported };
   }
 
   /**
@@ -960,9 +963,9 @@ export class Agent {
     const t = turn ?? this.state.turns[this.state.turns.length - 1]?.turn;
     if (t === undefined) throw new Error('Es gibt noch keine Nachricht.');
     if (opts.revertFiles) await this.workspace.rewind(t);
-    const { content, display } = this.snapshotAndTruncate(t);
+    const { content, display, imported } = this.snapshotAndTruncate(t);
     this.emit({ type: 'todos', todos: [] });
-    await this.send(content as string | ContentPart[], { display });
+    await this.send(content as string | ContentPart[], { display, imported });
   }
 
   /** Nutzernachricht bearbeiten und neu senden; der alte Verlauf bleibt als Version erhalten. */

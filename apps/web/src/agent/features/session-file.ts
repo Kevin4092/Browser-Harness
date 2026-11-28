@@ -258,7 +258,12 @@ export function importSessionRecord(json: string, ctx: ImportContext): SessionRe
     }
     if (m.role === 'tool') m.tool_call_id = current.get(m.tool_call_id!) ?? m.tool_call_id;
   }
-  const nextTurns = normalizedTurns.map((t) => ({ ...t, text: textOf(messages[t.index]!.content).slice(0, 200) }));
+  // Züge neu nummerieren (0..n-1, je Nachricht einmal): neue Züge zählen ab turns.length weiter und dürfen nicht kollidieren
+  const seenIndex = new Set<number>();
+  const nextTurns = [...normalizedTurns]
+    .sort((a, b) => a.index - b.index)
+    .filter((t) => !seenIndex.has(t.index) && seenIndex.add(t.index))
+    .map((t, k) => ({ turn: k, index: t.index, text: textOf(messages[t.index]!.content).slice(0, 200), time: t.time }));
 
   const todos = Array.isArray(state.todos) ? state.todos.map(readTodo).filter((t): t is TodoItem => !!t) : [];
   const assistantId = typeof state.assistantId === 'string' && ctx.assistantIds.includes(state.assistantId) ? state.assistantId : undefined;
@@ -292,10 +297,22 @@ export function importSessionRecord(json: string, ctx: ImportContext): SessionRe
  * Variantenwähler, Tag-Zeichen (Ebene 14). Wird auf jeden Text angewendet, bevor irgendetwas anderes geprüft wird.
  */
 // eslint-disable-next-line no-control-regex
-const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{E0000}-\u{E0FFF}]/gu;
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
+
+const PICTO_BEFORE = /(?:\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}]|\uFE0F)$/u;
+const PICTO_AFTER = /^\p{Extended_Pictographic}/u;
+
+/** Emoji-Verbinder (ZWJ zwischen Bildzeichen) und Emoji-Darstellung (FE0F nach einem Bildzeichen) bleiben */
+function keepEmojiJoiner(ch: string, s: string, at: number): boolean {
+  if (ch === '\u200D') return PICTO_BEFORE.test(s.slice(Math.max(0, at - 4), at)) && PICTO_AFTER.test(s.slice(at + 1, at + 3));
+  if (ch === '\uFE0F') return /\p{Extended_Pictographic}$/u.test(s.slice(Math.max(0, at - 2), at));
+  return false;
+}
 
 export function stripInvisible(text: string): string {
-  return text.replace(/\r\n?/g, '\n').replace(INVISIBLE, '');
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(INVISIBLE, (ch: string, at: number, s: string) => (keepEmojiJoiner(ch, s, at) ? ch : ''));
 }
 
 // ───────────────────────── Prüfung einzelner Teile ─────────────────────────
