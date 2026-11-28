@@ -1,6 +1,7 @@
 import type { FileStat } from '@bh/fs';
 import {
   Archive,
+  ArrowSquareIn,
   At,
   Books,
   FolderPlus,
@@ -24,6 +25,7 @@ import {
 import { memo, useEffect, useMemo, useState } from 'react';
 import type { SessionMeta, SessionSearchHit } from '../agent/protocol';
 import { ActionMenu } from './ActionMenu';
+import { importSessionFile } from '../state/features/share';
 import { filterSessions } from '../agent/stores/sessions';
 import { relativeTime } from '../agent/stores/folders';
 import { app, type View } from '../state/app';
@@ -44,6 +46,11 @@ export function Sidebar() {
           <PencilSimple size={18} />
         </button>
       </div>
+      <button type="button" className="nav-btn side-palette" data-tour="palette" onClick={() => app.openDialog({ type: 'palette' })}>
+        <MagnifyingGlass size={18} aria-hidden />
+        Suchen und springen
+        <kbd aria-label="Tastenkürzel Strg+K">Strg+K</kbd>
+      </button>
       <div className="sidebar-scroll">
         <FolderSection />
         <SessionSection />
@@ -53,7 +60,7 @@ export function Sidebar() {
         <NavButton view="assistants" current={view} icon={<Robot size={18} aria-hidden />} label="Assistenten" />
         <NavButton view="settings" current={view} icon={<GearSix size={18} aria-hidden />} label="Einstellungen" />
         {isAdmin && <NavButton view="admin" current={view} icon={<ChartBar size={18} aria-hidden />} label="Verwaltung" />}
-        <NavButton view="help" current={view} icon={<Question size={18} aria-hidden />} label="Hilfe" />
+        <NavButton view="help" current={view} icon={<Question size={18} aria-hidden />} label="Hilfe" tour="hilfe" />
         {user && (
           <p className="sidebar-user">
             {user.name}
@@ -65,9 +72,9 @@ export function Sidebar() {
   );
 }
 
-function NavButton({ view, current, icon, label }: { view: View; current: View; icon: React.ReactNode; label: string }) {
+function NavButton({ view, current, icon, label, tour }: { view: View; current: View; icon: React.ReactNode; label: string; tour?: string }) {
   return (
-    <button type="button" className={`nav-btn${current === view ? ' is-active' : ''}`} aria-current={current === view ? 'page' : undefined} onClick={() => app.go(view)}>
+    <button type="button" className={`nav-btn${current === view ? ' is-active' : ''}`} aria-current={current === view ? 'page' : undefined} data-tour={tour} onClick={() => app.go(view)}>
       {icon}
       {label}
     </button>
@@ -86,7 +93,7 @@ function FolderSection() {
   const hasUpload = folders.some((f) => f.kind === 'upload');
 
   return (
-    <section className="side-section" aria-labelledby="ordner-h">
+    <section className="side-section" aria-labelledby="ordner-h" data-tour="dateien">
       <h2 id="ordner-h" className="side-title">
         Ordner
       </h2>
@@ -262,18 +269,29 @@ function SessionSection() {
         <h2 id="sitzungen-h" className="side-title">
           Sitzungen
         </h2>
-        <button
-          type="button"
-          className="icon-btn"
-          title="Neuer Ordner für Sitzungen"
-          aria-label="Neuer Ordner für Sitzungen"
-          onClick={() => {
-            const name = prompt('Name des Ordners', 'Neuer Ordner');
-            if (name?.trim()) void app.saveSessionFolder(name);
-          }}
-        >
-          <FolderPlus size={16} />
-        </button>
+        <span className="side-title-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            title="Neuer Ordner für Sitzungen"
+            aria-label="Neuer Ordner für Sitzungen"
+            onClick={() => {
+              const name = prompt('Name des Ordners', 'Neuer Ordner');
+              if (name?.trim()) void app.saveSessionFolder(name);
+            }}
+          >
+            <FolderPlus size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Sitzung importieren"
+            aria-label="Sitzung importieren"
+            onClick={() => void importSessionFile().catch((e: Error) => app.toast(e.message, 'error'))}
+          >
+            <ArrowSquareIn size={16} />
+          </button>
+        </span>
       </div>
       {sessions.length > 0 && (
         <label className="side-search">
@@ -424,6 +442,7 @@ function SessionList({ list }: { list: SessionMeta[] }) {
                           ...(m.folderId ? [{ label: 'Ohne Ordner', indent: true, onSelect: () => void app.updateSessionMeta(m.id, { folderId: null }) }] : []),
                         ]
                       : []),
+                    { label: 'Weitergeben …', onSelect: () => app.openDialog({ type: 'share', sessionId: m.id }) },
                     { label: 'Archivieren', onSelect: () => void app.updateSessionMeta(m.id, { archived: true }) },
                     {
                       label: 'Löschen',

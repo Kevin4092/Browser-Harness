@@ -6,6 +6,8 @@ import { Dialog } from './Dialog';
 import { useApp, useAsync } from './hooks';
 import { Markdown } from './Markdown';
 import { OverviewDialog } from './Overview';
+import { CommandPalette } from './features/CommandPalette';
+import { ShareDialog } from './features/ShareDialog';
 
 export function Dialogs() {
   const dialog = useApp((s) => s.dialog);
@@ -26,6 +28,10 @@ export function Dialogs() {
       return <OverviewDialog what={dialog.what} onClose={close} />;
     case 'revert':
       return <RevertDialog dialog={dialog} />;
+    case 'palette':
+      return <CommandPalette onClose={close} />;
+    case 'share':
+      return <ShareDialog sessionId={dialog.sessionId} onClose={close} />;
     case 'image':
       return (
         <Dialog title={dialog.title ?? 'Bild'} wide onClose={close}>

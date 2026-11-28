@@ -20,7 +20,7 @@ import {
   skillInvocationPrompt,
 } from '@bh/agent-core';
 import type { FileStat } from '@bh/fs';
-import { type AssistantDef, type Announcement, type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type SkillInfo } from '@bh/model-client';
+import { type AssistantDef, type Announcement, type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type OwnUsage, type SkillInfo } from '@bh/model-client';
 import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
@@ -30,6 +30,8 @@ import { buildConversation, IDLE, type LiveState, type Notice, reduceAgentEvent,
 import { createStore, type Store } from './store';
 import type { SourceRef } from '@bh/agent-core';
 import { formatTokens } from './tool-describe';
+import { type Attachment, formatAttachments } from './features/attachment-format';
+import { loadQuota, quotaLine, quotaWarning } from './features/quota';
 
 export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help' | 'archive' | 'assistants';
 export type SideTab = 'todos' | 'preview' | 'changes';
@@ -47,7 +49,9 @@ export type Dialog =
   | { type: 'upload' }
   | { type: 'overview'; what: OverviewKind }
   | { type: 'revert'; paths: string[]; action: string; resolve(revert: boolean | null): void }
-  | { type: 'image'; src: string; title?: string };
+  | { type: 'image'; src: string; title?: string }
+  | { type: 'palette' }
+  | { type: 'share'; sessionId?: string };
 
 export type OverviewKind = 'befehle' | 'agenten' | 'hooks' | 'mcp' | 'rechte' | 'aufgaben' | 'kontext';
 
@@ -112,6 +116,10 @@ export interface AppState {
   toast: Toast | null;
   dialog: Dialog | null;
   composerInsert: { text: string; nonce: number; append?: boolean } | null;
+  /** Eigenes Tageskontingent (null: unbekannt oder nicht verfügbar) */
+  quota: OwnUsage | null;
+  /** Laufender Rundgang */
+  tour: { step: number } | null;
 }
 
 const EMPTY_SESSION: SessionView = {
@@ -200,6 +208,8 @@ export class AppController {
       toast: null,
       dialog: null,
       composerInsert: null,
+      quota: null,
+      tour: null,
     });
     this.mediaQuery?.addEventListener('change', () => this.applyTheme());
   }
@@ -210,6 +220,20 @@ export class AppController {
 
   private set(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)): void {
     this.store.set(patch);
+  }
+
+  /** Zugang der Funktionsmodule (state/features, ui/features) zu Worker und Zustand */
+  readonly feature = {
+    call: <K extends keyof WorkerApi & string>(method: K, arg: ArgOf<WorkerApi, K>, transfer?: Transferable[]) => this.call(method, arg, transfer),
+    set: (patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)) => this.set(patch),
+  };
+
+  /** Eigenes Tageskontingent neu laden (nach dem Start und nach jedem beendeten Zug) */
+  async refreshQuota(): Promise<void> {
+    const quota = await loadQuota(this.gateway).catch(() => null);
+    this.set({ quota });
+    const warning = quotaWarning(quota);
+    if (warning) this.toast(warning, 'warning');
   }
 
   // ───────────────────────── Start ─────────────────────────
@@ -258,6 +282,7 @@ export class AppController {
     void this.loadKnowledge();
     void this.loadAssistants();
     void this.loadSessionFolders();
+    void this.refreshQuota();
   }
 
   private async startWorker(config: GatewayConfig, settings: Settings, demo: boolean): Promise<void> {
@@ -371,6 +396,7 @@ export class AppController {
           this.set({ steering: [] });
           if (ev.reason === 'completed' || ev.reason === 'error') this.notify(ev.reason === 'error' ? 'Die Aufgabe wurde mit einem Fehler beendet' : 'Fertig – die Antwort ist da');
           void this.flushOutbox();
+          void this.refreshQuota();
         }
         if (ev.type === 'compaction') this.notice(`Der Verlauf wurde zusammengefasst (${formatTokens(ev.beforeTokens)} → ${formatTokens(ev.afterTokens)} Token).`, 'info');
         if (ev.type === 'todos' && ev.todos.length && !this.state.side.open) this.set({ side: { open: true, tab: 'todos' } });
@@ -938,17 +964,20 @@ export class AppController {
    * Während der Arbeit wird eine Nachricht eingesteuert (fließt beim nächsten Schritt ein);
    * mit `later` wartet sie, bis die Aufgabe fertig ist.
    */
-  async submit(text: string, images: string[] = [], opts: { later?: boolean } = {}): Promise<void> {
-    const trimmed = text.trim();
-    if (!trimmed && !images.length) return;
-    if (trimmed.startsWith('/') && !images.length) {
+  async submit(text: string, images: string[] = [], opts: { later?: boolean; attachments?: Attachment[] } = {}): Promise<void> {
+    const attachments = opts.attachments ?? [];
+    const plain = !images.length && !attachments.length;
+    let trimmed = text.trim();
+    if (!trimmed && plain) return;
+    if (!trimmed && attachments.length && !images.length) trimmed = 'Siehe Anhang.';
+    if (trimmed.startsWith('/') && plain) {
       const cmd = parseSlashCommand(trimmed, this.state.skills, this.state.extensions.commands);
       if (cmd) {
         await this.runCommand(cmd);
         return;
       }
     }
-    if (/^#(?!#)\s*\S/.test(trimmed) && !images.length) {
+    if (/^#(?!#)\s*\S/.test(trimmed) && plain) {
       try {
         const m = await this.call('quickMemory', { text: trimmed });
         if (m) this.notice(`Gemerkt: „${m.description}“. Ändern oder löschen kannst du es in den Einstellungen unter Gedächtnis.`, 'info');
@@ -957,7 +986,7 @@ export class AppController {
       }
       return;
     }
-    const withContext = await this.attachResources(trimmed);
+    const withContext = formatAttachments(await this.attachResources(trimmed), attachments);
     const display = withContext !== trimmed ? trimmed : undefined;
     const input: string | ContentPart[] = images.length
       ? [{ type: 'text', text: withContext || 'Siehe Bild.' }, ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))]
@@ -1257,8 +1286,9 @@ export class AppController {
       case 'kosten': {
         const u = s.session.usage;
         const pct = s.session.contextWindow ? Math.round((s.session.contextTokens / s.session.contextWindow) * 100) : 0;
+        const quota = quotaLine(s.quota);
         this.notice(
-          `**Verbrauch dieser Sitzung**\n\n- Anfragen ans Modell: ${u.requests}\n- Eingabe: ${formatTokens(u.promptTokens)} Token${u.cachedTokens ? ` (davon ${formatTokens(u.cachedTokens)} aus dem Zwischenspeicher)` : ''}\n- Ausgabe: ${formatTokens(u.completionTokens)} Token\n- Kontext zuletzt: ${formatTokens(s.session.contextTokens)} von ${formatTokens(s.session.contextWindow)} Token (${pct} %)`,
+          `**Verbrauch dieser Sitzung**\n\n- Anfragen ans Modell: ${u.requests}\n- Eingabe: ${formatTokens(u.promptTokens)} Token${u.cachedTokens ? ` (davon ${formatTokens(u.cachedTokens)} aus dem Zwischenspeicher)` : ''}\n- Ausgabe: ${formatTokens(u.completionTokens)} Token\n- Kontext zuletzt: ${formatTokens(s.session.contextTokens)} von ${formatTokens(s.session.contextWindow)} Token (${pct} %)${quota ? `\n\n${quota}` : ''}`,
           'info',
           true,
         );
@@ -1293,7 +1323,7 @@ export class AppController {
           this.notice('Es gibt noch nichts zu exportieren.');
           return;
         }
-        await this.exportConversation();
+        this.openDialog({ type: 'share' });
         return;
       case 'abzweigen':
         if (!s.session.messages.length) {

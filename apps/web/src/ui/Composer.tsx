@@ -291,7 +291,7 @@ export function Composer() {
   }
 
   return (
-    <div className="composer-wrap">
+    <div className="composer-wrap" data-tour="eingabe">
       {steering.length > 0 && (
         <ul className="outbox" aria-label="Eingesteuerte Nachrichten" aria-live="polite">
           {steering.map((m, i) => (

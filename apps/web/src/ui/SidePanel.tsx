@@ -20,7 +20,7 @@ export function SidePanel() {
   const runningJobs = useApp((s) => s.jobs.filter((j) => j.status === 'running').length);
   if (!side.open) return null;
   return (
-    <aside className="sidepanel" aria-label="Seitenbereich">
+    <aside className="sidepanel" aria-label="Seitenbereich" data-tour="seitenbereich">
       <div className="sidepanel-head">
         <div className="tabs" role="tablist" aria-label="Seitenbereich">
           {TABS.map((t) => (

@@ -16,6 +16,7 @@ export function MenuSelect<T extends string>({
   children,
   placement = 'up',
   disabled,
+  tour,
 }: {
   value: T;
   options: MenuOption<T>[];
@@ -24,6 +25,8 @@ export function MenuSelect<T extends string>({
   children?: ReactNode;
   placement?: 'up' | 'down';
   disabled?: boolean;
+  /** Marke für den Rundgang (data-tour) */
+  tour?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -52,7 +55,7 @@ export function MenuSelect<T extends string>({
   }
 
   return (
-    <div className="menu" ref={root}>
+    <div className="menu" ref={root} data-tour={tour}>
       <button
         type="button"
         className="menu-trigger"

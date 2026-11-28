@@ -7,6 +7,7 @@ import { MemoryKV } from '../src/agent/stores/kv';
 import { SessionStore } from '../src/agent/stores/sessions';
 import { buildConversation, IDLE, sessionFromSnapshot, versionInfo } from '../src/state/conversation';
 import { numberSources } from '../src/state/sources';
+import { formatAttachments } from '../src/state/features/attachment-format';
 import { cleanForSpeech } from '../src/ui/speech';
 import { normalizeMath, splitSpecialBlocks } from '../src/ui/Markdown';
 
@@ -156,5 +157,23 @@ describe('Darstellung', () => {
     const seg = splitSpecialBlocks('Text\n```mermaid\ngraph LR\nA-->B\n```\nmehr\n```html\n<b>x</b>\n```\n```js\nx\n```');
     expect(seg.map((x) => x.kind)).toEqual(['md', 'mermaid', 'md', 'html', 'md']);
     expect(cleanForSpeech('# Titel\n**fett** und `code` [[a.txt]]\n```py\nx\n```')).toBe('Titel fett und code (Codeblock ausgelassen)');
+  });
+});
+
+describe('Anhänge beim Bearbeiten', () => {
+  it('editAndResend nimmt die Anhang-Blöcke der alten Fassung mit', async () => {
+    const { rt, init, model } = setup(['Antwort A', 'Antwort B']);
+    await init();
+    const content = formatAttachments('Fass zusammen.', [{ name: 'Angebot.pdf', kind: 'pdf', text: 'Preis 100', truncated: false }]);
+    await rt.send(content, { display: 'Fass zusammen.' });
+    let conv = buildConversation(sessionFromSnapshot(rt.snapshot()), IDLE);
+    expect(conv[0]).toMatchObject({ kind: 'user', text: 'Fass zusammen.', attachments: ['Angebot.pdf'] });
+
+    await rt.editAndResend(0, 'Nur den Preis, bitte.', false);
+    const last = model.calls.at(-1)!.messages.filter((m) => m.role === 'user').at(-1)!;
+    expect(String(last.content)).toContain('<anhang name="Angebot.pdf"');
+    expect(String(last.content).startsWith('Nur den Preis, bitte.')).toBe(true);
+    conv = buildConversation(sessionFromSnapshot(rt.snapshot()), IDLE);
+    expect(conv[0]).toMatchObject({ kind: 'user', text: 'Nur den Preis, bitte.', attachments: ['Angebot.pdf'] });
   });
 });

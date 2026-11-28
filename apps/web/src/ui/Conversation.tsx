@@ -26,6 +26,9 @@ import { type CiteResolver, Markdown } from './Markdown';
 import { numberSources, sourceKey as keyOf } from '../state/sources';
 import { speak, stopSpeaking, useSpeakingId, useSpeechMode } from './speech';
 import { ToolGroup } from './ToolRows';
+import { AttachmentChips } from './features/AttachmentChips';
+import { FeedbackButtons } from './features/FeedbackButtons';
+import { SaveMenu } from './features/SaveMenu';
 
 export function Conversation() {
   const session = useApp((s) => s.session);
@@ -131,7 +134,7 @@ function Item({ item, knowledgeOk, running }: { item: ConvItem; knowledgeOk: boo
 }
 
 function UserMessage({ item, running }: { item: Extract<ConvItem, { kind: 'user' }>; running: boolean }) {
-  const { text, images, turn, steered, version } = item;
+  const { text, images, attachments, turn, steered, version } = item;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text);
   if (editing && turn !== undefined) {
@@ -191,6 +194,7 @@ function UserMessage({ item, running }: { item: Extract<ConvItem, { kind: 'user'
           </div>
         )}
         <p>{text}</p>
+        {attachments.length > 0 && <AttachmentChips items={attachments.map((name) => ({ name }))} />}
       </div>
       {turn !== undefined && version && (
         <div className="msg-versions">
@@ -262,7 +266,7 @@ function AssistantMessage({ item, knowledgeOk, running }: { item: Extract<ConvIt
   };
 
   return (
-    <div className={`msg-assistant${streaming ? ' is-streaming' : ''}`}>
+    <div className={`msg-assistant${streaming ? ' is-streaming' : ''}`} data-msg-key={key}>
       {reasoning && (
         <details className="reasoning" open={streaming && !text ? true : undefined}>
           <summary>Denkprozess</summary>
@@ -327,6 +331,8 @@ function AssistantMessage({ item, knowledgeOk, running }: { item: Extract<ConvIt
               <BookmarkSimple size={14} aria-hidden /> Als Wissen speichern
             </button>
           )}
+          <SaveMenu item={item} />
+          <FeedbackButtons item={item} />
         </div>
       )}
     </div>

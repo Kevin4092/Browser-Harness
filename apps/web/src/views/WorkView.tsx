@@ -6,6 +6,7 @@ import { MenuSelect } from '../ui/Menu';
 import { speak, useSpeechMode } from '../ui/speech';
 import { app } from '../state/app';
 import { Composer } from '../ui/Composer';
+import { QuotaBanner } from '../ui/features/QuotaMeter';
 import { Conversation } from '../ui/Conversation';
 import { useApp } from '../ui/hooks';
 import { PromptPanel } from '../ui/Prompts';
@@ -45,6 +46,7 @@ export function WorkView() {
         </header>
         {empty ? <EmptyChat /> : <Conversation />}
         <div className="chat-bottom">
+          <QuotaBanner />
           {pending[0] ? <PromptPanel request={pending[0]} queued={pending.length - 1} /> : <Composer />}
           <StatusBar />
         </div>

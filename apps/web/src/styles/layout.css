@@ -811,6 +811,11 @@ li:focus-within > .row-action {
   padding-right: 0.25rem;
 }
 
+.side-title-actions {
+  display: flex;
+  align-items: center;
+}
+
 .side-subtitle {
   display: flex;
   align-items: center;

@@ -7,6 +7,7 @@ import { AdminView } from './AdminView';
 import { ArchiveView } from './ArchiveView';
 import { AssistantsView } from './AssistantsView';
 import { Announcements } from '../ui/Announcements';
+import { Tour } from '../ui/features/Tour';
 import { HelpView } from './HelpView';
 import { KnowledgeView } from './KnowledgeView';
 import { SettingsView } from './SettingsView';
@@ -20,6 +21,14 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Strg+K (Mac: Cmd+K): Befehlspalette – nicht, solange ein Dialog oder eine Rückfrage offen ist
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        const s = app.state;
+        if (s.phase !== 'ready' || s.view === 'start') return;
+        e.preventDefault();
+        if (!s.dialog && !s.pending.length && !s.tour && !document.querySelector('dialog[open]')) app.openDialog({ type: 'palette' });
+        return;
+      }
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (document.querySelector('dialog[open]')) return;
       const s = app.state;
@@ -72,6 +81,7 @@ export function App() {
         </div>
       )}
       <Dialogs />
+      <Tour />
       <Toast />
     </>
   );

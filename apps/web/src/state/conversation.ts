@@ -6,6 +6,7 @@ import { type AgentEvent, isSyntheticUser, SUMMARY_PREFIX, TOOL_IMAGES_PREFIX, t
 import type { ChatMessage } from '@bh/model-client';
 import type { SessionSnapshot, ToolEntry } from '../agent/protocol';
 import { applyToolEvent, type ToolMap } from '../agent/tool-entries';
+import { attachmentNames, stripAttachments } from './features/attachment-format';
 
 export interface SessionView {
   id: string;
@@ -49,7 +50,7 @@ export interface Notice {
 }
 
 export type ConvItem =
-  | { kind: 'user'; key: string; index: number; turn?: number; text: string; images: string[]; steered?: boolean; version?: { current: number; total: number } }
+  | { kind: 'user'; key: string; index: number; turn?: number; text: string; images: string[]; attachments: string[]; steered?: boolean; version?: { current: number; total: number } }
   | { kind: 'assistant'; key: string; index: number; text: string; reasoning?: string; streaming?: boolean; turn?: number; lastOfTurn?: boolean }
   | { kind: 'tools'; key: string; entries: ToolEntry[] }
   | { kind: 'summary'; key: string; text: string }
@@ -169,7 +170,7 @@ export function buildConversation(session: SessionView, live: LiveState, notices
       }
       if (text.startsWith(TOOL_IMAGES_PREFIX)) return;
       const turn = turnByIndex.get(i);
-      items.push({ kind: 'user', key: `m:${i}`, index: i, turn, text: m.display ?? text, images: imagesOf(m), steered: m.steered || undefined, version: turn !== undefined ? versions.get(turn) : undefined });
+      items.push({ kind: 'user', key: `m:${i}`, index: i, turn, text: m.display ?? stripAttachments(text), images: imagesOf(m), attachments: attachmentNames(text), steered: m.steered || undefined, version: turn !== undefined ? versions.get(turn) : undefined });
       return;
     }
     if (m.role === 'assistant') {

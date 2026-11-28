@@ -2,6 +2,7 @@ import { MODE_LABELS, type PermissionMode } from '@bh/agent-core';
 import type { ThinkingMode } from '@bh/agent-core';
 import { app, THINKING_LABELS } from '../state/app';
 import { formatTokens } from '../state/tool-describe';
+import { QuotaMeter } from './features/QuotaMeter';
 import { useApp } from './hooks';
 import { MenuSelect } from './Menu';
 
@@ -36,6 +37,7 @@ export function StatusBar() {
   return (
     <div className="statusbar" role="group" aria-label="Status">
       <MenuSelect
+        tour="modus"
         label="Modus"
         value={mode}
         options={MODES.map((m) => ({ value: m, label: MODE_LABELS[m], description: MODE_DESCRIPTIONS[m] }))}
@@ -61,6 +63,7 @@ export function StatusBar() {
         </span>
         {formatTokens(tokens)} / {formatTokens(windowSize)}
       </span>
+      <QuotaMeter />
       {live.queuePos ? <span className="status-item">Warteschlange: Platz {live.queuePos}</span> : null}
       {index && !index.finished && (
         <span className="status-item index-progress">
