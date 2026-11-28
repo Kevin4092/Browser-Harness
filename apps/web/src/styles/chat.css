@@ -54,6 +54,8 @@
 
 .msg-actions {
   display: flex;
+  /* Viele Knöpfe (Speichern, Daumen) brechen in schmalen Spalten um statt seitlich zu rollen */
+  flex-wrap: wrap;
   gap: 0.2rem;
   margin-top: 0.2rem;
   opacity: 0;
