@@ -22,6 +22,8 @@ export interface ChatMessage {
   display?: string;
   /** Nachricht wurde während der Arbeit eingesteuert */
   steered?: boolean;
+  /** Aus einer fremden Sitzungsdatei importiert: Anzeige wörtlich als reiner Text (nie an das Modell gesendet) */
+  imported?: boolean;
 }
 
 export interface JsonSchema {

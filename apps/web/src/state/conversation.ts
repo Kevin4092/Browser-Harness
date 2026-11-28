@@ -54,6 +54,8 @@ export type ConvItem =
   | { kind: 'assistant'; key: string; index: number; text: string; reasoning?: string; streaming?: boolean; turn?: number; lastOfTurn?: boolean }
   | { kind: 'tools'; key: string; entries: ToolEntry[] }
   | { kind: 'summary'; key: string; text: string }
+  /** Importierte Nachricht: wörtlich, ohne Markdown, ohne Anhangskärtchen, Aufrufe und Ergebnisse vollständig */
+  | { kind: 'imported'; key: string; index: number; role: 'user' | 'assistant' | 'tool'; text: string; images: string[]; reasoning?: string; calls?: { name: string; arguments: string }[]; toolName?: string }
   | { kind: 'notice'; key: string; notice: Notice };
 
 export function sessionFromSnapshot(s: SessionSnapshot): SessionView {
@@ -160,8 +162,24 @@ export function buildConversation(session: SessionView, live: LiveState, notices
     }
   };
 
+  const callNames = new Map<string, string>();
   session.messages.forEach((m, i) => {
     flushNotices(i);
+    if (m.imported && m.role !== 'system') {
+      for (const c of m.tool_calls ?? []) callNames.set(c.id, c.function.name);
+      items.push({
+        kind: 'imported',
+        key: `m:${i}`,
+        index: i,
+        role: m.role,
+        text: textOf(m),
+        images: imagesOf(m),
+        reasoning: m.reasoning || undefined,
+        calls: m.tool_calls?.map((c) => ({ name: c.function.name, arguments: c.function.arguments })),
+        toolName: m.role === 'tool' ? (callNames.get(m.tool_call_id ?? '') ?? m.name) : undefined,
+      });
+      return;
+    }
     if (m.role === 'user') {
       const text = textOf(m);
       if (text.startsWith(SUMMARY_PREFIX)) {

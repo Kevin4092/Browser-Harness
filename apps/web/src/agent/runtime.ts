@@ -570,7 +570,8 @@ export class AgentRuntime {
       // Anhang-Blöcke der alten Fassung wandern mit; angezeigt wird nur der getippte Text
       const t = this.agent.state.turns.find((x) => x.turn === turn);
       const old = t && t.index >= 0 ? this.agent.state.messages[t.index] : undefined;
-      const blocks = old ? attachmentBlocks(messageText(old)) : [];
+      // aus einer importierten Nachricht wandert nichts unsichtbar mit
+      const blocks = old && !old.imported ? attachmentBlocks(messageText(old)) : [];
       if (revertFiles) this.emitRestored(await this.agent.workspace.changesSince(turn));
       if (blocks.length) await this.agent.editAndResend(turn, `${text}\n\n${blocks.join('\n\n')}`, { revertFiles, display: text });
       else await this.agent.editAndResend(turn, text, { revertFiles });
