@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { app } from '../state/app';
+import { isAbortKey } from '../state/features/tour';
 import { Dialogs } from '../ui/Dialogs';
 import { useApp } from '../ui/hooks';
 import { Sidebar } from '../ui/Sidebar';
@@ -29,7 +30,7 @@ export function App() {
         if (!s.dialog && !s.pending.length && !s.tour && !document.querySelector('dialog[open]')) app.openDialog({ type: 'palette' });
         return;
       }
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!isAbortKey(e)) return;
       if (document.querySelector('dialog[open]')) return;
       const s = app.state;
       if (s.live.running || (s.index && !s.index.finished)) {

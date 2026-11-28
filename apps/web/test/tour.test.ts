@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS, sanitizeSettings } from '../src/agent/stores/settings
 // Der AppController braucht Browser und Worker; die Logik bekommt ihn als Parameter.
 vi.mock('../src/state/app', () => ({ app: {} }));
 
-import {
+import { isAbortKey, stepText,
   TOUR_STEPS,
   answerOffer,
   handleTourKey,
@@ -210,5 +210,39 @@ describe('Esc', () => {
     const src = readFileSync(new URL('../src/ui/features/Tour.tsx', import.meta.url), 'utf8');
     expect(src).toMatch(/addEventListener\('keydown', \w+, true\)/);
     expect(src).toMatch(/removeEventListener\('keydown', \w+, true\)/);
+  });
+});
+
+describe('Schmale Fenster (Seitenleiste ausgeblendet)', () => {
+  const byMark = (mark: string) => TOUR_STEPS.find((s) => s.mark === mark)!;
+
+  it.each(['dateien', 'palette', 'hilfe'])('„%s“ verweist nicht auf die ausgeblendete Seitenleiste', (mark) => {
+    const narrow = stepText(byMark(mark), true, 'Strg+K');
+    expect(narrow).not.toMatch(/Links|diesem Knopf|^Hier/);
+    expect(narrow).not.toBe(stepText(byMark(mark), false, 'Strg+K'));
+  });
+
+  it('nennt dort Wege über die Eingabe und das Kürzel', () => {
+    expect(stepText(byMark('dateien'), true, 'Strg+K')).toContain('@');
+    expect(stepText(byMark('palette'), true, 'Strg+K')).toContain('Strg+K');
+    expect(stepText(byMark('hilfe'), true, 'Strg+K')).toContain('/hilfe');
+  });
+
+  it('lässt die übrigen Schritte gleich', () => {
+    expect(stepText(byMark('eingabe'), true, 'Strg+K')).toBe(byMark('eingabe').text);
+  });
+});
+
+describe('Esc bricht die Aufgabe ab', () => {
+  const key = { key: 'Escape', repeat: false, defaultPrevented: false };
+
+  it('nur beim ersten Anschlag, nicht bei Wiederholung durch Gedrückthalten', () => {
+    expect(isAbortKey(key)).toBe(true);
+    expect(isAbortKey({ ...key, repeat: true })).toBe(false);
+  });
+
+  it('nicht bei schon behandelten oder anderen Tasten', () => {
+    expect(isAbortKey({ ...key, defaultPrevented: true })).toBe(false);
+    expect(isAbortKey({ ...key, key: 'Enter' })).toBe(false);
   });
 });

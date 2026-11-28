@@ -10,16 +10,25 @@ export interface TourStep {
   title: string;
   /** `{kuerzel}` ersetzt die Oberfläche durch das Palettenkürzel */
   text: string;
+  /** Fassung für schmale Fenster, in denen die Seitenleiste mit der Marke ausgeblendet ist */
+  narrowText?: string;
 }
 
+/** Wie in styles/layout.css: bis zu dieser Breite ist die Seitenleiste ausgeblendet */
+export const NARROW_QUERY = '(max-width: 760px)';
+
 export const TOUR_STEPS: TourStep[] = [
-  { mark: 'dateien', title: 'Deine Dateien', text: 'Links steht dein Ordner mit seinen Dateien. Ich arbeite direkt darin; nichts verlässt die Firma.' },
+  { mark: 'dateien', title: 'Deine Dateien', text: 'Links steht dein Ordner mit seinen Dateien. Ich arbeite direkt darin; nichts verlässt die Firma.', narrowText: 'Ich arbeite direkt in deinem Ordner; nichts verlässt die Firma. Mit @ in der Eingabe findest du seine Dateien. In einem breiteren Fenster stehen sie links.' },
   { mark: 'eingabe', title: 'Deine Eingabe', text: 'Schreib hier, was ich tun soll. Mit @ nennst du eine Datei, mit / wählst du einen Befehl, und über „Anhängen“ gibst du mir eine Datei von außerhalb zum Lesen.' },
   { mark: 'modus', title: 'Fragt vor jeder Änderung', text: 'In der Voreinstellung „Vor Änderungen fragen“ zeige ich dir jede Änderung, bevor ich sie mache. Hier stellst du das um.' },
   { mark: 'seitenbereich', title: 'Änderungen und Rückgängig', text: 'Unter „Änderungen“ siehst du, was ich an deinen Dateien geändert habe. Mit „Hierhin zurück“ nimmst du es wieder zurück.' },
-  { mark: 'palette', title: 'Suchen und springen', text: 'Mit {kuerzel} oder diesem Knopf findest du Sitzungen, Assistenten, Befehle, Dateien und Aktionen.' },
-  { mark: 'hilfe', title: 'Hilfe', text: 'Hier ist alles ausführlich erklärt. Mit „Rundgang wiederholen“ siehst du diesen Rundgang noch einmal.' },
+  { mark: 'palette', title: 'Suchen und springen', text: 'Mit {kuerzel} oder diesem Knopf findest du Sitzungen, Assistenten, Befehle, Dateien und Aktionen.', narrowText: 'Mit {kuerzel} findest du Sitzungen, Assistenten, Befehle, Dateien und Aktionen.' },
+  { mark: 'hilfe', title: 'Hilfe', text: 'Hier ist alles ausführlich erklärt. Mit „Rundgang wiederholen“ siehst du diesen Rundgang noch einmal.', narrowText: 'Mit /hilfe in der Eingabe öffnest du die ausführliche Erklärung. Dort siehst du mit „Rundgang wiederholen“ diesen Rundgang noch einmal.' },
 ];
+
+export function stepText(step: TourStep, narrow: boolean, shortcut: string): string {
+  return ((narrow && step.narrowText) || step.text).replace('{kuerzel}', shortcut);
+}
 
 // ───────────────────────── Startbedingung ─────────────────────────
 
@@ -107,6 +116,14 @@ export function handleTourKey(e: Pick<KeyboardEvent, 'key' | 'preventDefault' | 
   e.preventDefault();
   e.stopPropagation();
   end();
+}
+
+/**
+ * Esc der App, das die laufende Aufgabe abbricht: nur beim ersten Anschlag. Sonst bricht eine gedrückt gehaltene Taste ab,
+ * nachdem sie gerade erst den Rundgang oder einen Dialog geschlossen hat.
+ */
+export function isAbortKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'defaultPrevented'>): boolean {
+  return e.key === 'Escape' && !e.repeat && !e.defaultPrevented;
 }
 
 // ───────────────────────── Lage der Karte ─────────────────────────

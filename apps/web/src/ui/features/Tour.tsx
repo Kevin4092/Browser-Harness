@@ -2,7 +2,7 @@
  * Rundgang: Karte neben dem markierten Element ([data-tour="…"]), Rest abgedunkelt. Immer eingehängt (App.tsx).
  * Beim ersten Start zuerst die Frage, für Bestandsnutzer nur ein einmaliger Hinweis. Logik: state/features/tour.ts.
  */
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { app } from '../../state/app';
 import {
   answerOffer,
@@ -10,9 +10,11 @@ import {
   handleTourKey,
   isTourBlocked,
   markTourDone,
+  NARROW_QUERY,
   placeCard,
   stepAfter,
   stepCounter,
+  stepText,
   TOUR_STEPS,
   tourStartDecision,
 } from '../../state/features/tour';
@@ -102,10 +104,23 @@ function Hint({ onClose }: { onClose(): void }) {
 
 const end = () => app.feature.set({ tour: null });
 
+/** Ist die Seitenleiste wegen der Fensterbreite ausgeblendet? */
+function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      const query = window.matchMedia(NARROW_QUERY);
+      query.addEventListener('change', changed);
+      return () => query.removeEventListener('change', changed);
+    },
+    () => window.matchMedia(NARROW_QUERY).matches,
+  );
+}
+
 function Steps({ step }: { step: number }) {
   const index = Math.min(Math.max(step, 0), TOUR_STEPS.length - 1);
   const current = TOUR_STEPS[index]!;
   const last = stepAfter(index, 1) === null;
+  const narrow = useNarrow();
 
   // Für den vierten Schritt den Seitenbereich zeigen, ohne die Einstellung zu ändern; danach wie vorher
   useEffect(() => {
@@ -127,7 +142,7 @@ function Steps({ step }: { step: number }) {
         <h2 id="tour-title" className="tour-title">
           {current.title}
         </h2>
-        <p id="tour-text">{current.text.replace('{kuerzel}', PALETTE_SHORTCUT)}</p>
+        <p id="tour-text">{stepText(current, narrow, PALETTE_SHORTCUT)}</p>
       </div>
       <div className="tour-actions">
         <button type="button" className={`btn ${last ? 'btn-primary' : 'btn-quiet'} tour-end`} onClick={end}>
