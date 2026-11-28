@@ -1,1 +1,101 @@
-/* Funktion „anhang“ – Stile folgen im jeweiligen Arbeitspaket. Farben nur über Tokens. */
+/* Anhängen: Kärtchen unter dem Eingabefeld und in der gesendeten Nachricht */
+
+.anhang-chips {
+  margin: 0 0 var(--s-2);
+}
+
+.anhang-chips:not(.is-editable) {
+  margin: var(--s-2) 0 0;
+}
+
+.anhang-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.anhang-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  max-width: min(100%, 280px);
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--wash-1);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.25;
+}
+
+.anhang-chip.is-error {
+  border-color: var(--danger);
+}
+
+.anhang-chip.is-error .anhang-icon,
+.anhang-chip.is-error .anhang-meta {
+  color: var(--danger);
+}
+
+.anhang-icon {
+  display: flex;
+  flex: none;
+  color: var(--ink-2);
+}
+
+.anhang-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.anhang-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anhang-meta {
+  color: var(--ink-3);
+  font-size: var(--fs-13);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anhang-chip.is-error .anhang-meta {
+  white-space: normal;
+}
+
+.anhang-remove {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  color: var(--ink-2);
+}
+
+.anhang-hint {
+  margin: var(--s-2) 0 0;
+  color: var(--ink-3);
+  font-size: var(--fs-13);
+}
+
+.anhang-spin {
+  animation: anhang-spin 1s linear infinite;
+}
+
+@keyframes anhang-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anhang-spin {
+    animation: none;
+  }
+}
