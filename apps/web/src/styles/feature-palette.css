@@ -1,1 +1,102 @@
-/* Funktion „palette“ – Stile folgen im jeweiligen Arbeitspaket. Farben nur über Tokens. */
+/* Befehlspalette (Strg+K). Farben nur über Tokens. */
+
+/* oben angesetzt, damit das Eingabefeld beim Tippen nicht springt */
+.dialog:has(.palette) {
+  margin-top: 10vh;
+  width: min(620px, calc(100vw - 2rem));
+  max-height: 80vh;
+}
+
+.dialog:has(.palette) .dialog-inner {
+  max-height: 80vh;
+}
+
+.dialog:has(.palette) .dialog-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dialog .palette-input {
+  width: 100%;
+  margin: 2px 0 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border: 0;
+  border-radius: var(--r-m);
+  font: inherit;
+  color: var(--ink);
+}
+
+.palette-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.palette-heading {
+  padding: 0.6rem 0.6rem 0.2rem;
+  font-size: var(--fs-13);
+  color: var(--ink-3);
+}
+
+.palette-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 34px;
+  padding: 5px 0.6rem;
+  border-radius: var(--r-s);
+  font-size: var(--fs-14);
+  cursor: pointer;
+  scroll-margin: 2rem;
+}
+
+.palette-option.is-active {
+  background: var(--wash-2);
+}
+
+.palette-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--ink-2);
+}
+
+.palette-label {
+  min-width: 0;
+  max-width: 65%;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-empty {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.palette-empty:not(:empty) {
+  padding: 0.75rem 0.6rem;
+}
+
+.palette-foot {
+  margin: 0;
+  padding-top: 0.6rem;
+  font-size: var(--fs-13);
+  color: var(--ink-3);
+}
