@@ -6,6 +6,7 @@ FROM node:24-bookworm-slim AS build
 WORKDIR /app
 
 COPY package.json package-lock.json tsconfig.json tsconfig.base.json vitest.config.ts ./
+COPY vendor ./vendor
 COPY packages ./packages
 COPY apps ./apps
 COPY evals ./evals
