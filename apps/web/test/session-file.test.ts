@@ -1,4 +1,4 @@
-import { compactMessages, MemoryCheckpointStore, InMemoryMemoryStore, TOOL_IMAGES_PREFIX } from '@bh/agent-core';
+import { compactMessages, MemoryCheckpointStore, InMemoryMemoryStore, SUMMARY_PREFIX, TOOL_IMAGES_PREFIX } from '@bh/agent-core';
 import { type ChatMessage, type GatewayClient, type GatewayConfig, profileFor, ScriptedModel, type ScriptStep } from '@bh/model-client';
 import { describe, expect, it } from 'vitest';
 import { importSessionRecord, type ImportContext, SESSION_FILE_FORMAT, SESSION_FILE_VERSION, sessionFileName, toSessionFile } from '../src/agent/features/session-file';
@@ -429,6 +429,29 @@ describe('Import: wörtliche Anzeige', () => {
     expect(out[0]!.imported).toBe(true);
     const plain = await compactMessages(new ScriptedModel(['Z']), 'sys', msgs.map(({ imported: _, ...m }) => m), { profile: profileFor('testmodell') });
     expect(plain[0]!.imported).toBeUndefined();
+  });
+
+  it('Export ohne Arbeitsschritte: Zusammenfassung als Platzhalter, ohne Ressourcen- und Hinweisblöcke', () => {
+    const rec = sampleRecord();
+    rec.state.messages = [
+      { role: 'user', content: `${SUMMARY_PREFIX}\nDie Datei Gehalt.xlsx enthält 12 Zeilen.` },
+      { role: 'assistant', content: 'Weiter geht es.' },
+      { role: 'user', content: 'Was steht im Wiki?\n\n<ressource server="wiki">\nInterne Seite\n</ressource>\n\n<hinweise>\nHeute ist Inventur.\n</hinweise>', display: 'Was steht im Wiki?' },
+      { role: 'assistant', content: 'Im Wiki steht wenig.' },
+      { role: 'user', content: [{ type: 'text', text: `${SUMMARY_PREFIX}\nTeil eins` }, { type: 'text', text: 'Teil zwei' }] },
+      { role: 'assistant', content: 'Gut.' },
+    ] as ChatMessage[];
+    rec.state.turns = [{ turn: 0, index: 2, text: 'Was steht im Wiki?', time: 0 }];
+    const text = toSessionFile(rec, { withSteps: false });
+    for (const secret of ['Gehalt.xlsx', 'Interne Seite', 'Heute ist Inventur', '<hinweise>', '<ressource', 'Teil eins', 'Teil zwei']) expect(text, secret).not.toContain(secret);
+    const out = (JSON.parse(text).record as SessionRecord).state.messages;
+    expect(String(out[0]!.content).startsWith(SUMMARY_PREFIX)).toBe(true);
+    expect(out[0]!.content).toContain('weggelassen');
+    expect(out[2]!.content).toBe('Was steht im Wiki?');
+    // mit Arbeitsschritten bleibt alles
+    const full = toSessionFile(rec, { withSteps: true });
+    expect(full).toContain('Gehalt.xlsx');
+    expect(full).toContain('Interne Seite');
   });
 
   it('Export ohne Arbeitsschritte enthält kein reasoning', () => {

@@ -6,7 +6,7 @@
  * Rechte, Regeln, Modus, Modell, Ordner und Einstellungen kommen nie aus der Datei. Importierte Nachrichten tragen
  * `imported: true`; die Oberfläche zeigt sie wörtlich als reinen Text, damit alles, was das Modell bekommt, sichtbar ist.
  */
-import { type PermissionMode, type SessionState, type TodoItem, TOOL_IMAGES_PREFIX, type ToolCallView, type ToolResultView } from '@bh/agent-core';
+import { type PermissionMode, type SessionState, SUMMARY_PREFIX, type TodoItem, TOOL_IMAGES_PREFIX, type ToolCallView, type ToolResultView } from '@bh/agent-core';
 import type { ChatMessage, ContentPart, ToolCall } from '@bh/model-client';
 import type { SessionRecord, ToolEntry } from '../protocol';
 
@@ -41,7 +41,7 @@ export function sessionFileName(title: string): string {
 
 // ───────────────────────── Export ─────────────────────────
 
-/** Inhalt der Sitzungsdatei (JSON-Text). Ohne withSteps fallen tool-Nachrichten und tool_calls weg. */
+/** Inhalt der Sitzungsdatei (JSON-Text). Ohne withSteps fallen tool-Nachrichten, tool_calls, Denkprozess, Verlaufszusammenfassungen (Platzhalter), Ressourcen- und Hinweisblöcke weg. */
 export function toSessionFile(record: SessionRecord, opts: { withSteps: boolean; now?: number }): string {
   const s = record.state;
   const cleaned = s.messages.map((m) => cleanMessage(m, opts.withSteps));
@@ -71,6 +71,24 @@ export function toSessionFile(record: SessionRecord, opts: { withSteps: boolean;
   return JSON.stringify(file);
 }
 
+/** Ersatz für eine Verlaufszusammenfassung ohne Arbeitsschritte (sie nennt oft Dateien und Inhalte) */
+export const SUMMARY_OMITTED = `${SUMMARY_PREFIX}\n(Beim Weitergeben ohne Arbeitsschritte weggelassen.)`;
+const RESOURCE_BLOCK_RE = /^<ressource server="[^>\n]*>\n[\s\S]*?\n<\/ressource>(?=\n|$)/gm;
+const HINTS_BLOCK_RE = /^<hinweise>\n[\s\S]*?\n<\/hinweise>(?=\n|$)/gm;
+
+/** Ohne Arbeitsschritte: Ressourcen- und Hinweisblöcke (Hooks, Hintergrundaufgaben) aus Nutzertext entfernen */
+function stripStepBlocks(text: string): string {
+  return text.replace(RESOURCE_BLOCK_RE, '').replace(HINTS_BLOCK_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function userContentWithoutSteps(content: ChatMessage['content']): ChatMessage['content'] {
+  const first = typeof content === 'string' ? content : content?.find((p) => p.type === 'text')?.text;
+  if (first?.startsWith(SUMMARY_PREFIX)) return SUMMARY_OMITTED;
+  if (typeof content === 'string') return stripStepBlocks(content);
+  if (!Array.isArray(content)) return content;
+  return content.map((p) => (p.type === 'text' ? { ...p, text: stripStepBlocks(p.text) } : p));
+}
+
 /** Nachricht mit erlaubten Feldern (eigene Daten, daher ohne Prüfung); Denkprozess nur mit Arbeitsschritten */
 function cleanMessage(m: ChatMessage, withSteps: boolean): ChatMessage {
   const out: ChatMessage = { role: m.role, content: Array.isArray(m.content) ? m.content.map((p) => ({ ...p })) : m.content };
@@ -81,6 +99,8 @@ function cleanMessage(m: ChatMessage, withSteps: boolean): ChatMessage {
   }
   // der Denkprozess zitiert oft gelesene Dateien – gehört zu den Arbeitsschritten
   if (withSteps && m.reasoning) out.reasoning = m.reasoning;
+  // ebenso Zusammenfassungen des Verlaufs, eingebundene Ressourcen und Hinweise von Hooks
+  if (!withSteps && m.role === 'user') out.content = userContentWithoutSteps(out.content);
   if (m.display !== undefined) out.display = m.display;
   if (m.steered) out.steered = true;
   return out;
