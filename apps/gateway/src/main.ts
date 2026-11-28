@@ -3,12 +3,18 @@ import { serve } from '@hono/node-server';
 import { createApp, VERSION } from './app.js';
 import { loadConfig } from './config.js';
 import { purgeOld } from './db.js';
+import { purgeFeedbackCases } from './feedback.js';
 
 const config = loadConfig();
 const { app, ctx } = createApp({ config });
 
-purgeOld(ctx.db, config.stats.retentionDays);
-const purgeTimer = setInterval(() => purgeOld(ctx.db, config.stats.retentionDays), 24 * 3600_000);
+function purge() {
+  purgeOld(ctx.db, config.stats.retentionDays);
+  // eingereichte Rückmeldungsfälle verfallen eigenständig (Vorgabe 180 Tage)
+  purgeFeedbackCases(ctx.db, config.feedback.caseRetentionDays);
+}
+purge();
+const purgeTimer = setInterval(purge, 24 * 3600_000);
 purgeTimer.unref();
 
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {

@@ -115,6 +115,8 @@ export interface ResolvedConfig {
   cors: { origins: string[] };
   security: { officeScriptSrc: string[] };
   stats: { minGroupSize: number; retentionDays: number };
+  /** Rückmeldungen: eingereichte Fälle verfallen nach so vielen Tagen (Zähler folgen stats.retentionDays) */
+  feedback: { caseRetentionDays: number };
   testModel: { enabled: boolean; chunkDelayMs: number };
   upstreamTimeoutMs: number;
 }
@@ -295,6 +297,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     cors: { origins: strList(raw.cors?.origins) },
     security: { officeScriptSrc: raw.security?.officeScriptSrc ? strList(raw.security.officeScriptSrc) : ['https://appsforoffice.microsoft.com'] },
     stats: { minGroupSize: num(raw.stats?.minGroupSize, 5), retentionDays: num(raw.stats?.retentionDays, 400) },
+    feedback: { caseRetentionDays: Math.max(1, Math.round(num(raw.feedback?.caseRetentionDays, 180))) },
     testModel: { enabled: testEnabled, chunkDelayMs: num(raw.testModel?.chunkDelayMs, 25) },
     upstreamTimeoutMs: num(raw.upstreamTimeoutMs, 120_000),
   };
