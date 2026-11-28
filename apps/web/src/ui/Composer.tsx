@@ -129,6 +129,25 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
+export interface ComposerInsert {
+  text: string;
+  append?: boolean;
+  /** `text` ist ein Befehlsname; die bisherige Eingabe bleibt als Argument erhalten */
+  command?: boolean;
+}
+
+/** Neuer Inhalt des Eingabefelds nach einem Einfügen von außen */
+export function applyComposerInsert(current: string, insert: ComposerInsert): string {
+  if (insert.command) {
+    // wie parseSlashCommand: nach dem Befehlswort Leerraum oder Ende, ein Pfad wie „/home/x“ zählt nicht
+    const word = /^\s*\/[\p{L}\p{N}_:.-]*(?=\s|$)/u.exec(current);
+    const rest = word ? current.slice(word[0].length) : current.trim() ? ` ${current.trimStart()}` : '';
+    return `/${insert.text}${rest || ' '}`;
+  }
+  if (insert.append) return `${current}${current && !/\s$/.test(current) ? ' ' : ''}${insert.text}`;
+  return insert.text;
+}
+
 export function Composer() {
   const [text, setText] = useState('');
   const [images, setImages] = useState<string[]>([]);
@@ -169,7 +188,7 @@ export function Composer() {
     if (!insert) return;
     let next = insert.text;
     setText((cur) => {
-      next = insert.append ? `${cur}${cur && !/\s$/.test(cur) ? ' ' : ''}${insert.text}` : insert.text;
+      next = applyComposerInsert(cur, insert);
       return next;
     });
     requestAnimationFrame(() => {

@@ -34,5 +34,6 @@
     "maxQueue": 200
   },
 
-  "stats": { "minGroupSize": 5, "retentionDays": 400 }
+  "stats": { "minGroupSize": 5, "retentionDays": 400 },
+  "feedback": { "caseRetentionDays": 180 }
 }

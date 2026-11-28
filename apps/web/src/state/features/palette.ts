@@ -196,7 +196,7 @@ export interface PaletteApp {
   loadSession(id: string): Promise<void>;
   startWithAssistant(id: string): Promise<void>;
   submit(text: string): Promise<void>;
-  insertIntoComposer(text: string): void;
+  insertCommandIntoComposer(name: string): void;
   insertIntoComposerMention(path: string): void;
   openPreview(path: string): void;
 }
@@ -236,7 +236,7 @@ export async function runPaletteEntry(target: PaletteTarget, host: PaletteHost, 
       case 'command':
         if (target.takesArgs) {
           toWork();
-          app.insertIntoComposer(`/${target.name} `);
+          app.insertCommandIntoComposer(target.name);
           return;
         }
         // Hinweise der Befehle erscheinen im Verlauf; die Ordnerwahl braucht keinen Wechsel

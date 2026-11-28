@@ -30,6 +30,7 @@ import { buildConversation, IDLE, type LiveState, type Notice, reduceAgentEvent,
 import { createStore, type Store } from './store';
 import type { SourceRef } from '@bh/agent-core';
 import { formatTokens } from './tool-describe';
+import type { ComposerInsert } from '../ui/Composer';
 import { type Attachment, formatAttachments } from './features/attachment-format';
 import { loadQuota, quotaLine, quotaWarning } from './features/quota';
 
@@ -115,7 +116,7 @@ export interface AppState {
   jobs: JobView[];
   toast: Toast | null;
   dialog: Dialog | null;
-  composerInsert: { text: string; nonce: number; append?: boolean } | null;
+  composerInsert: (ComposerInsert & { nonce: number }) | null;
   /** Eigenes Tageskontingent (null: unbekannt oder nicht verfügbar) */
   quota: OwnUsage | null;
   /** Laufender Rundgang */
@@ -492,6 +493,11 @@ export class AppController {
 
   insertIntoComposer(text: string): void {
     this.set({ composerInsert: { text, nonce: Date.now() + Math.random() } });
+  }
+
+  /** Befehl vor die Eingabe setzen; der Entwurf wird zu seinem Argument */
+  insertCommandIntoComposer(name: string): void {
+    this.set({ composerInsert: { text: name, nonce: Date.now() + Math.random(), command: true } });
   }
 
   /** „@pfad“ an die Eingabe anhängen */

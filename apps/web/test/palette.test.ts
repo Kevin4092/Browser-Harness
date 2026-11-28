@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionMeta } from '../src/agent/protocol';
+import { applyComposerInsert } from '../src/ui/Composer';
 import { matchScore, type PaletteHost, type PaletteSection, type PaletteSources, rankPalette, runPaletteEntry } from '../src/state/features/palette';
 
 function session(id: string, title: string, updated: number, extra: Partial<SessionMeta> = {}): SessionMeta {
@@ -155,7 +156,7 @@ function host(state: Partial<PaletteHost['app']['state']> = {}) {
     loadSession: vi.fn(async () => {}),
     startWithAssistant: vi.fn(async () => {}),
     submit: vi.fn(async () => {}),
-    insertIntoComposer: vi.fn(),
+    insertCommandIntoComposer: vi.fn(),
     insertIntoComposerMention: vi.fn(),
     openPreview: vi.fn(),
   };
@@ -168,7 +169,7 @@ describe('Befehlspalette: Ausführen', () => {
     await runPaletteEntry({ kind: 'command', name: 'kosten', takesArgs: false }, h);
     expect(h.app.go).toHaveBeenCalledWith('work');
     expect(h.app.submit).toHaveBeenCalledWith('/kosten');
-    expect(h.app.insertIntoComposer).not.toHaveBeenCalled();
+    expect(h.app.insertCommandIntoComposer).not.toHaveBeenCalled();
   });
 
   it('/ordner öffnet die Ordnerwahl, ohne die Ansicht vorher zu wechseln', async () => {
@@ -182,7 +183,7 @@ describe('Befehlspalette: Ausführen', () => {
     const h = host({ view: 'knowledge' });
     await runPaletteEntry({ kind: 'command', name: 'modus', takesArgs: true }, h);
     expect(h.app.go).toHaveBeenCalledWith('work');
-    expect(h.app.insertIntoComposer).toHaveBeenCalledWith('/modus ');
+    expect(h.app.insertCommandIntoComposer).toHaveBeenCalledWith('modus');
     expect(h.app.submit).not.toHaveBeenCalled();
   });
 
@@ -246,5 +247,37 @@ describe('Befehlspalette: Ausführen', () => {
       ['Der Rundgang ist noch nicht verfügbar.', 'error'],
       ['Sitzung importieren ist noch nicht verfügbar.', 'error'],
     ]);
+  });
+});
+
+describe('Befehl in das Eingabefeld übernehmen', () => {
+  const command = (draft: string) => applyComposerInsert(draft, { text: 'neu', command: true });
+
+  it('leere Eingabe ergibt nur den Befehl', () => {
+    expect(command('')).toBe('/neu ');
+    expect(command('  \n')).toBe('/neu ');
+  });
+
+  it('der Entwurf bleibt als Argument erhalten', () => {
+    expect(command('bitte kurz fassen')).toBe('/neu bitte kurz fassen');
+    expect(command('  Zeile eins\nZeile zwei')).toBe('/neu Zeile eins\nZeile zwei');
+  });
+
+  it('ein vorhandener Befehl wird ersetzt, das Argument bleibt', () => {
+    expect(command('/alt bitte kurz')).toBe('/neu bitte kurz');
+    expect(command('  /alt:unter.punkt\nText')).toBe('/neu\nText');
+    expect(command('/alt')).toBe('/neu ');
+    expect(command('/')).toBe('/neu ');
+  });
+
+  it('ein Pfad am Anfang ist kein Befehl', () => {
+    expect(command('/home/anna/plan.md prüfen')).toBe('/neu /home/anna/plan.md prüfen');
+  });
+
+  it('ohne Befehl: ersetzen oder anhängen wie bisher', () => {
+    expect(applyComposerInsert('alt', { text: 'Beispiel' })).toBe('Beispiel');
+    expect(applyComposerInsert('Lies', { text: '@a.md ', append: true })).toBe('Lies @a.md ');
+    expect(applyComposerInsert('Lies ', { text: '@a.md ', append: true })).toBe('Lies @a.md ');
+    expect(applyComposerInsert('', { text: '@a.md ', append: true })).toBe('@a.md ');
   });
 });

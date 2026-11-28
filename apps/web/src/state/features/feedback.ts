@@ -27,8 +27,6 @@ export function reasonLabel(reason: FeedbackReason | null | undefined): string {
 }
 
 export type FeedbackCaseData = NonNullable<FeedbackBody['case']>;
-/** Nutzlast an POST /api/feedback; `followUp` = Fall zu einer schon gezählten Wertung (zählt nicht noch einmal) */
-export type FeedbackRequest = FeedbackBody & { followUp?: true };
 
 type AssistantItem = Extract<ConvItem, { kind: 'assistant' }>;
 
@@ -62,8 +60,8 @@ export function buildFeedbackBody(o: {
   withCase: boolean;
   caseData?: FeedbackCaseData | null;
   followUp?: boolean;
-}): FeedbackRequest {
-  const body: FeedbackRequest = { rating: o.rating, model: o.model };
+}): FeedbackBody {
+  const body: FeedbackBody = { rating: o.rating, model: o.model };
   if (o.rating === 'down' && o.reason) body.reason = o.reason;
   const caseOk = !!(o.withCase && o.caseData && o.caseData.question.trim() && o.caseData.answer.trim());
   // Ein nachgereichter Fall darf nie als bloße Zählung hinausgehen (sonst doppelt gezählt)
@@ -75,7 +73,7 @@ export function buildFeedbackBody(o: {
   return body;
 }
 
-export async function sendFeedback(gateway: Pick<GatewayClient, 'feedback'>, body: FeedbackRequest): Promise<void> {
+export async function sendFeedback(gateway: Pick<GatewayClient, 'feedback'>, body: FeedbackBody): Promise<void> {
   await gateway.feedback(body);
 }
 
