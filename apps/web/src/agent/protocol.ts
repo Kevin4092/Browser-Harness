@@ -240,6 +240,14 @@ export interface WorkerApi {
   memoryList(arg: Record<string, never>): Promise<MemoryEntry[]>;
   memorySave(arg: { name: string; description: string; content: string }): Promise<MemoryEntry[]>;
   memoryDelete(arg: { name: string }): Promise<MemoryEntry[]>;
+  /** Text aus einer angehängten Fremddatei gewinnen (Puffer wird übertragen) */
+  extractUpload(arg: { name: string; data: ArrayBuffer }): Promise<{ text: string; kind: string; truncated: boolean; pages?: number }>;
+  /** Antwort als Word- oder PDF-Datei erzeugen */
+  renderDocument(arg: { format: 'docx' | 'pdf'; markdown: string; title?: string }): Promise<ArrayBuffer>;
+  /** Inhalt der Sitzungsdatei (ohne id: die aktuelle Sitzung) */
+  exportSession(arg: { id?: string; withSteps: boolean }): Promise<string>;
+  /** Sitzungsdatei als neue lokale Sitzung anlegen und öffnen */
+  importSession(arg: { json: string }): Promise<SessionSnapshot>;
 }
 
 /** Methoden der Oberfläche (Rückfragen aus dem Worker) */

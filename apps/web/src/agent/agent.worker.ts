@@ -109,4 +109,12 @@ peer.handle({
   memoryList: () => rt().memoryList(),
   memorySave: (a) => rt().memorySave(a),
   memoryDelete: (a) => rt().memoryDelete(a.name),
+  extractUpload: (a) => rt().extractUpload(a),
+  async renderDocument(a, ctx) {
+    const buf = await rt().renderDocument(a);
+    ctx.transfer(buf);
+    return buf;
+  },
+  exportSession: (a) => rt().exportSession(a.id, a.withSteps),
+  importSession: (a) => rt().importSession(a.json),
 });

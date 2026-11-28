@@ -297,6 +297,49 @@ export interface DirectoryUser {
   department?: string;
 }
 
+/** Eigener Tagesverbrauch (GET /api/me/usage); limit = 0 heißt unbegrenzt */
+export interface OwnUsage {
+  /** Tag nach Serverzeit, JJJJ-MM-TT */
+  day: string;
+  limit: number;
+  used: number;
+  /** null bei unbegrenztem Kontingent */
+  remaining: number | null;
+  /** Beginn des nächsten Tages (ISO-Zeitpunkt, Serverzeit) */
+  resetsAt: string;
+}
+
+export type FeedbackReason = 'falsch' | 'unvollstaendig' | 'missverstanden' | 'datei' | 'langsam' | 'sonstiges';
+
+export interface FeedbackBody {
+  rating: 'up' | 'down';
+  reason?: FeedbackReason;
+  model: string;
+  /** Nur mit Häkchen: Frage wie getippt, Antworttext, Namen der benutzten Werkzeuge */
+  case?: { question: string; answer: string; tools: string[] };
+}
+
+export type FeedbackCaseStatus = 'neu' | 'uebernommen' | 'verworfen';
+
+/** Freiwillig eingereichter Fall (nur für Administratoren, ohne Personenbezug) */
+export interface FeedbackCase {
+  id: string;
+  day: string;
+  model: string;
+  rating: 'up' | 'down';
+  reason: FeedbackReason | null;
+  question: string;
+  answer: string;
+  tools: string[];
+  status: FeedbackCaseStatus;
+}
+
+/** Summen der Rückmeldungen (nur Zähler) */
+export interface FeedbackSummary {
+  days: number;
+  rows: { model: string; rating: 'up' | 'down'; reason: FeedbackReason | null; count: number }[];
+}
+
 export class GatewayError extends Error {
   constructor(
     message: string,
@@ -540,6 +583,34 @@ export class GatewayClient {
   /** Kollegen suchen (zum Teilen); kennt alle Nutzer, die sich schon einmal angemeldet haben */
   searchUsers(q: string): Promise<{ users: DirectoryUser[] }> {
     return this.request('GET', `/api/users?q=${encodeURIComponent(q)}`);
+  }
+
+  /** Eigener Verbrauch von heute (nur der eigene Wert, nie fremde) */
+  ownUsage(): Promise<OwnUsage> {
+    return this.request('GET', '/api/me/usage');
+  }
+
+  /** Rückmeldung zu einer Antwort; ohne case nur Zähler */
+  async feedback(body: FeedbackBody): Promise<void> {
+    await this.request('POST', '/api/feedback', body);
+  }
+
+  /** Verwaltung: Summen der Rückmeldungen */
+  feedbackSummary(days?: number): Promise<FeedbackSummary> {
+    return this.request('GET', `/api/admin/feedback/summary${days ? `?days=${days}` : ''}`);
+  }
+
+  /** Verwaltung: eingereichte Fälle */
+  feedbackCases(): Promise<{ cases: FeedbackCase[] }> {
+    return this.request('GET', '/api/admin/feedback/cases');
+  }
+
+  updateFeedbackCase(id: string, status: FeedbackCaseStatus): Promise<{ ok: true }> {
+    return this.request('PATCH', `/api/admin/feedback/cases/${encodeURIComponent(id)}`, { status });
+  }
+
+  deleteFeedbackCase(id: string): Promise<{ ok: true }> {
+    return this.request('DELETE', `/api/admin/feedback/cases/${encodeURIComponent(id)}`);
   }
 
   /** Nutzungsereignis (nur Metadaten, keine Inhalte) */

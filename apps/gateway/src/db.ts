@@ -50,7 +50,8 @@ export function openDb(dataDir: string): Db {
       PRIMARY KEY (entry_id, idx)
     );
     CREATE INDEX IF NOT EXISTS kb_chunks_base ON kb_chunks(base_id);
-    -- Verbrauch je Nutzer und Tag: dient nur der Kontingentprüfung; wird nie einzeln ausgegeben.
+    -- Verbrauch je Nutzer und Tag: dient der Kontingentprüfung; ausgegeben wird nur der eigene Wert von heute
+    -- an den Nutzer selbst (GET /api/me/usage), nie an Dritte und nie als Verlauf.
     CREATE TABLE IF NOT EXISTS usage (
       day TEXT NOT NULL, user_id TEXT NOT NULL, model TEXT NOT NULL, department TEXT NOT NULL DEFAULT '',
       requests INTEGER NOT NULL DEFAULT 0, prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
@@ -62,6 +63,19 @@ export function openDb(dataDir: string): Db {
       count INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, total_ms INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (day, type, tool)
     );
+    -- Rückmeldungen zu Antworten: nur Zähler, ohne Personenbezug (reason '' = ohne Grund)
+    CREATE TABLE IF NOT EXISTS feedback_daily (
+      day TEXT NOT NULL, model TEXT NOT NULL, rating TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+      count INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, model, rating, reason)
+    );
+    -- Freiwillig eingereichte Fälle (einzige Ausnahme von „keine Inhalte“): ohne Nutzer, Abteilung, Sitzung;
+    -- Zeit nur als Tag; lesen dürfen nur Administratoren; Verfall nach feedback.caseRetentionDays.
+    CREATE TABLE IF NOT EXISTS feedback_cases (
+      id TEXT PRIMARY KEY, day TEXT NOT NULL, model TEXT NOT NULL, rating TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+      question TEXT NOT NULL, answer TEXT NOT NULL, tools TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'neu'
+    );
+    CREATE INDEX IF NOT EXISTS feedback_cases_day ON feedback_cases(day);
   `);
   return db;
 }
@@ -110,4 +124,5 @@ export function purgeOld(db: Db, retentionDays: number): void {
   const cutoff = dayKey(new Date(Date.now() - retentionDays * 86_400_000));
   db.prepare('DELETE FROM usage WHERE day < ?').run(cutoff);
   db.prepare('DELETE FROM events_daily WHERE day < ?').run(cutoff);
+  db.prepare('DELETE FROM feedback_daily WHERE day < ?').run(cutoff);
 }

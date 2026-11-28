@@ -16,6 +16,7 @@ import {
   InMemoryMemoryStore,
   JobManager,
   type MemoryStore,
+  messageText,
   exportMarkdown,
   expandCommand,
   ExtensionRegistry,
@@ -56,6 +57,10 @@ import {
   SemanticIndex,
 } from '@bh/tools';
 import { createDemoFs, DEMO_FOLDER_NAME } from './demo';
+import { renderDocument } from './features/render';
+import { importSessionRecord, toSessionFile } from './features/session-file';
+import { extractUpload, type UploadResult } from './features/upload';
+import { attachmentBlocks } from '../state/features/attachment-format';
 import type {
   CommandEntry,
   ExtensionsInfo,
@@ -562,8 +567,13 @@ export class AgentRuntime {
 
   editAndResend(turn: number, text: string, revertFiles: boolean): Promise<void> {
     return this.runVersioned(async () => {
+      // Anhang-Blöcke der alten Fassung wandern mit; angezeigt wird nur der getippte Text
+      const t = this.agent.state.turns.find((x) => x.turn === turn);
+      const old = t && t.index >= 0 ? this.agent.state.messages[t.index] : undefined;
+      const blocks = old ? attachmentBlocks(messageText(old)) : [];
       if (revertFiles) this.emitRestored(await this.agent.workspace.changesSince(turn));
-      await this.agent.editAndResend(turn, text, { revertFiles });
+      if (blocks.length) await this.agent.editAndResend(turn, `${text}\n\n${blocks.join('\n\n')}`, { revertFiles, display: text });
+      else await this.agent.editAndResend(turn, text, { revertFiles });
     });
   }
 
@@ -982,6 +992,46 @@ export class AgentRuntime {
 
   async readFile(path: string): Promise<Uint8Array> {
     return this.mount.readFile(path);
+  }
+
+  // ─────────────── Anhängen, Speichern, Weitergeben (Logik in ./features) ───────────────
+
+  extractUpload(arg: { name: string; data: ArrayBuffer }): Promise<UploadResult> {
+    const gateway = this.deps.gateway;
+    const ocr = this.config.features.ocr ? (b64: string, mime: string) => gateway.ocr(b64, mime) : undefined;
+    return extractUpload({ documents: this.deps.documents, ocr }, arg);
+  }
+
+  renderDocument(arg: { format: 'docx' | 'pdf'; markdown: string; title?: string }): Promise<ArrayBuffer> {
+    return renderDocument(this.deps.documents, arg);
+  }
+
+  async exportSession(id: string | undefined, withSteps: boolean): Promise<string> {
+    const current = !id || id === this.agent.state.id;
+    const record = current ? { state: this.agent.state, tools: this.toolMap, folders: this.sessionFolders } : await this.deps.sessions.get(id);
+    if (!record) throw new Error('Diese Sitzung gibt es nicht mehr.');
+    return toSessionFile(record, { withSteps });
+  }
+
+  async importSession(json: string): Promise<SessionSnapshot> {
+    this.ensureIdle();
+    const now = Date.now();
+    const record = importSessionRecord(json, {
+      id: `s_${now.toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+      mode: this.settings.defaultMode,
+      modelId: this.modelIdOrDefault(),
+      assistantIds: (this.settings.assistants ?? []).map((a) => a.id),
+      now,
+    });
+    const sessions = await this.deps.sessions.save(record);
+    this.emit({ type: 'sessions', sessions });
+    this.temporary = false;
+    this.toolMap = record.tools ?? {};
+    this.createAgent(record.state);
+    this.sessionFolders = [];
+    const snap = this.snapshot();
+    this.emit({ type: 'session', session: snap });
+    return snap;
   }
 
   // ───────────────────────── Suchindex ─────────────────────────

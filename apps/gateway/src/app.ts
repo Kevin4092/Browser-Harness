@@ -13,6 +13,8 @@ import { errorBody, type AppEnv, type Ctx } from './context.js';
 import { openDb, recordEvent } from './db.js';
 import { knowledgeRoutes, touchUser, userDirectoryRoute } from './knowledge.js';
 import { assistantRoutes, listAssistants } from './assistants.js';
+import { feedbackAdminRoutes, feedbackRoutes } from './feedback.js';
+import { usageRoutes } from './usage.js';
 import { imagesAvailable, mediaRoutes, sttAvailable, ttsAvailable } from './media.js';
 import { mcpRoutes } from './mcp.js';
 import { Metrics } from './metrics.js';
@@ -229,6 +231,10 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   app.route('/api/assistants', assistantRoutes(ctx));
   app.route('/api/mcp', mcpRoutes(ctx));
   app.route('/api/admin', adminRoutes(ctx));
+  // nach /api/admin, damit dessen Rollenprüfung zuerst greift
+  app.route('/api/admin/feedback', feedbackAdminRoutes(ctx));
+  app.route('/api/me/usage', usageRoutes(ctx));
+  app.route('/api/feedback', feedbackRoutes(ctx));
   app.route('/api/knowledge', knowledgeRoutes(ctx));
   app.route('/api/users', userDirectoryRoute(ctx));
   app.route('/v1', chatRoutes(ctx));

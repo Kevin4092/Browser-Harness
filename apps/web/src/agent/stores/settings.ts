@@ -30,6 +30,8 @@ export interface Settings {
   /** Sprachmodus: nach dem Diktat automatisch senden und die Antwort vorlesen */
   voiceMode: boolean;
   sidePanelOpen: boolean;
+  /** Rundgang erledigt oder abgelehnt (ein Wahrheitswert, kein Inhalt) */
+  onboardingDone: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -48,6 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: false,
   voiceMode: false,
   sidePanelOpen: true,
+  onboardingDone: false,
 };
 
 /** Schnittstelle zum Gateway (Ausschnitt von GatewayClient) */
@@ -94,6 +97,7 @@ export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Set
         .map((k) => ({ name: skillName(k.name), description: String(k.description ?? ''), content: String(k.content ?? ''), source: 'personal' as const }))
     : [];
   s.sidePanelOpen = s.sidePanelOpen !== false;
+  s.onboardingDone = s.onboardingDone === true;
   return s;
 }
 
