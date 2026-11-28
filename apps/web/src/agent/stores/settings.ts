@@ -64,6 +64,8 @@ const REMOTE_INSTRUCTIONS = 'personal-instructions';
 const REMOTE_SKILLS = 'personal-skills';
 /** Weitere persönliche Daten im Gateway: Befehle, Agenten, Stile, Regeln */
 const REMOTE_EXTRA = 'personal-extensions';
+/** Eigener Schlüssel: nur `true`, sobald der Rundgang beantwortet ist. So überschreibt er keine anderen persönlichen Daten. */
+const REMOTE_ONBOARDING = 'onboarding';
 type Extra = Pick<Settings, 'personalCommands' | 'personalAgents' | 'personalStyles' | 'userRules'>;
 const extraOf = (s: Settings): Extra => ({ personalCommands: s.personalCommands, personalAgents: s.personalAgents, personalStyles: s.personalStyles, userRules: s.userRules });
 
@@ -130,25 +132,31 @@ export class SettingsStore {
     const local = await this.loadLocal();
     if (!this.remote) return { settings: local, remoteOk: false };
     try {
-      const [ins, skills, extra] = await Promise.all([
+      const [ins, skills, extra, onboarding] = await Promise.all([
         this.remote.getUserData<string>(REMOTE_INSTRUCTIONS),
         this.remote.getUserData<Skill[]>(REMOTE_SKILLS),
         this.remote.getUserData<Partial<Extra>>(REMOTE_EXTRA),
+        this.remote.getUserData<boolean>(REMOTE_ONBOARDING),
       ]);
       const merged = sanitizeSettings({
         ...local,
         ...(extra.value && typeof extra.value === 'object' ? extra.value : {}),
         personalInstructions: typeof ins.value === 'string' ? ins.value : local.personalInstructions,
         personalSkills: Array.isArray(skills.value) ? skills.value : local.personalSkills,
+        // Einmal beantwortet bleibt beantwortet, egal auf welchem Rechner
+        onboardingDone: local.onboardingDone || onboarding.value === true,
       });
       await this.kv.set(KEY, merged);
-      return { settings: merged, remoteOk: true };
+      // War das Gateway beim Beantworten nicht erreichbar, wird es hier nachgeholt
+      let remoteOk = true;
+      if (merged.onboardingDone && onboarding.value !== true) remoteOk = await this.remote.putUserData(REMOTE_ONBOARDING, true).then(() => true, () => false);
+      return { settings: merged, remoteOk };
     } catch {
       return { settings: local, remoteOk: false };
     }
   }
 
-  /** Speichert lokal; Anweisungen/Skills zusätzlich im Gateway. Liefert false, wenn das Gateway nicht erreichbar war. */
+  /** Speichert lokal; Anweisungen, Skills, Erweiterungen und den Rundgang-Merker zusätzlich im Gateway. Liefert false, wenn das Gateway nicht erreichbar war. */
   async save(next: Settings, prev?: Settings): Promise<boolean> {
     const s = sanitizeSettings(next);
     await this.kv.set(KEY, s);
@@ -158,6 +166,7 @@ export class SettingsStore {
       if (!prev || prev.personalInstructions !== s.personalInstructions) jobs.push(this.remote.putUserData(REMOTE_INSTRUCTIONS, s.personalInstructions));
       if (!prev || JSON.stringify(prev.personalSkills) !== JSON.stringify(s.personalSkills)) jobs.push(this.remote.putUserData(REMOTE_SKILLS, s.personalSkills));
       if (!prev || JSON.stringify(extraOf(sanitizeSettings(prev))) !== JSON.stringify(extraOf(s))) jobs.push(this.remote.putUserData(REMOTE_EXTRA, extraOf(s)));
+      if (s.onboardingDone && !prev?.onboardingDone) jobs.push(this.remote.putUserData(REMOTE_ONBOARDING, true));
       await Promise.all(jobs);
       return true;
     } catch {

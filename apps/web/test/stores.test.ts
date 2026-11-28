@@ -220,6 +220,57 @@ describe('Einstellungen', () => {
   });
 });
 
+describe('Rundgang-Merker auf dem Gateway', () => {
+  function gateway() {
+    const remote = new Map<string, unknown>();
+    const net = { online: true };
+    const api = {
+      async getUserData<T>(key: string) {
+        if (!net.online) throw new Error('offline');
+        return { value: (remote.get(key) ?? null) as T | null };
+      },
+      async putUserData(key: string, value: unknown) {
+        if (!net.online) throw new Error('offline');
+        remote.set(key, value);
+        return { ok: true as const };
+      },
+    };
+    return { remote, net, api };
+  }
+
+  it('wandert auf einen zweiten Rechner, ohne andere persönliche Daten zu schreiben', async () => {
+    const { remote, api } = gateway();
+    const first = new SettingsStore(new MemoryKV(), api);
+    expect(await first.save({ ...DEFAULT_SETTINGS, onboardingDone: true }, DEFAULT_SETTINGS)).toBe(true);
+    expect([...remote]).toEqual([['onboarding', true]]);
+
+    const second = await new SettingsStore(new MemoryKV(), api).load();
+    expect(second.settings.onboardingDone).toBe(true);
+  });
+
+  it('meldet bei ausgefallenem Gateway keinen Erfolg und holt das Speichern beim nächsten Laden nach', async () => {
+    const { remote, net, api } = gateway();
+    const kv = new MemoryKV();
+    const store = new SettingsStore(kv, api);
+    net.online = false;
+    expect(await store.save({ ...DEFAULT_SETTINGS, onboardingDone: true }, DEFAULT_SETTINGS)).toBe(false);
+    expect((await store.loadLocal()).onboardingDone).toBe(true);
+
+    net.online = true;
+    const loaded = await store.load();
+    expect(loaded).toMatchObject({ remoteOk: true, settings: { onboardingDone: true } });
+    expect(remote.get('onboarding')).toBe(true);
+  });
+
+  it('speichert nichts, solange der Rundgang nicht beantwortet ist', async () => {
+    const { remote, api } = gateway();
+    const store = new SettingsStore(new MemoryKV(), api);
+    await store.save(DEFAULT_SETTINGS);
+    await store.load();
+    expect(remote.has('onboarding')).toBe(false);
+  });
+});
+
 describe('Zuletzt genutzte Ordner', () => {
   const handle = (name: string, same: (o: unknown) => boolean = () => false) => ({ name, kind: 'directory', isSameEntry: async (o: unknown) => same(o) }) as unknown as FileSystemDirectoryHandle;
 
