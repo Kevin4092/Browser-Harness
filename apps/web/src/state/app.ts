@@ -464,6 +464,11 @@ export class AppController {
     this.set({ dialog: d });
   }
 
+  /** Vom Eingabefeld aufgerufen, sobald es einen Einfüge-Auftrag übernommen hat — sonst würde er beim nächsten Einblenden erneut eingefügt */
+  consumeComposerInsert(nonce: number): void {
+    if (this.state.composerInsert?.nonce === nonce) this.set({ composerInsert: null });
+  }
+
   insertIntoComposer(text: string): void {
     this.set({ composerInsert: { text, nonce: Date.now() + Math.random() } });
   }

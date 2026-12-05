@@ -102,8 +102,17 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
+/** Entwurf über das Ausblenden hinweg (bei Rückfragen ersetzt das Rückfragefeld die Eingabe) */
+let savedDraft = '';
+
 export function Composer() {
-  const [text, setText] = useState('');
+  const [text, setTextState] = useState(() => savedDraft);
+  const setText: typeof setTextState = (v) =>
+    setTextState((cur) => {
+      const next = typeof v === 'function' ? v(cur) : v;
+      savedDraft = next;
+      return next;
+    });
   const [images, setImages] = useState<string[]>([]);
   const [sel, setSel] = useState(0);
   const [caret, setCaret] = useState(0);
@@ -128,6 +137,7 @@ export function Composer() {
 
   useEffect(() => {
     if (!insert) return;
+    app.consumeComposerInsert(insert.nonce);
     let next = insert.text;
     setText((cur) => {
       next = insert.append ? `${cur}${cur && !/\s$/.test(cur) ? ' ' : ''}${insert.text}` : insert.text;
