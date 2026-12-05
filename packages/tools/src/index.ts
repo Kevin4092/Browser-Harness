@@ -1,5 +1,5 @@
 import type { Tool } from '@bh/agent-core';
-import { CreateDocumentTool, PdfFormFieldsTool, PdfFormFillTool } from './documents.js';
+import { CreateDocumentTool, OfficeEditTool, PdfFormFieldsTool, PdfFormFillTool } from './documents.js';
 import { DeleteTool, EditTool, GlobTool, GrepTool, ListTool, MkdirTool, MoveTool, MultiEditTool, ReadTool, WriteTool } from './files.js';
 import { KnowledgeReadTool, KnowledgeSaveTool, KnowledgeSearchTool } from './knowledge.js';
 import { AskTool, ExitPlanModeTool, MemoryTool, SkillTool, TaskTool, TodoTool, ToolSearchTool } from './meta.js';
@@ -50,6 +50,7 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
     MkdirTool,
     DeleteTool,
     CreateDocumentTool,
+    OfficeEditTool,
     PdfFormFieldsTool,
     PdfFormFillTool,
     NotebookEditTool,

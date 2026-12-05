@@ -173,7 +173,7 @@ export interface ContextBreakdown {
   parts: { label: string; tokens: number }[];
 }
 
-const FILE_TOOLS_FOR_NESTED = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'List', 'Glob', 'Grep', 'NotebookEdit', 'CreateDocument']);
+const FILE_TOOLS_FOR_NESTED = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'List', 'Glob', 'Grep', 'NotebookEdit', 'CreateDocument', 'OfficeEdit']);
 
 export class Agent {
   readonly state: SessionState;
@@ -748,13 +748,13 @@ export class Agent {
       return finish({ content: `Das Werkzeug ${name} ist im Modus "${this.permissions.mode}" nicht verfügbar.`, isError: true }, true);
     }
     const schemaErr = validateAgainstSchema(tool.parameters, input);
-    if (schemaErr) return finish({ content: schemaErr, isError: true });
+    if (schemaErr) return finish({ content: `Fehler: ${schemaErr}`, isError: true });
 
     const ctx = this.makeContext(call.id, signal);
     const readOnlyMode = this.permissions.mode === 'plan' || this.permissions.mode === 'readonly';
     try {
       const vErr = await tool.validate?.(input, ctx);
-      if (vErr) return finish({ content: vErr, isError: true });
+      if (vErr) return finish({ content: `Fehler: ${vErr}`, isError: true });
 
       // Hook: PreToolUse (kann blockieren)
       const roFs = this.workspace.asFileSystem(true).fs;

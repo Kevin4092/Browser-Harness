@@ -50,6 +50,25 @@ export interface PdfFormField {
   options?: string[];
 }
 
+/** Gezielte Änderung einer bestehenden Word- oder Excel-Datei (Formatierung bleibt erhalten) */
+export interface OfficeEditSpec {
+  /** Word: Textstellen ersetzen */
+  replacements?: { find: string; replace: string; all?: boolean }[];
+  /** Word: als Änderungsverfolgung (annehmen/ablehnen in Word) statt direkt */
+  trackChanges?: boolean;
+  /** Name, unter dem Änderungsverfolgungen erscheinen */
+  author?: string;
+  /** Excel: Zellen setzen; value "=…" oder formula = Formel (englische Funktionsnamen) */
+  cells?: { cell: string; sheet?: string; value?: string | number | boolean | null; formula?: string }[];
+}
+
+export interface OfficeEditResult {
+  bytes: Uint8Array;
+  /** Je geänderter Absatz bzw. Zelle: Ort, Text vorher und nachher */
+  changes: { where: string; before: string; after: string }[];
+  warnings: string[];
+}
+
 export interface DocumentService {
   /** Erkennt die Dokumentart anhand von Pfad und (optional) ersten Bytes */
   detect(path: string, head?: Uint8Array): DocumentKind;
@@ -61,6 +80,8 @@ export interface DocumentService {
   create(spec: CreateDocumentSpec): Promise<Uint8Array>;
   listPdfFormFields(bytes: Uint8Array): Promise<PdfFormField[]>;
   fillPdfForm(bytes: Uint8Array, values: Record<string, string | boolean>, flatten?: boolean): Promise<Uint8Array>;
+  /** Bestehende .docx/.xlsx gezielt ändern; wirft bei nicht gefundenem oder mehrdeutigem Text */
+  editOffice?(bytes: Uint8Array, kind: 'docx' | 'xlsx', spec: OfficeEditSpec): Promise<OfficeEditResult>;
 }
 
 // ───────────────────────── Code-Ausführung ─────────────────────────

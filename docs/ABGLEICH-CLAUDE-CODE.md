@@ -27,7 +27,7 @@ Stand 11.11.2026. Ziel: so viel wie möglich von Claude Code übernehmen. Alle z
 | SlashCommand (Modell ruft eigene Befehle auf) | — | ✅ | über eigene Befehle, s. u. |
 | ToolSearch (MCP-Werkzeuge erst bei Bedarf laden) | ToolSearch | ✅ | wichtig für lokale Modelle mit knappem Kontext |
 | ListMcpResources / ReadMcpResource | McpResources | ✅ | MCP-Ressourcen lesen, mit `@` erwähnen |
-| — | CreateDocument, PdfForm*, SemanticSearch, Knowledge*, Memory | ✅ | zusätzlich zu Claude Code |
+| — | CreateDocument, OfficeEdit, PdfForm*, SemanticSearch, Knowledge*, Memory | ✅ | zusätzlich zu Claude Code |
 
 ## Steuerung und Kontext
 
