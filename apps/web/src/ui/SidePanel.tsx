@@ -98,7 +98,7 @@ function Todos() {
         {!hasJobs && (
           <div className="empty-panel">
             <p>Noch keine Aufgaben.</p>
-            <p className="quiet small">Bei größeren Arbeiten lege ich hier eine Liste an und hake ab, was erledigt ist.</p>
+            <p className="quiet small">Bei größeren Arbeiten erscheint hier eine Checkliste.</p>
           </div>
         )}
         <Jobs />
@@ -142,7 +142,7 @@ function Preview() {
     return (
       <div className="empty-panel">
         <p>Keine Datei ausgewählt.</p>
-        <p className="quiet small">Klicke im Dateibaum oder in einer Werkzeugzeile auf eine Datei, um sie hier anzusehen.</p>
+        <p className="quiet small">Klicke auf eine Datei, um sie hier anzusehen.</p>
       </div>
     );
   }

@@ -33,7 +33,7 @@ export function SettingsView() {
           Arbeitsweise
         </h2>
         <fieldset className="radio-group">
-          <legend className="field-legend">Wie viel darf ich ohne Rückfrage tun? (für neue Sitzungen)</legend>
+          <legend className="field-legend">Wie viel darf ich ohne Rückfrage tun?</legend>
           {(['readonly', 'ask', 'auto'] as PermissionMode[]).map((m) => (
             <label key={m} className={`choice${settings.defaultMode === m ? ' is-on' : ''}`}>
               <input type="radio" name="mode" checked={settings.defaultMode === m} onChange={() => void app.updateSettings({ defaultMode: m })} />
@@ -44,13 +44,13 @@ export function SettingsView() {
             </label>
           ))}
         </fieldset>
-        <p className="quiet small">Löschen frage ich immer nach; gelöschte Dateien landen im Ordner „.papierkorb“. Den Planmodus schaltest du pro Sitzung mit /plan ein.</p>
+        <p className="quiet small">Vor dem Löschen frage ich immer. Gelöschtes landet im Ordner „.papierkorb“.</p>
 
         <fieldset className="radio-group">
           <legend className="field-legend">Ausgabestil</legend>
           {[
             ...(Object.keys(OUTPUT_STYLE_LABELS) as BuiltinOutputStyle[]).map((s) => ({ name: s as string, label: OUTPUT_STYLE_LABELS[s], desc: STYLE_DESCRIPTIONS[s] })),
-            ...styles.map((x) => ({ name: x.name, label: x.name, desc: `${x.description || 'Eigener Stil'} · ${SOURCE_LABELS[x.source] ?? x.source}` })),
+            ...styles.map((x) => ({ name: x.name, label: x.description || prettyName(x.name), desc: x.source === 'personal' ? 'Eigener Stil' : `Von: ${SOURCE_LABELS[x.source] ?? x.source}` })),
           ].map((s) => (
             <label key={s.name} className={`choice${settings.outputStyle === s.name ? ' is-on' : ''}`}>
               <input type="radio" name="style" checked={settings.outputStyle === s.name} onChange={() => void app.updateSettings({ outputStyle: s.name })} />
@@ -106,14 +106,9 @@ export function SettingsView() {
         </h2>
         <label className="toggle">
           <input type="checkbox" checked={settings.voiceMode} onChange={(e) => void app.updateSettings({ voiceMode: e.target.checked }, false)} />
-          <span>Sprachmodus: Diktiertes sofort senden und die Antwort automatisch vorlesen.</span>
+          <span>Diktiertes sofort senden und Antworten vorlesen</span>
         </label>
-        <p className="quiet small">
-          {config?.features && (config.features as { stt?: boolean }).stt ? 'Diktieren: Mikrofon-Knopf in der Eingabe (Esc bricht ab). ' : 'Spracheingabe ist auf diesem Server nicht eingerichtet. '}
-          {config?.features && (config.features as { tts?: boolean }).tts
-            ? 'Vorlesen übernimmt der Firmenserver.'
-            : 'Vorlesen nutzt nur eine deutsche Stimme, die auf deinem Rechner installiert ist – Online-Stimmen des Browsers werden nicht verwendet, damit keine Texte nach außen gehen.'}
-        </p>
+        {config?.features && !(config.features as { stt?: boolean }).stt && <p className="quiet small">Spracheingabe ist auf diesem Server nicht eingerichtet.</p>}
       </section>
 
       <section className="settings-section" aria-labelledby="benachrichtigungen-h">
@@ -122,9 +117,9 @@ export function SettingsView() {
         </h2>
         <label className="toggle">
           <input type="checkbox" checked={settings.notifications} onChange={(e) => void app.enableNotifications(e.target.checked)} />
-          <span>Benachrichtigen, wenn eine Antwort fertig ist oder eine Rückfrage wartet – nur, wenn dieser Tab im Hintergrund ist.</span>
+          <span>Benachrichtigen, wenn ich fertig bin oder eine Frage habe (nur wenn der Tab im Hintergrund ist)</span>
         </label>
-        {typeof Notification !== 'undefined' && Notification.permission === 'denied' && <p className="warning-text small">Der Browser blockiert Benachrichtigungen für diese Seite. Du kannst das in den Website-Einstellungen des Browsers ändern.</p>}
+        {typeof Notification !== 'undefined' && Notification.permission === 'denied' && <p className="warning-text small">Der Browser blockiert Benachrichtigungen für diese Seite (änderbar in den Website-Einstellungen).</p>}
       </section>
 
       <section className="settings-section" aria-labelledby="darstellung-h">
@@ -147,17 +142,21 @@ export function SettingsView() {
       </section>
 
       <Instructions />
+      <MemorySection />
+
+      <details className="settings-advanced">
+        <summary>Für Fortgeschrittene</summary>
       <PersonalSkills />
       <PersonalList
         id="befehle"
         title="Eigene Befehle"
-        intro="Gespeicherte Aufträge, die du mit /name startest. $ARGUMENTS wird durch das ersetzt, was du hinter den Befehl schreibst ($1, $2 … für einzelne Wörter)."
+        intro="Gespeicherte Aufträge, die du mit /name startest."
         items={settings.personalCommands as unknown as Item[]}
         fields={[
           { key: 'description', label: 'Beschreibung', placeholder: 'z. B. Fasst eine Besprechung als Protokoll zusammen' },
           { key: 'argumentHint', label: 'Hinweis zu den Angaben (optional)', placeholder: 'z. B. <Datei>' },
           { key: 'allowedTools', label: 'Ohne Rückfrage erlaubt (optional, durch Kommas getrennt)', placeholder: 'z. B. Read, Grep', list: true },
-          { key: 'content', label: 'Auftrag', placeholder: 'Schreib aus $ARGUMENTS ein Protokoll mit Teilnehmern, Beschlüssen und Aufgaben.', area: true },
+          { key: 'content', label: 'Auftrag', placeholder: 'Schreib aus $ARGUMENTS ein Protokoll mit Teilnehmern, Beschlüssen und Aufgaben. ($ARGUMENTS = was hinter dem Befehl steht)', area: true },
         ]}
         empty={{ name: '', description: '', content: '', source: 'personal' }}
         onSave={(list) => app.updateSettings({ personalCommands: list as unknown as typeof settings.personalCommands })}
@@ -165,7 +164,7 @@ export function SettingsView() {
       <PersonalList
         id="agenten"
         title="Eigene Agenten"
-        intro="Spezialisierte Unteragenten mit eigener Anleitung. Ich setze sie ein, wenn ihre Beschreibung zur Aufgabe passt."
+        intro="Helfer mit eigener Anleitung, die ich für passende Teilaufgaben einsetze."
         items={settings.personalAgents.map((a) => ({ ...a, content: a.prompt })) as unknown as Item[]}
         fields={[
           { key: 'description', label: 'Wann einsetzen?', placeholder: 'z. B. Prüft Texte auf Rechtschreibung und Verständlichkeit' },
@@ -178,7 +177,7 @@ export function SettingsView() {
       <PersonalList
         id="stile"
         title="Eigene Ausgabestile"
-        intro="Wie ich antworten soll, z. B. „immer mit Tabelle“ oder „in einfacher Sprache“. Auswählbar oben unter Ausgabestil oder mit /stil name."
+        intro="Wie ich antworten soll, z. B. „immer mit Tabelle“."
         items={settings.personalStyles as unknown as Item[]}
         fields={[
           { key: 'description', label: 'Beschreibung', placeholder: 'z. B. Einfache Sprache ohne Fachbegriffe' },
@@ -193,16 +192,15 @@ export function SettingsView() {
         </h2>
         <Rules />
       </section>
-      <MemorySection />
+      </details>
 
       <section className="settings-section" aria-labelledby="datenschutz-h">
         <h2 id="datenschutz-h" className="section-title">
           Datenschutz
         </h2>
         <div className="prose">
-          <p>Deine Dateien bleiben auf deinem Rechner. Zum Modell gehen nur die Inhalte, die ich für eine Aufgabe lese – und zwar ausschließlich an den Modellserver der Firma, nicht an Cloud-Dienste.</p>
-          <p>Der Server protokolliert keine Inhalte, nur Metadaten wie Zeitpunkt, Anzahl der Token und welche Werkzeuge genutzt wurden. Statistiken werden nur zusammengefasst ausgewertet, nicht pro Person.</p>
-          <p>Sitzungen, Sicherungskopien und der Suchindex liegen in diesem Browser. Persönliche Anweisungen, Skills und das Gedächtnis werden zusätzlich auf dem Firmenserver gespeichert, damit sie auf jedem Rechner gelten.</p>
+          <p>Deine Dateien bleiben auf deinem Rechner. Was ich für eine Aufgabe lese, geht nur an den Modellserver der Firma – nie an Cloud-Dienste.</p>
+          <p>Der Server speichert keine Inhalte, nur Zeitpunkt, Umfang und genutzte Werkzeuge. Ausgewertet wird nie pro Person.</p>
         </div>
       </section>
 
@@ -235,7 +233,7 @@ function Instructions() {
       <h2 id="anweisungen-h" className="section-title">
         Persönliche Anweisungen
       </h2>
-      <p className="quiet">Gelten in allen Sitzungen, zusätzlich zu den Vorgaben der Firma und den Hinweisen im Ordner (ANWEISUNGEN.md).</p>
+      <p className="quiet">Gelten in allen Sitzungen, zusätzlich zu den Vorgaben der Firma.</p>
       <textarea
         rows={6}
         value={text}
@@ -295,7 +293,7 @@ function PersonalSkills() {
       <h2 id="skills-h" className="section-title">
         Persönliche Skills
       </h2>
-      <p className="quiet">Arbeitsanleitungen, die du immer wieder brauchst. Du startest sie mit /name, oder ich lade sie selbst, wenn die Beschreibung passt.</p>
+      <p className="quiet">Arbeitsanleitungen, die du immer wieder brauchst. Start mit /name.</p>
       {skills.length > 0 && (
         <ul className="plain-list">
           {skills.map((s, i) => (
@@ -374,7 +372,7 @@ function MemorySection() {
       <h2 id="gedaechtnis-h" className="section-title">
         Gedächtnis
       </h2>
-      <p className="quiet">Was ich mir über dich und deine Arbeit gemerkt habe – sitzungsübergreifend. Du kannst Einträge ändern oder löschen.</p>
+      <p className="quiet">Was ich mir über dich und deine Arbeit gemerkt habe.</p>
       {loading && !data && <p className="quiet">Wird geladen …</p>}
       {error && (
         <p className="error-text">
@@ -563,4 +561,10 @@ function PersonalList({ id, title, intro, items, fields, empty, onSave }: { id: 
       )}
     </section>
   );
+}
+
+/** „mein-stil“ → „Mein stil“ (nur als Ersatz, wenn keine Beschreibung da ist) */
+function prettyName(name: string): string {
+  const t = name.replace(/[-_]+/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }

@@ -44,7 +44,7 @@ export function AssistantsView() {
         Assistenten
       </h1>
       <p className="quiet prose">
-        Ein Assistent ist der Agent mit eigener Rolle: eigene Anweisungen, feste Wissenssammlungen, ausgewählte Werkzeuge und Startvorschläge. Wähle ihn im Chat oben oder auf der Startseite.
+        Ein Assistent hat eine feste Rolle mit eigenen Anweisungen und eigenem Wissen. Du wählst ihn oben im Chat.
       </p>
       <div className="kb-actions">
         <button type="button" className="btn btn-primary" onClick={() => setDraft({ ...EMPTY })}>

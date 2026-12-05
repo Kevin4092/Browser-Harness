@@ -127,7 +127,7 @@ function EmptyChat() {
         <h2 className="empty-title">Woran arbeiten wir?</h2>
         {folders.length ? (
           <p className="quiet">
-            Ich habe Zugriff auf {folders.length === 1 ? <strong>{folders[0]!.name}</strong> : <>{folders.length} Ordner</>}. Beschreib, was ich tun soll – mit <strong>@</strong> verweist du auf eine Datei, mit <strong>/</strong> auf einen Befehl.
+            Ich habe Zugriff auf {folders.length === 1 ? <strong>{folders[0]!.name}</strong> : <>{folders.length} Ordner</>}.
           </p>
         ) : (
           <>

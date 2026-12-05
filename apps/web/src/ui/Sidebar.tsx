@@ -37,11 +37,9 @@ export function Sidebar() {
   return (
     <nav className="sidebar" aria-label="Seitenleiste">
       <div className="sidebar-head">
-        <button type="button" className="wordmark" onClick={() => app.go(app.state.folders.length || app.state.session.messages.length ? 'work' : 'start')}>
-          Browser Harness
-        </button>
-        <button type="button" className="icon-btn" title="Neue Sitzung" aria-label="Neue Sitzung" onClick={() => void app.newSession().then(() => app.go(app.state.folders.length ? 'work' : 'start'))}>
-          <PencilSimple size={18} />
+        <button type="button" className="quiet-btn new-session-btn" onClick={() => void app.newSession().then(() => app.go(app.state.folders.length ? 'work' : 'start'))}>
+          <PencilSimple size={16} aria-hidden />
+          Neue Sitzung
         </button>
       </div>
       <div className="sidebar-scroll">

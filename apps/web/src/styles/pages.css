@@ -736,3 +736,17 @@
 .vbar:last-child span {
   background: var(--ink);
 }
+
+.settings-advanced {
+  margin-top: 2.4rem;
+}
+
+.settings-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.settings-advanced[open] > summary {
+  color: var(--ink);
+}

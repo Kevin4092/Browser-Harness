@@ -100,7 +100,7 @@ export function KnowledgeView() {
           <Plus size={14} aria-hidden /> Neue Sammlung
         </button>
         {knowledge.status === 'loading' && <p className="quiet">Wird geladen …</p>}
-        {knowledge.status === 'ready' && !knowledge.bases.length && <p className="quiet small">Noch keine Sammlungen. Leg die erste an – nur für dich, für ausgewählte Kollegen, deine Abteilung oder die ganze Firma.</p>}
+        {knowledge.status === 'ready' && !knowledge.bases.length && <p className="quiet small">Noch keine Sammlungen.</p>}
         {groups.map((g) => (
           <section key={g.title} className="kb-group">
             <h2 className="side-title">{g.title}</h2>
@@ -265,7 +265,7 @@ function BaseView({ base, onOpen, onNew, onEdit, onShare }: { base: KnowledgeBas
           </button>
         </p>
       )}
-      {data && !data.entries.length && <p className="quiet">{dq ? 'Nichts gefunden.' : canWrite ? 'Noch leer. Leg den ersten Eintrag an – oder übernimm eine Datei aus deinem Ordner („Als Wissen übernehmen“ im Dateibaum).' : 'Noch leer.'}</p>}
+      {data && !data.entries.length && <p className="quiet">{dq ? 'Nichts gefunden.' : canWrite ? 'Noch leer.' : 'Noch leer.'}</p>}
       <ul className="entries">
         {data?.entries.map((e) => (
           <li key={e.id}>
@@ -401,7 +401,7 @@ function EntryEditor({ base, entryId, onDone }: { base: KnowledgeBase; entryId?:
           </button>
         </div>
         {tab === 'write' ? (
-          <textarea rows={16} value={content} onChange={(e) => setContent(e.target.value)} aria-label="Inhalt (Markdown)" placeholder="Schreib so, dass Kollegen den Eintrag ohne weiteren Zusammenhang verstehen. Markdown ist möglich: **fett**, Listen mit -, Überschriften mit #." />
+          <textarea rows={16} value={content} onChange={(e) => setContent(e.target.value)} aria-label="Inhalt (Markdown)" placeholder="Schreib so, dass Kollegen den Eintrag ohne weiteren Zusammenhang verstehen." />
         ) : (
           <div className="md-preview">{content.trim() ? <Markdown text={content} /> : <p className="quiet">Noch nichts geschrieben.</p>}</div>
         )}

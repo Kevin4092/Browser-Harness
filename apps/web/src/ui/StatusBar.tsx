@@ -1,7 +1,6 @@
 import { MODE_LABELS, type PermissionMode } from '@bh/agent-core';
 import type { ThinkingMode } from '@bh/agent-core';
 import { app, THINKING_LABELS } from '../state/app';
-import { formatTokens } from '../state/tool-describe';
 import { useApp } from './hooks';
 import { MenuSelect } from './Menu';
 
@@ -55,11 +54,11 @@ export function StatusBar() {
         options={(['auto', 'on', 'off'] as ThinkingMode[]).map((m) => ({ value: m, label: THINKING_LABELS[m], description: THINKING_HINTS[m] }))}
         onChange={(m) => void app.setThinking(m)}
       />
-      <span className="status-item context" title={`${tokens.toLocaleString('de-DE')} von ${windowSize.toLocaleString('de-DE')} Token im Kontext`}>
+      <span className="status-item context" title={`Gesprächsspeicher: ${tokens.toLocaleString('de-DE')} von ${windowSize.toLocaleString('de-DE')} Token belegt. Wird er voll, fasse ich ältere Teile zusammen.`}>
         <span className="context-bar" role="meter" aria-label="Kontextfüllung" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
           <span style={{ width: `${pct}%` }} className={pct > 80 ? 'is-full' : ''} />
         </span>
-        {formatTokens(tokens)} / {formatTokens(windowSize)}
+        Gespräch {pct} %
       </span>
       {live.queuePos ? <span className="status-item">Warteschlange: Platz {live.queuePos}</span> : null}
       {index && !index.finished && (

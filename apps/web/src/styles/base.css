@@ -139,17 +139,6 @@ pre {
   padding: var(--s-2) var(--s-3);
 }
 
-.wordmark {
-  font-weight: 600;
-  font-size: var(--fs-18);
-  letter-spacing: -0.02em;
-  color: var(--ink);
-  background: none;
-  border: 0;
-  padding: 0;
-  margin: 0;
-}
-
 .section-title {
   font-size: var(--fs-22);
   font-weight: 600;

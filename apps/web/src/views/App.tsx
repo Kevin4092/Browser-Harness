@@ -35,7 +35,6 @@ export function App() {
   if (phase === 'booting') {
     return (
       <div className="boot" aria-busy="true">
-        <p className="wordmark">Browser Harness</p>
         <p className="quiet">Wird gestartet …</p>
       </div>
     );
@@ -43,7 +42,6 @@ export function App() {
   if (phase === 'offline' || phase === 'error') {
     return (
       <div className="boot">
-        <p className="wordmark">Browser Harness</p>
         <h1 className="boot-title">{phase === 'offline' ? 'Der Server ist gerade nicht erreichbar.' : 'Das hat nicht geklappt.'}</h1>
         <p className="quiet">{phase === 'offline' ? 'Prüfe deine Verbindung zum Firmennetz und versuche es noch einmal.' : message}</p>
         {phase === 'offline' && message && <p className="quiet small">{message}</p>}
