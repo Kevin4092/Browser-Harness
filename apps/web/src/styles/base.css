@@ -293,6 +293,7 @@ input[type='search'],
 input[type='email'],
 input[type='url'],
 input[type='number'],
+input[type='time'],
 input[type='password'],
 input:not([type]),
 select,
@@ -311,6 +312,8 @@ textarea {
 
 input[type='text']:hover,
 input[type='search']:hover,
+input[type='time']:hover,
+input[type='number']:hover,
 input:not([type]):hover,
 select:hover,
 textarea:hover {

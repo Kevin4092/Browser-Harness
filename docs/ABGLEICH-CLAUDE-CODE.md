@@ -66,6 +66,7 @@ Stand 11.11.2026. Ziel: so viel wie möglich von Claude Code übernehmen. Alle z
 | /memory, /agents, /hooks, /mcp, /permissions | /gedächtnis, /agenten, /befehle, /hooks, /mcp, /rechte, /aufgaben | ✅ | Übersichten |
 | Statuszeile | Statuszeile | ✅ | Modus, Modell, Kontext, Warteschlange |
 | Benachrichtigung, wenn fertig | Browser-Benachrichtigung | ✅ | wenn der Tab im Hintergrund ist |
+| Geplante Aufgaben (Desktop, Codex) | Geplant | 🟡 | nur bei offenem Tab; Verpasstes wird beim nächsten Öffnen einmal nachgeholt |
 | Bilder einfügen/ziehen | ✅ | ✅ | große Bilder werden verkleinert |
 | `@`-Erwähnung von Dateien | ✅ | ✅ | auch Ordner und MCP-Ressourcen |
 | MCP-Prompts als Slash-Befehle | MCP-Prompts | ✅ | |

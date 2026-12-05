@@ -98,7 +98,7 @@ export function HelpView() {
         <h2 className="section-title">Grenzen</h2>
         <ul>
           <li>Ordner freigeben geht nur in Microsoft Edge und Google Chrome. In anderen Browsern kannst du einen Ordner hochladen.</li>
-          <li>Ich arbeite nur, solange dieser Tab offen ist.</li>
+          <li>Ich arbeite nur, solange dieser Tab offen ist. Das gilt auch für geplante Aufgaben.</li>
           <li>Programme auf deinem Rechner kann ich nicht starten.</li>
           <li>Ich kann mich irren. Prüfe wichtige Ergebnisse, bevor du sie weitergibst.</li>
         </ul>

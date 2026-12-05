@@ -25,13 +25,14 @@ import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexPro
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
 import { DB, openKV } from '../agent/stores/kv';
+import { isMissed, nextRunAfter, ScheduleStore, type ScheduledTask, newScheduleId } from '../agent/stores/schedules';
 import { DEFAULT_SETTINGS, type Settings, SettingsStore } from '../agent/stores/settings';
 import { buildConversation, IDLE, type LiveState, type Notice, reduceAgentEvent, sessionFromSnapshot, type SessionView } from './conversation';
 import { createStore, type Store } from './store';
 import type { SourceRef } from '@bh/agent-core';
 import { formatTokens } from './tool-describe';
 
-export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help' | 'archive' | 'assistants';
+export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help' | 'archive' | 'assistants' | 'schedules';
 export type SideTab = 'todos' | 'preview' | 'changes';
 
 export type PendingRequest =
@@ -112,7 +113,12 @@ export interface AppState {
   toast: Toast | null;
   dialog: Dialog | null;
   composerInsert: { text: string; nonce: number; append?: boolean } | null;
+  schedules: ScheduledTask[];
+  /** Geplante Aufgaben, die gerade nicht starten können (z. B. Ordner braucht Freigabe) */
+  scheduleIssues: Record<string, string>;
 }
+
+export type ScheduleDraft = Omit<ScheduledTask, 'id' | 'nextRun' | 'created' | 'lastRun'> & { id?: string };
 
 const EMPTY_SESSION: SessionView = {
   id: '',
@@ -129,7 +135,7 @@ const EMPTY_SESSION: SessionView = {
   folders: [],
 };
 
-const VIEW_HASH: Record<View, string> = { start: '', work: '#/arbeit', knowledge: '#/wissen', settings: '#/einstellungen', admin: '#/verwaltung', help: '#/hilfe', archive: '#/archiv', assistants: '#/assistenten' };
+const VIEW_HASH: Record<View, string> = { start: '', work: '#/arbeit', knowledge: '#/wissen', settings: '#/einstellungen', admin: '#/verwaltung', help: '#/hilfe', archive: '#/archiv', assistants: '#/assistenten', schedules: '#/geplant' };
 
 const DISMISSED_KEY = 'bh-ankuendigungen-weg';
 function loadDismissed(): string[] {
@@ -157,6 +163,12 @@ export class AppController {
   private worker: Worker | null = null;
   private folderStore = new RecentFolderStore(openKV(DB.folders));
   private settingsStore = new SettingsStore(openKV(DB.settings), this.gateway);
+  private scheduleStore = new ScheduleStore(openKV(DB.schedules));
+  /** Warteschlange fälliger Aufgaben (id, nachgeholt?, von Hand gestartet?) */
+  private scheduleQueue: { id: string; manual?: boolean }[] = [];
+  private scheduleStarting = false;
+  /** Sitzung einer geplanten Aufgabe: nach der ersten Antwort bekommt sie den Namen der Aufgabe */
+  private scheduledTitle: { sessionId: string; name: string } | null = null;
   private fileIndexTimer: ReturnType<typeof setTimeout> | null = null;
   private treeTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingTreeRefresh = new Set<string>();
@@ -200,6 +212,8 @@ export class AppController {
       toast: null,
       dialog: null,
       composerInsert: null,
+      schedules: [],
+      scheduleIssues: {},
     });
     this.mediaQuery?.addEventListener('change', () => this.applyTheme());
   }
@@ -258,6 +272,7 @@ export class AppController {
     void this.loadKnowledge();
     void this.loadAssistants();
     void this.loadSessionFolders();
+    void this.startScheduler();
   }
 
   private async startWorker(config: GatewayConfig, settings: Settings, demo: boolean): Promise<void> {
@@ -371,6 +386,12 @@ export class AppController {
           this.set({ steering: [] });
           if (ev.reason === 'completed' || ev.reason === 'error') this.notify(ev.reason === 'error' ? 'Die Aufgabe wurde mit einem Fehler beendet' : 'Fertig – die Antwort ist da');
           void this.flushOutbox();
+          const t = this.scheduledTitle;
+          if (t && t.sessionId === this.state.session.id) {
+            this.scheduledTitle = null;
+            void this.renameSession(t.sessionId, t.name);
+          }
+          setTimeout(() => void this.runNextScheduled(), 1000);
         }
         if (ev.type === 'compaction') this.notice(`Der Verlauf wurde zusammengefasst (${formatTokens(ev.beforeTokens)} → ${formatTokens(ev.afterTokens)} Token).`, 'info');
         if (ev.type === 'todos' && ev.todos.length && !this.state.side.open) this.set({ side: { open: true, tab: 'todos' } });
@@ -1037,6 +1058,156 @@ export class AppController {
     if (next === undefined) return;
     this.set({ outbox: rest });
     await this.sendMessage(next.input, next.display);
+  }
+
+  // ───────────────────────── Geplante Aufgaben ─────────────────────────
+
+  private async startScheduler(): Promise<void> {
+    this.set({ schedules: await this.scheduleStore.list().catch(() => []) });
+    const tick = () => void this.scheduleTick();
+    setInterval(tick, 30_000);
+    document.addEventListener('visibilitychange', () => document.hidden || tick());
+    tick();
+  }
+
+  async saveSchedule(d: ScheduleDraft): Promise<void> {
+    const old = d.id ? this.state.schedules.find((t) => t.id === d.id) : undefined;
+    const now = Date.now();
+    const timingChanged = !old || old.time !== d.time || JSON.stringify(old.repeat) !== JSON.stringify(d.repeat) || (!old.enabled && d.enabled);
+    const task: ScheduledTask = {
+      ...d,
+      id: old?.id ?? newScheduleId(),
+      created: old?.created ?? now,
+      lastRun: old?.lastRun,
+      nextRun: timingChanged ? nextRunAfter(d.repeat, d.time, now) : old.nextRun,
+    };
+    this.set({ schedules: await this.scheduleStore.save(task) });
+    this.clearScheduleIssue(task.id);
+  }
+
+  async setScheduleEnabled(id: string, enabled: boolean): Promise<void> {
+    const t = this.state.schedules.find((x) => x.id === id);
+    if (t) await this.saveSchedule({ ...t, enabled });
+  }
+
+  async deleteSchedule(id: string): Promise<void> {
+    this.scheduleQueue = this.scheduleQueue.filter((q) => q.id !== id);
+    this.set({ schedules: await this.scheduleStore.delete(id) });
+    this.clearScheduleIssue(id);
+  }
+
+  /** Von Hand starten; der regelmäßige Termin bleibt, wie er ist */
+  runScheduleNow(id: string): void {
+    if (!this.scheduleQueue.some((q) => q.id === id)) this.scheduleQueue.push({ id, manual: true });
+    if (this.state.live.running) this.toast('Startet, sobald die aktuelle Aufgabe fertig ist.');
+    void this.runNextScheduled();
+  }
+
+  /** Ordner einer Aufgabe freigeben (braucht einen Klick, sonst lässt der Browser nicht fragen) */
+  async grantScheduleFolder(id: string): Promise<void> {
+    const t = this.state.schedules.find((x) => x.id === id);
+    const recent = t?.folder ? await this.folderStore.get(t.folder.id) : undefined;
+    if (!recent) {
+      this.toast('Diesen Ordner kenne ich nicht mehr. Wähle ihn in der Aufgabe neu.', 'warning');
+      return;
+    }
+    const { BrowserFs } = await import('@bh/fs/browser');
+    if (await BrowserFs.ensurePermission(recent.handle, 'readwrite', true).catch(() => false)) {
+      this.clearScheduleIssue(id);
+      void this.scheduleTick();
+    }
+  }
+
+  /** Braucht der Ordner der Aufgabe noch eine Freigabe? */
+  async scheduleFolderNeedsGrant(t: ScheduledTask): Promise<boolean> {
+    if (t.folder?.kind !== 'native' || this.state.folders.some((m) => m.id === t.folder!.id)) return false;
+    const recent = await this.folderStore.get(t.folder.id);
+    if (!recent) return true;
+    const { BrowserFs } = await import('@bh/fs/browser');
+    return !(await BrowserFs.ensurePermission(recent.handle, 'readwrite', false).catch(() => false));
+  }
+
+  private clearScheduleIssue(id: string): void {
+    if (!(id in this.state.scheduleIssues)) return;
+    const { [id]: _, ...rest } = this.state.scheduleIssues;
+    this.set({ scheduleIssues: rest });
+  }
+
+  private async scheduleTick(): Promise<void> {
+    if (this.state.phase !== 'ready') return;
+    const now = Date.now();
+    for (const t of this.state.schedules) {
+      if (!t.enabled || t.nextRun > now || this.scheduleQueue.some((q) => q.id === t.id) || t.id in this.state.scheduleIssues) continue;
+      if (isMissed(t, now) && !t.catchUp) {
+        // verpasst und nicht nachholen: nur vermerken und auf den nächsten Termin setzen
+        this.set({ schedules: await this.scheduleStore.save({ ...t, nextRun: nextRunAfter(t.repeat, t.time, now), lastRun: { at: t.nextRun, skipped: true } }) });
+        continue;
+      }
+      this.scheduleQueue.push({ id: t.id });
+    }
+    await this.runNextScheduled();
+  }
+
+  /** Startet die nächste fällige Aufgabe, sobald nichts anderes läuft und nichts auf dich wartet */
+  private async runNextScheduled(): Promise<void> {
+    const s = this.state;
+    if (this.scheduleStarting || s.phase !== 'ready' || s.live.running || s.pending.length || s.outbox.length) return;
+    const item = this.scheduleQueue[0];
+    if (!item) return;
+    const t = s.schedules.find((x) => x.id === item.id);
+    if (!t) {
+      this.scheduleQueue.shift();
+      return void this.runNextScheduled();
+    }
+    this.scheduleStarting = true;
+    try {
+      if (t.folder && !(await this.mountScheduleFolder(t.folder))) {
+        const issue = t.folder.kind === 'native' && !(await this.folderStore.get(t.folder.id)) ? 'Ordner nicht mehr bekannt' : 'Ordner braucht deine Freigabe';
+        this.set((st) => ({ scheduleIssues: { ...st.scheduleIssues, [t.id]: issue } }));
+        this.scheduleQueue.shift();
+        this.toast(`„${t.name}“ wartet: ${issue}. Unter „Geplant“ kannst du ihn freigeben.`, 'warning');
+        this.notify(`„${t.name}“ wartet auf die Freigabe des Ordners`);
+        return;
+      }
+      const now = Date.now();
+      const caughtUp = !item.manual && isMissed(t, now);
+      const snap = await this.call('newSession', { mode: t.mode });
+      this.applySnapshot(snap);
+      if (item.manual || this.state.view === 'start') this.go('work');
+      if (!item.manual) {
+        const updated = { ...t, nextRun: nextRunAfter(t.repeat, t.time, now), lastRun: { at: now, sessionId: snap.state.id, caughtUp } };
+        this.set({ schedules: await this.scheduleStore.save(updated) });
+      } else {
+        this.set({ schedules: await this.scheduleStore.save({ ...t, lastRun: { at: now, sessionId: snap.state.id } }) });
+      }
+      this.scheduleQueue.shift();
+      this.scheduledTitle = { sessionId: snap.state.id, name: t.name };
+      this.notice(caughtUp ? `Geplante Aufgabe „${t.name}“, nachgeholt (Termin war ${new Date(t.nextRun).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}).` : `Geplante Aufgabe „${t.name}“.`, 'info');
+      this.set((st) => ({ live: { ...st.live, running: true, status: null } }));
+      void this.call('send', { input: t.prompt }).catch((e) => {
+        this.set({ live: { ...IDLE } });
+        this.notice((e as Error).message, 'error');
+      });
+    } catch (e) {
+      this.scheduleQueue.shift();
+      this.toast(`„${t.name}“ konnte nicht starten: ${(e as Error).message}`, 'error');
+    } finally {
+      this.scheduleStarting = false;
+    }
+  }
+
+  private async mountScheduleFolder(f: NonNullable<ScheduledTask['folder']>): Promise<boolean> {
+    if (this.state.folders.some((m) => m.id === f.id)) return true;
+    if (f.kind === 'demo') {
+      this.set({ folders: await this.call('mountFolder', { id: 'demo', name: f.name, kind: 'demo' }) });
+      return true;
+    }
+    const recent = await this.folderStore.get(f.id);
+    if (!recent) return false;
+    const { BrowserFs } = await import('@bh/fs/browser');
+    if (!(await BrowserFs.ensurePermission(recent.handle, 'readwrite', false).catch(() => false))) return false;
+    await this.mountNative(recent);
+    return this.state.folders.some((m) => m.id === f.id);
   }
 
   // ───────────────────────── Benachrichtigungen ─────────────────────────

@@ -6,6 +6,7 @@ import { Sidebar } from '../ui/Sidebar';
 import { AdminView } from './AdminView';
 import { ArchiveView } from './ArchiveView';
 import { AssistantsView } from './AssistantsView';
+import { SchedulesView } from './SchedulesView';
 import { Announcements } from '../ui/Announcements';
 import { HelpView } from './HelpView';
 import { KnowledgeView } from './KnowledgeView';
@@ -67,6 +68,7 @@ export function App() {
           {view === 'help' && <HelpView />}
           {view === 'archive' && <ArchiveView />}
           {view === 'assistants' && <AssistantsView />}
+          {view === 'schedules' && <SchedulesView />}
         </div>
       )}
       <Dialogs />
