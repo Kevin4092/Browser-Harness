@@ -3,6 +3,7 @@
  * `new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module' })` gestartet.
  * Die Pyodide-Dateien kommen vom eigenen Server (indexURL), nie von einem festen CDN.
  */
+import { lockNetwork } from './lock-network';
 import { createPythonHost } from './python.core.mjs';
 
 const ctx = self as unknown as {
@@ -29,6 +30,8 @@ ctx.onmessage = async (e: MessageEvent) => {
     if (msg.type === 'init') {
       let base = new URL(msg.indexURL, ctx.location.href).href;
       if (!base.endsWith('/')) base += '/';
+      // Vor dem Laden: Pyodide und jedes Python-Skript sehen nur noch das eingeschränkte Netz
+      lockNetwork(self, base);
       const mod = await import(/* @vite-ignore */ `${base}pyodide.mjs`);
       host = createPythonHost({
         loadPyodide: mod.loadPyodide,

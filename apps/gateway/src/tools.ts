@@ -12,6 +12,7 @@ import type { ConvertResult, EmbedResult, OcrResult, WebFetchResult, WebSearchRe
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
 import { HttpError } from './netguard.js';
+import { SearchGate, unresponsiveEngines } from './search-gate.js';
 
 const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-', emDelimiter: '*' });
 const DROP = new Set(['script', 'style', 'noscript', 'iframe', 'svg', 'form']);
@@ -111,25 +112,35 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
   };
 
   // ------------------------------------------------------------------ Websuche
+  const gate = new SearchGate<{ results: WebSearchResult[]; unresponsive?: string[] }>({ cacheMs: cfg.webSearch.cacheMinutes * 60_000, minIntervalMs: cfg.webSearch.minIntervalMs });
   r.post('/web-search', json, async (c) => {
     if (!cfg.searxngUrl) return c.json(errorBody('Die Websuche ist nicht eingerichtet (searxngUrl fehlt in der Konfiguration).'), 501);
     const b = await readBody(c);
     const query = typeof b?.query === 'string' ? b.query.trim() : '';
     if (!query) return c.json(errorBody('"query" fehlt.'), 400);
     const limit = Math.min(Math.max(Number(b?.limit) || 8, 1), 25);
+    const background = c.req.header('x-bh-priority') === 'background';
     try {
-      const url = new URL(`${cfg.searxngUrl}/search`);
-      url.searchParams.set('q', query.slice(0, 500));
-      url.searchParams.set('format', 'json');
-      url.searchParams.set('language', 'de');
-      const res = await ctx.fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
-      if (!res.ok) throw new HttpError(502, `Die Suchmaschine antwortete mit Status ${res.status}. Ist das JSON-Format in SearXNG aktiviert?`);
-      const data: any = await res.json();
-      const results: WebSearchResult[] = (Array.isArray(data.results) ? data.results : [])
-        .slice(0, limit)
-        .map((x: any) => ({ title: String(x.title ?? ''), url: String(x.url ?? ''), snippet: String(x.content ?? '').slice(0, 500) }));
+      // Suchanfragen werden nicht protokolliert; der Zwischenspeicher liegt nur im Arbeitsspeicher
+      const out = await gate.run(`${limit}\n${query.slice(0, 500)}`, background, c.req.raw.signal, async () => {
+        const url = new URL(`${cfg.searxngUrl}/search`);
+        url.searchParams.set('q', query.slice(0, 500));
+        url.searchParams.set('format', 'json');
+        url.searchParams.set('language', 'de');
+        // Bei gestörten Suchdiensten rutschten im Test anstößige Treffer durch
+        url.searchParams.set('safesearch', '1');
+        const res = await ctx.fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
+        if (!res.ok) throw new HttpError(502, `Die Suchmaschine antwortete mit Status ${res.status}.${res.status === 403 ? ' Ist das JSON-Format in SearXNG aktiviert?' : ''}`);
+        const data: any = await res.json();
+        const results: WebSearchResult[] = (Array.isArray(data.results) ? data.results : [])
+          .slice(0, limit)
+          .map((x: any) => ({ title: String(x.title ?? ''), url: String(x.url ?? ''), snippet: String(x.content ?? '').slice(0, 500) }));
+        const unresponsive = unresponsiveEngines(data.unresponsive_engines);
+        // Leere Ergebnisse (Sperre, Ausfall) nicht festhalten
+        return { value: { results, ...(unresponsive.length ? { unresponsive } : {}) }, cache: results.length > 0 };
+      });
       count('web-search', true);
-      return c.json({ results });
+      return c.json(out);
     } catch (e) {
       return fail(c, e, 'web-search');
     }

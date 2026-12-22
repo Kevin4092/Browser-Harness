@@ -32,6 +32,16 @@ describe('Agent-Schleife', () => {
     expect(model.calls[0]!.tools!.some((t) => t.function.name === 'Edit')).toBe(true);
   });
 
+  it('fragt bei einer leeren Antwort einmal neu an und meldet sich, wenn sie leer bleibt', async () => {
+    const once = setup({}, ['', 'Da bin ich.']);
+    await once.agent.send('Hallo');
+    expect(once.agent.state.messages.at(-1)!.content).toBe('Da bin ich.');
+    const twice = setup({}, ['', '', 'zu spät']);
+    await twice.agent.send('Hallo');
+    expect(twice.model.calls).toHaveLength(2);
+    expect(String(twice.agent.state.messages.at(-1)!.content)).toContain('keine Antwort geliefert');
+  });
+
   it('verlangt Lesen vor dem Bearbeiten', async () => {
     const { fs, agent } = setup({ 'a.txt': 'x' }, [{ tools: [{ name: 'Edit', arguments: { path: 'a.txt', old_string: 'x', new_string: 'y' } }] }, 'ok']);
     await agent.send('ändern');

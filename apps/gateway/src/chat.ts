@@ -240,7 +240,7 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     };
 
     // Sofort dran?
-    const now = ctx.limiter.tryAcquire(user.id);
+    const now = ctx.limiter.tryAcquire(user.id, priority);
     if (now) return toResponse(await execute(model, body, user, now, c.req.raw.signal, wantStream));
 
     // Warten: bei Streaming sofort den SSE-Kopf senden und die Position melden.

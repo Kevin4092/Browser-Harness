@@ -24,6 +24,7 @@ export const BUILTIN_COMMANDS: BuiltinCommand[] = [
   { name: 'kontext', aliases: ['context'], description: 'Zeigen, was den Gesprächsspeicher füllt' },
   { name: 'export', description: 'Sitzung weitergeben (Sitzungsdatei oder Markdown)' },
   { name: 'abzweigen', aliases: ['fork'], description: 'Neue Sitzung mit dem bisherigen Gespräch beginnen' },
+  { name: 'recherche', aliases: ['research'], args: '<Frage> | weiter', description: 'Tiefe Recherche: Plan bestätigen, dann Antwort mit geprüften Quellen' },
   { name: 'prüfen', aliases: ['pruefen', 'review'], description: 'Alle Änderungen dieser Sitzung prüfen lassen' },
   { name: 'denken', aliases: ['think'], args: '[an|aus|auto]', description: 'Denkmodus des Modells umschalten' },
   { name: 'modell', aliases: ['model'], args: '[Name]', description: 'Modell wechseln' },

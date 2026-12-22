@@ -19,7 +19,9 @@ export function WorkView() {
   const empty = useApp((s) => s.session.messages.length === 0 && !s.live.running && s.notices.length === 0);
   const pending = useApp((s) => s.pending);
   const sideOpen = useApp((s) => s.side.open);
-  const wide = useApp((s) => s.side.open && s.side.tab === 'preview' && !s.sideNarrow && !!s.previewPath && (isLiveDocument(s.previewPath) || /\.pdf$/i.test(s.previewPath)));
+  const wide = useApp(
+    (s) => s.side.open && !s.sideNarrow && (s.side.tab === 'browser' || (s.side.tab === 'preview' && !!s.previewPath && (isLiveDocument(s.previewPath) || /\.pdf$/i.test(s.previewPath)))),
+  );
   const temporary = useApp((s) => !!s.session.temporary);
   useVoiceModeReadAloud();
 

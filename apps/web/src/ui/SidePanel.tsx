@@ -3,17 +3,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JobView } from '@bh/agent-core';
 import type { FileChange, PreviewData } from '../agent/protocol';
 import { app, isLiveDocument, type SideTab } from '../state/app';
+import { BrowserView } from './BrowserView';
 import { useApp, useAsync } from './hooks';
 import { Markdown } from './Markdown';
 import { EditorSlot } from './office/EditorSlot';
 import { OfficePreview } from './office/OfficePreview';
 import { isEditable, type OfficeDocState } from '../state/office-editors';
 import { TrackChanges } from './TrackChanges';
+import { ResearchProgress } from './ResearchProgress';
 
 const TABS: { id: SideTab; label: string }[] = [
   { id: 'todos', label: 'Aufgaben' },
   { id: 'preview', label: 'Vorschau' },
   { id: 'changes', label: 'Änderungen' },
+  { id: 'browser', label: 'Browser' },
 ];
 
 export function SidePanel() {
@@ -21,12 +24,14 @@ export function SidePanel() {
   const todos = useApp((s) => s.session.todos);
   const changedCount = useApp((s) => Object.keys(s.changed).length);
   const runningJobs = useApp((s) => s.jobs.filter((j) => j.status === 'running').length);
+  // Nur, wenn der Server einen Browser eingerichtet hat
+  const hasBrowser = useApp((s) => !!s.config?.features.serverBrowser);
   if (!side.open) return null;
   return (
     <aside className="sidepanel" aria-label="Seitenbereich" data-tour="seitenbereich">
       <div className="sidepanel-head">
         <div className="tabs" role="tablist" aria-label="Seitenbereich">
-          {TABS.map((t) => (
+          {TABS.filter((t) => t.id !== 'browser' || hasBrowser).map((t) => (
             <button
               key={t.id}
               type="button"
@@ -54,6 +59,7 @@ export function SidePanel() {
         {side.tab === 'todos' && <Todos />}
         {side.tab === 'preview' && <Preview />}
         {side.tab === 'changes' && <Changes />}
+        {side.tab === 'browser' && hasBrowser && <BrowserView />}
       </div>
     </aside>
   );
@@ -75,16 +81,17 @@ export function Jobs() {
             <div className="job-head">
               <span className="job-title">{j.title}</span>
               <span className="job-status">{JOB_STATUS[j.status]}</span>
-              {j.status === 'running' && (
+              {j.status === 'running' && j.kind !== 'recherche' && (
                 <button type="button" className="quiet-btn" onClick={() => app.stopJob(j.id)}>
                   Abbrechen
                 </button>
               )}
             </div>
             <p className="quiet small">
-              {j.id} · {j.kind === 'python' ? 'Python' : 'Shell'} · seit {new Date(j.started).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}
+              {j.id} · {j.kind === 'python' ? 'Python' : j.kind === 'recherche' ? 'Recherche' : 'Shell'} · seit {new Date(j.started).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}
             </p>
-            {j.tail.trim() && <pre className="code job-tail">{j.tail.trim().split('\n').slice(-8).join('\n')}</pre>}
+            {j.kind === 'recherche' && <ResearchProgress job={j} />}
+            {j.kind !== 'recherche' && j.tail.trim() && <pre className="code job-tail">{j.tail.trim().split('\n').slice(-8).join('\n')}</pre>}
           </li>
         ))}
       </ul>

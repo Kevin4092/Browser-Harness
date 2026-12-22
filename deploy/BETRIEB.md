@@ -79,11 +79,13 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `permissions`, `hooks`, `planModel` | Firmenweite Berechtigungsregeln (`allow`/`ask`/`deny`), Hooks und Modell für den Planmodus |
 | `mcpServers` | `{ name, description, url, headers }`; Streamable HTTP |
 | `searxngUrl` | SearXNG-Adresse, JSON-Format muss aktiviert sein |
+| `webSearch` | `cacheMinutes` (Standard 10): gleiche Suchanfragen so lange aus dem Arbeitsspeicher beantworten. `minIntervalMs` (Standard 1500): Mindestabstand zwischen Suchen der Recherche über alle Nutzer |
+| `research` | `parallel` (1 oder 2, Standard 1): gleichzeitige Modellaufrufe je Recherche |
 | `embedding` | `{ baseUrl, apiKey, model }` für `POST {baseUrl}/embeddings` |
 | `ocr` | Adapter `openai-vision` (`baseUrl`, `apiKey`, `model`, `prompt`) oder `http` (`url`, `headers`; Anfrage `{data, mimeType}`, Antwort `{text}` oder `{pages:[{text}]}`) |
 | `libreOfficePath` | Programm für die Konvertierung (Standard `soffice`) |
 | `webFetch` | `allowlist`, `blocklist` (Domains inkl. Subdomains), `maxBytes`, `timeoutMs`, `maxRedirects` |
-| `quotas` | `tokensPerDayPerUser` (0 = unbegrenzt), `maxConcurrent`, `maxConcurrentPerUser`, `maxQueue`, `maxWaitMs` |
+| `quotas` | `tokensPerDayPerUser` (0 = unbegrenzt), `maxConcurrent`, `maxConcurrentBackground` (Standard: die Hälfte von `maxConcurrent`, mindestens 1), `maxConcurrentPerUser`, `maxQueue`, `maxWaitMs` |
 | `limits` | Größenlimits für Anfragen und Nutzerdaten |
 | `static` | `webDir`, `officeDir`, `pyodideDir`, `fontsDir` (Hausschriften) |
 | `officeEditor` | `url` (aus Sicht des Browsers), `internalUrl` (aus Sicht des Gateways), `gatewayUrl` (Gateway aus Sicht des Editors), `secret` (mind. 32 Zeichen). Ohne `url` ist der Editor aus. Siehe Abschnitt „Office-Editor (Euro-Office)“ |
@@ -240,6 +242,113 @@ Alles kommt vom eigenen Server, Google Fonts wird nicht verwendet.
 | Fehlermeldung beim Öffnen (Sicherheitstoken, Download fehlgeschlagen) | Geheimnis in Gateway und Editor verschieden: nach Änderungen `docker compose up -d`, damit beide neu erstellt werden. Sonst: Der Editor erreicht das Gateway nicht, prüfen mit `docker compose exec office curl -s http://gateway:8787/healthz` |
 | „Der Office-Editor konnte nicht speichern“ oder „nicht rechtzeitig gespeichert“ | Protokolle von `gateway` und `office` prüfen; meist Geheimnis oder Netz zwischen den beiden |
 
+## Browser neben dem Chat
+
+Ein Chromium, das auf dem Server läuft und im Seitenbereich als Reiter „Browser“ erscheint. Die Nutzer sehen das Livebild, bedienen
+es mit Maus und Tastatur und melden sich selbst an. Der Agent kann freigegebene Seiten lesen, bedienen und Text hineinschreiben
+(Wiki, Ticketsystem, Intranet, Verwaltungsmasken und andere Webanwendungen). Die Funktion ist optional; ohne Konfiguration ist sie
+nirgends zu sehen. Eine Browser-Erweiterung ist nicht nötig.
+
+### Einrichten mit Docker Compose
+
+1. In der `.env` eintragen:
+   ```
+   COMPOSE_PROFILES=browser            # mit Office-Editor: office,browser
+   BH_BROWSER=1
+   BH_BROWSER_ALLOW=wiki.firma.example,tickets.firma.example:8443,login.microsoftonline.com
+   ```
+2. Braucht eine Seite die Firmen-CA, deren Zertifikat als PEM-Datei mit Endung `.crt` nach `deploy/zertifikate/browser/` legen.
+3. `docker compose up -d --build`
+4. Prüfen: `docker compose ps browser` zeigt `healthy`, und in der Web-App gibt es im Seitenbereich den Reiter „Browser“.
+
+### Ohne Docker
+
+Das Gateway kann ein lokal installiertes Chromium selbst starten (Block in `config.json`, die Werte gehen auch als `BH_BROWSER_*`):
+
+```json
+"serverBrowser": {
+  "executable": "/usr/bin/chromium",
+  "allow": ["wiki.firma.example", "*.intern.firma.example", "tickets:8443"],
+  "publicInternet": false,
+  "maxSessions": 4,
+  "idleMinutes": 15
+}
+```
+
+Statt `executable` kann `cdpUrl` (z. B. `http://browser:9222`) auf ein Chromium in einem eigenen Container zeigen. Dann gibt
+`proxy` an, wo das Gateway den Ausgangs-Proxy öffnet und unter welcher Adresse der Browser ihn erreicht:
+`"proxy": { "host": "0.0.0.0", "port": 8788, "url": "http://gateway:8788" }`. Umgebungsvariablen: `BH_BROWSER_CDP_URL`,
+`BH_BROWSER_EXECUTABLE`, `BH_BROWSER_ALLOW`, `BH_BROWSER_PUBLIC_INTERNET`, `BH_BROWSER_MAX_SESSIONS`, `BH_BROWSER_IDLE_MINUTES`,
+`BH_BROWSER_PROXY_HOST`, `BH_BROWSER_PROXY_PORT`, `BH_BROWSER_PROXY_URL`.
+
+### Freigabeliste
+
+- Ein Eintrag ist ein Host, optional mit Port: `intern.firma.example` (nur 80 und 443), `intern:8443` (nur dieser Port),
+  `*.firma.example` (alle Unterdomains, nicht die Domain selbst), IP-Adressen ebenso. Ohne `http://` und ohne Pfad.
+- Gelistete Hosts dürfen auf private Adressen zeigen. Liste deshalb nur, was die Nutzer im Browser wirklich brauchen.
+- **Anmeldung (SSO):** Auch die Hosts des Anmeldedienstes eintragen (z. B. `login.microsoftonline.com` und die dort nachgeladenen
+  Hosts wie `*.msauth.net`, oder dein Keycloak). Fehlt einer, zeigt der Browser „nicht freigegeben“ oder die Anmeldeseite bleibt leer.
+- Viele Anwendungen laden Schriften oder Skripte von anderen Hosts. Was nicht gelistet ist, wird nicht geladen.
+- `publicInternet: true` erlaubt zusätzlich alle öffentlichen Adressen auf 80 und 443. Private Adressen bleiben gesperrt, solange sie
+  nicht gelistet sind; geprüft wird beim Verbindungsaufbau (auch gegen DNS-Rebinding). Öffnet der Agent dann eine neue Website, fragt er nach.
+- Das Gateway selbst ist aus dem Browser nie erreichbar, auch wenn es gelistet wäre.
+- Nach Änderungen: `docker compose up -d`.
+
+### Speicher
+
+Gemessen mit Chromium ohne Oberfläche und einfachen Testseiten (Proportional Set Size): rund 500 MB für den Browser mit einem Nutzer
+und einem Tab, je weiterem Tab etwa 20 bis 30 MB, je weiterem Nutzer etwa 100 MB. Große Webanwendungen brauchen deutlich mehr, oft
+mehrere hundert MB je Tab. Plane je gleichzeitigem Nutzer bis zu 1 GB und miss mit deinen Anwendungen nach. Grenzen:
+`maxSessions` (Standard 4), höchstens 8 Tabs je Nutzer, `idleMinutes` (Standard 15), `mem_limit` in `docker-compose.yml` (4 GB).
+
+### Sicherheit
+
+- **Ausgang:** Der Container hängt nur an einem Netz ohne Internet (`internal: true`). Der einzige Weg hinaus ist der Proxy des
+  Gateways, und dort gilt die Freigabeliste. Diese Trennung nicht aufheben.
+- **Debug-Schnittstelle:** Wer Port 9222 erreicht, steuert alle Sitzungen. Nie veröffentlichen und keine weiteren Dienste in das Netz
+  `browser` hängen.
+- **Sandbox:** Die Chromium-Sandbox bleibt an. Sie braucht Benutzer-Namensräume, die das Standard-Seccomp-Profil
+  von Docker sperrt. Deshalb nutzt der Container ein eigenes Profil (`deploy/browser/seccomp.json`): Es erlaubt sie und sperrt andere
+  gefährliche Systemaufrufe (Einhängen, Kernelmodule, `bpf`, `io_uring`, `ptrace` u. a.). Anders als Dockers Standardprofil ist es
+  eine Sperrliste, neue Systemaufrufe künftiger Kernel sind also erlaubt, bis sie dort stehen. Manche Systeme sperren die nötigen
+  Benutzer-Namensräume zusätzlich (AppArmor, z. B. Ubuntu ab 23.10: `kernel.apparmor_restrict_unprivileged_userns`); dann startet
+  Chromium nicht (`docker compose logs browser`). `--no-sandbox` ist keine Abhilfe.
+- **Image:** Basis ist Alpine, weil dessen neuester Zweig ein aktuelles Chromium liefert. Das fertige Image enthält nur, was
+  Chromium ohne Bildschirm lädt (rund 140 Pakete, 500 MB), ohne Paketmanager und Grafiktreiber. Die Paketliste liegt für
+  Schwachstellen-Scanner unter `/lib/apk/db/installed`. WebGL (3D-Grafik) geht darin nicht.
+- **Aktuell halten:** Das ist hier der wichtigste Schutz, denn Chromium bekommt fast wöchentlich Sicherheitsupdates. Baue das Image
+  mindestens wöchentlich neu, am besten automatisch: `docker compose --profile browser build --pull --no-cache browser`, danach
+  `docker compose --profile browser up -d browser`. Hebe bei jedem neuen Alpine-Zweig die Version in `deploy/browser/Dockerfile` an;
+  ältere Zweige bekommen neue Chromium-Versionen nicht zuverlässig.
+- **Zertifikate:** Zertifikatsfehler lassen sich nicht übergehen: Auf Fehler- und Warnseiten von Chromium nimmt das Gateway
+  weder vom Agenten noch vom Nutzer Klicks und Tasten an. Interne Seiten mit eigener CA funktionieren über
+  `deploy/zertifikate/browser/*.crt`; das Skript `start.sh` übernimmt sie beim Start. Ohne Docker gehört die CA in den
+  Zertifikatsspeicher des Benutzers, unter dem das Gateway läuft (`certutil -d sql:$HOME/.pki/nssdb`).
+- **Sitzungen:** Jeder Nutzer hat einen eigenen Browser-Kontext. Cookies liegen nur im Arbeitsspeicher und werden beim Beenden, bei
+  Leerlauf, beim Abmelden und beim Neustart gelöscht.
+- **Agent:** Seiteninhalte gelten als Daten, nicht als Anweisungen. Je Tab lässt sich die Freigabe für den Agenten abschalten.
+  Solange ein Passwort- oder Einmalcode-Feld zu sehen ist, ist der Tab für ihn gesperrt; Werte solcher Felder und von
+  Feldern für Kreditkarten, PIN und API-Schlüssel liest und schreibt er nie. Absenden, Speichern, Veröffentlichen, Löschen, Senden,
+  Kaufen und Bestätigen fragen jedes Mal nach, auch im automatischen Modus, ebenso Schalter und Knöpfe, deren Beschriftung nach einer
+  Wirkung klingt (deutsche Verben außer einer Liste harmloser wie „Öffnen“ oder „Bearbeiten“) oder nur aus einem Symbol besteht; ohne Nutzer (geplante Aufgaben, Unteragenten) wird abgelehnt. Diese Einstufung richtet
+  sich nach Beschriftung, Art des Elements und Adresse. Sie ist eine Vorsichtsmaßnahme, keine Garantie: Eine Seite, die schon beim
+  Tippen speichert oder einen harmlos beschrifteten Knopf (auch „Weiter“) oder ein Kästchen mit sofortiger Wirkung hat, erkennt sie nicht. Für heikle Anwendungen nur lesen lassen
+  oder die Freigabe abschalten.
+- **Protokolle:** keine Adressen, Inhalte oder Eingaben; nur das übliche Zugriffsprotokoll und Zähler.
+- **Keine Tarnung:** Der Browser gibt sich als Chromium ohne Oberfläche zu erkennen und umgeht keine Captchas. Manche öffentliche
+  Seiten weisen ihn deshalb ab.
+- Damit niemand über Python im Browser an diesen Regeln vorbeikommt, hat Python in der Web-App keinen Netzzugriff.
+
+### Grenzen
+
+- Herunterladen und Hochladen von Dateien geht noch nicht.
+- Ton, Video mit Kopierschutz, Kamera, Sicherheitsschlüssel (WebAuthn) und Client-Zertifikate funktionieren nicht.
+- Geschlossene Shadow-Roots und Inhalte fremder eingebetteter Seiten liest der Agent nicht. Auf Zeichenflächen (z. B. manche
+  Tabellen- oder Zeichenprogramme) sieht er keinen Text.
+- Die Übertragung schickt Einzelbilder (JPEG). Über langsame Leitungen wirkt die Bedienung träge.
+- Läuft vor dem Gateway ein weiterer Proxy, darf er den Bildstrom (`/api/browser/session/…/stream`) nicht puffern.
+- Mehrere Gateway-Instanzen teilen sich keine Sitzungen; ein Nutzer muss immer dieselbe erreichen.
+
 ## 4. Anmeldung (OIDC und OAuth 2.0)
 
 Das Gateway nutzt den Authorization-Code-Flow mit PKCE (S256) und prüft das ID-Token gegen die Schlüssel des Anbieters. Die Sitzung
@@ -371,8 +480,17 @@ Eine Agent-Aufgabe besteht aus vielen Modellaufrufen (20 bis 100) mit jeweils gr
 Typisch sind 50.000 bis 500.000 Eingabe-Token je Aufgabe.
 
 - **Gleichzeitigkeit begrenzen:** `quotas.maxConcurrent` auf die Zahl der Anfragen setzen, die der GPU-Server wirklich parallel schafft
-  (bei vLLM entspricht das grob `--max-num-seqs`). Überzählige Anfragen warten; die Web-App zeigt die Position an. Interaktive Anfragen
-  (Hauptagent) werden vor Hintergrundanfragen (Unteragenten) bedient.
+  (bei vLLM entspricht das grob `--max-num-seqs`, bei anderen Servern die Zahl der Plätze, oft nur 4 bis 8). Ist der Wert höher als die
+  echte Platzzahl, staut sich die Arbeit im Modellserver, wo weder Vorrang noch die Hintergrundgrenze wirken. Überzählige Anfragen
+  warten; die Web-App zeigt die Position an. Interaktive Anfragen (Hauptagent) werden vor Hintergrundanfragen (Unteragenten, Stapel,
+  Recherche) bedient.
+- **Plätze für den Chat frei halten:** `quotas.maxConcurrentBackground` begrenzt, wie viele Plätze Hintergrundanfragen aller Nutzer
+  zusammen belegen (Standard: die Hälfte von `maxConcurrent`, abgerundet, mindestens 1). Der Rest bleibt für den Chat. Bei
+  `maxConcurrent: 1` teilen sich beide den einen Platz; ein wartender Chat kommt als Nächstes dran. Aktuell laufende
+  Hintergrundanfragen zeigt die Metrik `bh_chat_active_background`.
+  Ein freier Platz heißt nicht, dass der Modellserver sofort antwortet: In einem Test mit einem einzelnen Rechner stieg die Zeit bis zum
+  ersten Zeichen im Chat von 0,1 auf im Mittel 6 Sekunden, während zwei Rechercheanfragen liefen, und auf 14 Sekunden, als noch
+  Unteragenten dazukamen. Bei nur einem Modellserver deshalb mit `maxConcurrentBackground: 1` anfangen und nachmessen.
 - **Je Nutzer begrenzen:** `quotas.maxConcurrentPerUser` (Standard 4), damit einzelne Nutzer mit vielen Unteragenten nicht alles belegen.
 - **Tageskontingent:** `quotas.tokensPerDayPerUser` (Eingabe plus Ausgabe). Bei Überschreitung antwortet das Gateway mit 403 und einer
   verständlichen Meldung. Dienst-Tokens sind ausgenommen. Nutzer sehen ihren eigenen Stand von heute in der Web-App
@@ -384,6 +502,34 @@ Typisch sind 50.000 bis 500.000 Eingabe-Token je Aufgabe.
   Wartezeit (`bh_chat_queue_wait_seconds`), wartende Anfragen (`bh_chat_waiting`), Fehlerquote.
 - **Prometheus:** `GET /metrics` mit einem Dienst-Token der Rolle `metrics` (`Authorization: Bearer …`). Die Metriken enthalten keine
   Nutzerkennungen.
+
+### Tiefe Recherche
+
+`/recherche <Frage>` (oder „recherchiere gründlich …“) läuft nach einem festen Ablauf ohne Unteragenten: Plan, Suchrunden, je Quelle
+ein kurzer Aufruf, Bericht, Belegprüfung. Alle Aufrufe haben niedrige Priorität, ohne Denkmodus, mit kleinem Kontext (meist unter
+4.000 Token Eingabe) und, falls `smallModel` gesetzt ist, für Auswertung und Belegprüfung mit dem kleinen Modell.
+
+| Gründlichkeit | höchstens Modellaufrufe | höchstens Suchrunden | Suchanfragen je Runde | Quellen je Runde |
+|---|---|---|---|---|
+| kurz | 12 | 2 | 3 | 5 |
+| normal (Standard) | 30 | 3 | 4 | 6 |
+| gründlich | 60 | 5 | 5 | 8 |
+
+- **Modellplätze:** Jede laufende Recherche belegt `research.parallel` Plätze (Standard 1, höchstens 2). Mehrere Recherchen
+  verschiedener Nutzer teilen sich `maxConcurrentBackground` und warten sonst. Je Tab läuft höchstens eine.
+- **Dauer:** hängt vom Modell ab. In Tests mit einem lokalen Qwen-Modell brauchte „kurz“ unter einer Minute, „normal“ eine bis gut
+  zwei Minuten. Bei ausgelasteten Plätzen entsprechend länger.
+- **Suchdienste:** Öffentliche Suchmaschinen sperren SearXNG bei zu vielen Anfragen. Gleiche Anfragen kommen aus dem
+  Zwischenspeicher, Recherche-Suchen halten `webSearch.minIntervalMs` Abstand. Ausgefallene Dienste stehen am Ende des Berichts.
+  Fallen viele aus, sinkt die Qualität der Treffer spürbar.
+- **Stand und Fortsetzen:** Der Zwischenstand liegt im freigegebenen Ordner unter `.harness/recherche/` (enthält Frage, Plan,
+  Quellen und Zitate, auch aus internen Unterlagen). Ohne Ordner nur im Arbeitsspeicher des Tabs. `/recherche weiter` setzt fort. Die
+  Recherche läuft nur, solange der Tab offen ist.
+- **Vertraulichkeit:** Suchanfragen fürs Web entstehen nur aus Frage, bestätigtem Plan und Funden aus dem Web, nie aus Inhalten von
+  Dateien, Wissen oder Browser. Geladen werden nur Suchtreffer und Adressen, die der Nutzer selbst genannt hat. Die Regeln für
+  `WebSearch`, `WebFetch`, `Read`, `Knowledge*` und `BrowserRead` gelten auch hier. Frage und Teilfragen selbst können ins Web
+  gehen: Der Nutzer sieht die Suchanfragen vor dem Start. Das Gateway protokolliert weder Fragen noch Suchanfragen noch Inhalte.
+- **Geplante Aufgaben:** Eine Aufgabe `/recherche …` läuft ohne Rückfrage nur, wenn die Berechtigungen die Websuche ohnehin erlauben.
 
 Eine einzelne Gateway-Instanz genügt für einige hundert Nutzer, weil sie Anfragen nur durchreicht. Die Warteschlange liegt im Arbeitsspeicher;
 für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (derzeit nicht vorgesehen).
@@ -401,6 +547,9 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
   Wert von heute an den Nutzer selbst (`GET /api/me/usage`), nie an Dritte und nie als Verlauf.
 - Ist der Office-Editor eingeschaltet, laufen geöffnete Dokumente vorübergehend über Gateway und Editor (siehe Abschnitt
   „Office-Editor (Euro-Office)“).
+- Ist der Browser neben dem Chat eingeschaltet, laufen Bild und Eingaben über das Gateway. Es speichert weder Bilder noch Adressen
+  noch Eingaben; Cookies liegen nur im Arbeitsspeicher des Browsers. Was der Agent dort liest, geht an den Modellserver (siehe
+  Abschnitt „Browser neben dem Chat“).
 - Angehängte Dateien liest der Browser selbst. Ihr Text steht in der Sitzung im Browser und geht mit der Nachricht an den Modellserver
   (Bilder ohne Bildmodell an die eingerichtete Texterkennung).
 - Weitergegebene Sitzungen laufen nicht über das Gateway, und es gibt keine Freigabelinks: Der Nutzer lädt eine Datei im Klartext herunter

@@ -17,6 +17,8 @@ import {
   type PermissionMode,
   type PermissionRequest,
   type PlanApproval,
+  type ResearchPlanDecision,
+  type ResearchPlanRequest,
   type Question,
   skillInvocationPrompt,
 } from '@bh/agent-core';
@@ -24,6 +26,8 @@ import type { FileStat } from '@bh/fs';
 import { type AssistantDef, type Announcement, type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type OwnUsage, type SkillInfo } from '@bh/model-client';
 import { type OfficeDocState, OfficeEditors } from './office-editors';
 import { type OfficeContext, officeContextBlock } from './features/office-context';
+import { browserContextBlock } from './features/browser-context';
+import { type BrowserViewState, EMPTY_BROWSER, ServerBrowserView } from './server-browser';
 import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
@@ -43,12 +47,13 @@ export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help
 /** Dateien, die der Seitenbereich wie im Originalprogramm zeigt */
 export const isLiveDocument = (path: string): boolean => /\.(docx|docm|xlsx|xlsm|pptx|pptm)$/i.test(path);
 
-export type SideTab = 'todos' | 'preview' | 'changes';
+export type SideTab = 'todos' | 'preview' | 'changes' | 'browser';
 
 export type PendingRequest =
   | { id: string; type: 'permission'; req: PermissionRequest; resolve(d: PermissionDecision): void }
   | { id: string; type: 'ask'; questions: Question[]; resolve(a: string[][]): void }
-  | { id: string; type: 'plan'; plan: string; resolve(a: PlanApproval): void };
+  | { id: string; type: 'plan'; plan: string; resolve(a: PlanApproval): void }
+  | { id: string; type: 'research'; req: ResearchPlanRequest; resolve(d: ResearchPlanDecision): void };
 
 export type Dialog =
   | { type: 'rewind-list' }
@@ -108,6 +113,8 @@ export interface AppState {
   /** Dokumente im Seitenbereich schmal statt breit zeigen */
   sideNarrow: boolean;
   previewPath: string | null;
+  /** Browser auf dem Server neben dem Chat */
+  browser: BrowserViewState;
   /** Im Office-Editor offene Dokumente */
   office: Record<string, OfficeDocState>;
   /** Vom Nutzer weggeklickter Zusammenhang (Dokument und Auswahl) */
@@ -222,6 +229,7 @@ export class AppController {
       side: { open: true, tab: 'todos' },
       sideNarrow: false,
       office: {},
+      browser: EMPTY_BROWSER,
       officeContextOff: null,
       previewPath: null,
       filesVersion: 0,
@@ -341,6 +349,7 @@ export class AppController {
       requestPermission: (req, ctx) => this.enqueue<PermissionDecision>((resolve, id) => ({ id, type: 'permission', req, resolve }), ctx.signal),
       askUser: (a, ctx) => this.enqueue<string[][]>((resolve, id) => ({ id, type: 'ask', questions: a.questions, resolve }), ctx.signal),
       approvePlan: (a, ctx) => this.enqueue<PlanApproval>((resolve, id) => ({ id, type: 'plan', plan: a.plan, resolve }), ctx.signal),
+      approveResearch: (req, ctx) => this.enqueue<ResearchPlanDecision>((resolve, id) => ({ id, type: 'research', req, resolve }), ctx.signal),
       officeFlush: (a) => this.officeEditors.flush(a.close),
       officeRun: (a) => this.officeEditors.run(a.path, a.code, a.open && this.state.settings.liveView),
     });
@@ -381,7 +390,7 @@ export class AppController {
       signal.addEventListener('abort', onAbort, { once: true });
       const req = make(done, id);
       this.set((s) => ({ pending: [...s.pending, req] }));
-      this.notify(req.type === 'permission' ? 'Rückfrage: Darf ich weitermachen?' : req.type === 'plan' ? 'Ein Plan wartet auf deine Freigabe' : 'Ich habe eine Frage an dich');
+      this.notify(req.type === 'permission' ? 'Rückfrage: Darf ich weitermachen?' : req.type === 'plan' || req.type === 'research' ? 'Ein Plan wartet auf deine Freigabe' : 'Ich habe eine Frage an dich');
     });
   }
 
@@ -415,10 +424,12 @@ export class AppController {
         const { session, live } = reduceAgentEvent(this.state.session, this.state.live, ev);
         this.set({ session, live });
         this.followDocument(ev);
+        if (this.state.config?.features.serverBrowser) this.followBrowser(ev);
         if (ev.type === 'error') this.notice(`Es ist ein Fehler aufgetreten: ${ev.message}`, 'error');
         if (ev.type === 'message' && ev.message.steered) this.set((s) => ({ steering: s.steering.slice(1) }));
         if (ev.type === 'jobs') {
           const started = ev.jobs.some((j) => j.status === 'running' && !this.state.jobs.some((o) => o.id === j.id));
+          if (ev.jobs.some((j) => j.kind === 'recherche' && j.status === 'done' && this.state.jobs.some((o) => o.id === j.id && o.status === 'running'))) this.notify('Die Recherche ist fertig');
           this.set({ jobs: ev.jobs });
           if (started) this.set({ side: { open: true, tab: 'todos' } });
         }
@@ -537,7 +548,7 @@ export class AppController {
   setSide(patch: Partial<AppState['side']>): void {
     const side = { ...this.state.side, ...patch };
     // Wer den Bereich während der Arbeit schließt oder umschaltet, will ihn in diesem Zug nicht wieder aufspringen sehen
-    if (this.state.live.running && (patch.open === false || (patch.tab && patch.tab !== 'preview'))) this.liveMuted = true;
+    if (this.state.live.running && (patch.open === false || (patch.tab && patch.tab !== 'preview' && patch.tab !== 'browser'))) this.liveMuted = true;
     this.set({ side });
     if (patch.open !== undefined && patch.open !== this.state.settings.sidePanelOpen) void this.updateSettings({ sidePanelOpen: patch.open });
   }
@@ -562,6 +573,31 @@ export class AppController {
   /** Befehl vor die Eingabe setzen; der Entwurf wird zu seinem Argument */
   insertCommandIntoComposer(name: string): void {
     this.set({ composerInsert: { text: name, nonce: Date.now() + Math.random(), command: true } });
+  }
+
+  // ───────────────────────── Browser auf dem Server ─────────────────────────
+
+  readonly serverBrowser: ServerBrowserView = new ServerBrowserView({
+    client: {
+      browserSession: () => this.gateway.browserSession(),
+      browserOpenSession: (w, h) => this.gateway.browserOpenSession(w, h),
+      browserEndSession: (id) => this.gateway.browserEndSession(id),
+      browserStream: (id, signal) => this.gateway.browserStream(id, signal),
+      browserInput: (id, events) => this.gateway.browserInput(id, events),
+    },
+    changed: (browser) => this.set({ browser }),
+  });
+
+  /** Live mitlaufen: den Reiter zeigen, wenn der Agent im Browser arbeitet */
+  private followBrowser(e: AgentEvent): void {
+    if (e.type !== 'tool_start' && e.type !== 'tool_end') return;
+    const name = e.type === 'tool_start' ? e.call.name : this.state.session.tools[e.id]?.call?.name;
+    if (!name?.startsWith('Browser')) return;
+    void this.serverBrowser.refresh();
+    // Beim Lesen nicht dazwischenfahren, wenn der Nutzer gerade etwas anderes ansieht
+    if (name === 'BrowserRead' || this.liveMuted || !this.state.settings.liveView) return;
+    if (this.state.view !== 'work' || !matchMedia('(min-width: 981px)').matches) return;
+    if (!this.state.side.open || this.state.side.tab !== 'browser') this.set({ side: { open: true, tab: 'browser' } });
   }
 
   // ───────────────────────── Office-Editor ─────────────────────────
@@ -1133,7 +1169,7 @@ export class AppController {
       }
       return;
     }
-    const withContext = formatAttachments(await this.attachResources(trimmed), attachments) + officeContextBlock(this.officeContext());
+    const withContext = formatAttachments(await this.attachResources(trimmed), attachments) + officeContextBlock(this.officeContext()) + browserContextBlock(this.state.side.open && this.state.side.tab === 'browser' && this.state.view === 'work' ? this.state.browser : null);
     const display = withContext !== trimmed ? trimmed : undefined;
     const input: string | ContentPart[] = images.length
       ? [{ type: 'text', text: withContext || 'Siehe Bild.' }, ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))]
@@ -1336,7 +1372,7 @@ export class AppController {
       this.scheduledTitle = { sessionId: snap.state.id, name: t.name };
       this.notice(caughtUp ? `Geplante Aufgabe „${t.name}“, nachgeholt (Termin war ${new Date(t.nextRun).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}).` : `Geplante Aufgabe „${t.name}“.`, 'info');
       this.set((st) => ({ live: { ...st.live, running: true, status: null } }));
-      void this.call('send', { input: t.prompt }).catch((e) => {
+      void this.call('send', { input: t.prompt, unattended: !item.manual }).catch((e) => {
         this.set({ live: { ...IDLE } });
         this.notice((e as Error).message, 'error');
       });
@@ -1447,6 +1483,10 @@ export class AppController {
 
   stopJob(id: string): void {
     void this.call('jobStop', { id });
+  }
+
+  finishJob(id: string): void {
+    void this.call('jobFinish', { id });
   }
 
   removeFromOutbox(i: number): void {
@@ -1640,6 +1680,14 @@ export class AppController {
         }
         await this.fork();
         return;
+      case 'recherche':
+        if (!cmd.args) {
+          this.notice('Schreib deine Frage dahinter, z. B. `/recherche Welche Fristen gelten für die E-Rechnung?`. Kürzer oder länger geht mit `/recherche kurz: …` bzw. `gründlich: …`, eine abgebrochene Recherche setzt `/recherche weiter` fort.', 'info', true);
+          this.insertIntoComposer('/recherche ');
+          return;
+        }
+        await this.runAgentTask(() => this.call('research', { args: cmd.args }));
+        return;
       case 'prüfen':
         await this.runAgentTask(() => this.call('review', {}));
         return;
@@ -1767,6 +1815,7 @@ export class AppController {
   }
 
   logout(): void {
+    this.serverBrowser.hide();
     location.href = this.gateway.logoutUrl();
   }
 }

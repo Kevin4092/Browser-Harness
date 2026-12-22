@@ -1,5 +1,6 @@
 # Browser Harness: Gateway + SearXNG + Caddy (TLS).  Start:  cd deploy && cp .env.example .env && docker compose up -d --build
 # Der Office-Editor (Dienst "office") läuft nur mit COMPOSE_PROFILES=office in der .env, siehe BETRIEB.md.
+# Der Browser neben dem Chat (Dienst "browser") läuft nur mit COMPOSE_PROFILES=browser und BH_BROWSER=1.
 # Das Sprachmodell (vLLM) läuft in der Regel auf einem eigenen GPU-Server; ein Beispiel steht unten auskommentiert.
 
 name: browser-harness
@@ -21,6 +22,11 @@ services:
       BH_OFFICE_INTERNAL_URL: "http://office"
       BH_OFFICE_GATEWAY_URL: "http://gateway:8787"
       BH_OFFICE_JWT_SECRET: "${BH_OFFICE_JWT_SECRET:-}"
+      # Browser neben dem Chat: Ohne BH_BROWSER bleibt die Adresse leer und die Funktion ist aus.
+      BH_BROWSER_CDP_URL: "${BH_BROWSER:+http://browser:9222}"
+      BH_BROWSER_PROXY_HOST: "0.0.0.0"
+      BH_BROWSER_PROXY_PORT: "8788"
+      BH_BROWSER_PROXY_URL: "http://gateway:8788"
     volumes:
       - ./config/gateway-config.json:/config/config.json:ro
       - ./config/anweisungen:/config/anweisungen:ro   # optional: Firmen-/Abteilungsanweisungen als Dateien
@@ -28,7 +34,7 @@ services:
       - ./schriften:/usr/local/share/fonts/firma:ro   # Hausschriften für Vorschau und PDF-Umwandlung
     depends_on:
       - searxng
-    networks: [intern, office]
+    networks: [intern, office, browser]
     # Kein veröffentlichter Port: Erreichbar nur über Caddy.
 
   searxng:
@@ -66,6 +72,30 @@ services:
       retries: 3
     networks: [office]
     # Kein veröffentlichter Port: Erreichbar nur über Caddy (eigener Port, siehe Caddyfile).
+
+  # Chromium für den Browser neben dem Chat, nur mit dem Profil "browser"
+  browser:
+    build:
+      context: ./browser
+    profiles: [browser]
+    restart: unless-stopped
+    volumes:
+      - ./zertifikate/browser:/zertifikate:ro   # Zertifikate der Firmen-CA (*.crt)
+      - ./schriften:/usr/share/fonts/firma:ro
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    shm_size: 1g
+    mem_limit: 4g
+    pids_limit: 2000
+    # Chromium trennt Seiten mit seiner eigenen Sandbox und braucht dafür Benutzer-Namensräume, die das
+    # Standard-Seccomp-Profil von Docker sperrt. Das eigene Profil erlaubt sie und sperrt andere gefährliche
+    # Systemaufrufe. Die Sandbox bleibt an (nie --no-sandbox verwenden).
+    security_opt:
+      - seccomp:./browser/seccomp.json
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    networks: [browser]
+    # Kein veröffentlichter Port: Die Debug-Schnittstelle erreicht nur das Gateway.
 
   caddy:
     image: caddy:2
@@ -149,6 +179,9 @@ networks:
   intern:
   # Netz für den Office-Editor ohne Zugang nach außen: Er erreicht nur Gateway und Caddy.
   office:
+    internal: true
+  # Netz für den Browser ohne Zugang nach außen: Der einzige Weg hinaus ist der Proxy des Gateways.
+  browser:
     internal: true
 
 volumes:

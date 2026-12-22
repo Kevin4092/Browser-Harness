@@ -127,10 +127,26 @@ export function describeTool(entry: ToolEntry): ToolDescription {
       const verb = a === 'save' ? 'Merkt sich' : a === 'delete' ? 'Vergisst' : a === 'view' ? 'Liest im Gedächtnis' : 'Sieht ins Gedächtnis';
       return { icon: 'memory', verb, object: str(i.name) || undefined };
     }
+    case 'Research':
+      return i.resume ? { icon: 'search', verb: 'Setzt die Recherche fort', object: str(i.question) } : { icon: 'search', verb: 'Recherchiert gründlich:', object: str(i.question) };
     case 'WebSearch':
       return { icon: 'web', verb: 'Sucht im Web nach', object: str(i.query) };
     case 'WebFetch':
       return { icon: 'fetch', verb: 'Ruft die Seite', object: str(i.url).replace(/^https?:\/\//, '').slice(0, 80), suffix: 'ab' };
+    case 'BrowserOpen':
+      return { icon: 'web', verb: 'Öffnet im Browser', object: str(i.url).replace(/^https?:\/\//, '').slice(0, 80) };
+    case 'BrowserRead':
+      return { icon: 'fetch', verb: 'Liest die Seite im Browser', suffix: [i.tab && `Tab ${str(i.tab)}`, i.search && `nach „${str(i.search)}“`].filter(Boolean).join(' ') || undefined };
+    case 'BrowserAct': {
+      const verbs: Record<string, string> = { click: 'Klickt im Browser', type: 'Tippt im Browser', select: 'Wählt im Browser aus', key: 'Drückt im Browser eine Taste', scroll: 'Scrollt im Browser', wait: 'Wartet im Browser' };
+      const verb = verbs[str(i.action)] ?? 'Bedient den Browser';
+      if (i.action !== 'click') return { icon: 'web', verb, object: str(i.text).slice(0, 60) || undefined };
+      // Die Kennung sagt dem Nutzer nichts; die Beschriftung steht erst im Ergebnis
+      const label = /^Geklickt: .*?„(.+)“\.$/m.exec(str(r?.content))?.[1];
+      return { icon: 'web', verb: label ? 'Klickt im Browser auf' : verb, object: label };
+    }
+    case 'BrowserWrite':
+      return { icon: 'edit', verb: 'Schreibt in die Seite im Browser' };
     case 'KnowledgeSearch':
       return { icon: 'knowledge', verb: 'Durchsucht das Wissen nach', object: str(i.query) };
     case 'KnowledgeRead':

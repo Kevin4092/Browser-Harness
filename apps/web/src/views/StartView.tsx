@@ -1,4 +1,4 @@
-import { Camera, ClipboardText, Envelope, EyeSlash, FilePdf, FolderOpen, MagnifyingGlass, Table, X } from '@phosphor-icons/react';
+import { Binoculars, Camera, ClipboardText, Envelope, EyeSlash, FilePdf, FolderOpen, MagnifyingGlass, Table, X } from '@phosphor-icons/react';
 import { AssistantIcon } from '../ui/assistant-icons';
 import { relativeTime } from '../agent/stores/folders';
 import { app } from '../state/app';
@@ -22,12 +22,25 @@ async function runExample(text: string) {
   app.insertIntoComposer(text);
 }
 
+const RESEARCH_EXAMPLE = {
+  label: 'Recherchiere gründlich, mit Quellen: Welche Regeln gelten für die E-Rechnung?',
+  text: '/recherche Welche Regeln und Übergangsfristen gelten in Deutschland für die E-Rechnung zwischen Unternehmen?',
+};
+
+/** Braucht keinen Ordner */
+function runResearchExample() {
+  if (!app.state.folders.length) app.chatWithoutFolder();
+  else app.go('work');
+  app.insertIntoComposer(RESEARCH_EXAMPLE.text);
+}
+
 export function StartView() {
   const fsSupported = useApp((s) => s.fsSupported);
   const recent = useApp((s) => s.recent);
   const sessions = useApp((s) => s.sessions);
   const assistants = useApp((s) => s.assistants);
   const user = useApp((s) => s.user);
+  const canSearch = useApp((s) => !!s.config?.features.webSearch);
   const isAdmin = useApp((s) => !!s.user?.roles.includes('admin'));
   const firstName = user?.name.split(' ')[0];
 
@@ -163,6 +176,14 @@ export function StartView() {
             Zum Beispiel
           </h2>
           <ul className="examples">
+            {canSearch && (
+              <li>
+                <button type="button" className="example" onClick={() => runResearchExample()}>
+                  <Binoculars size={24} aria-hidden className="example-icon" />
+                  <span>{RESEARCH_EXAMPLE.label}</span>
+                </button>
+              </li>
+            )}
             {EXAMPLES.map(({ icon: Icon, text }) => (
               <li key={text}>
                 <button type="button" className="example" onClick={() => void runExample(text)}>

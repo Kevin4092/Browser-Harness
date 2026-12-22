@@ -1,7 +1,8 @@
 /**
  * Prioritäts-Warteschlange mit Obergrenzen: gesamt gleichzeitig und je Nutzer.
- * Interaktive Anfragen (Hauptagent) werden vor Hintergrundanfragen (Unteragenten) bedient,
+ * Interaktive Anfragen (Hauptagent) werden vor Hintergrundanfragen (Unteragenten, Recherche) bedient,
  * innerhalb einer Priorität gilt first-come-first-served.
+ * Hintergrundanfragen aller Nutzer zusammen belegen höchstens maxBackground Plätze, der Rest bleibt für den Chat.
  */
 export type Priority = 'interactive' | 'background';
 
@@ -41,10 +42,13 @@ export interface LimiterOptions {
   maxPerUser: number;
   maxQueue: number;
   maxWaitMs: number;
+  /** Plätze, die Hintergrundanfragen zusammen belegen dürfen (ohne Angabe: keine eigene Grenze) */
+  maxBackground?: number;
 }
 
 export class PriorityLimiter {
   private active = 0;
+  private background = 0;
   private perUser = new Map<string, number>();
   private waiters: Waiter[] = [];
   private seq = 0;
@@ -55,12 +59,19 @@ export class PriorityLimiter {
     return { active: this.active, waiting: this.waiters.length };
   }
 
-  private canRun(userId: string): boolean {
+  /** Davon Hintergrundanfragen (Unteragenten, Stapel, Recherche) */
+  backgroundActive(): number {
+    return this.background;
+  }
+
+  private canRun(userId: string, priority: Priority): boolean {
+    if (priority === 'background' && this.background >= (this.opts.maxBackground ?? this.opts.max)) return false;
     return this.active < this.opts.max && (this.perUser.get(userId) ?? 0) < this.opts.maxPerUser;
   }
 
-  private take(userId: string, waitedMs: number): Lease {
+  private take(userId: string, priority: Priority, waitedMs: number): Lease {
     this.active++;
+    if (priority === 'background') this.background++;
     this.perUser.set(userId, (this.perUser.get(userId) ?? 0) + 1);
     let done = false;
     return {
@@ -69,6 +80,7 @@ export class PriorityLimiter {
         if (done) return;
         done = true;
         this.active--;
+        if (priority === 'background') this.background--;
         const n = (this.perUser.get(userId) ?? 1) - 1;
         if (n <= 0) this.perUser.delete(userId);
         else this.perUser.set(userId, n);
@@ -78,9 +90,9 @@ export class PriorityLimiter {
   }
 
   /** Sofort einen Platz nehmen, falls frei; sonst null. */
-  tryAcquire(userId: string): Lease | null {
+  tryAcquire(userId: string, priority: Priority = 'interactive'): Lease | null {
     // dispatch() stellt sicher, dass kein wartender Eintrag lauffähig ist, solange Platz frei wäre.
-    return this.canRun(userId) ? this.take(userId, 0) : null;
+    return this.canRun(userId, priority) ? this.take(userId, priority, 0) : null;
   }
 
   /** Wartet auf einen Platz. onPosition wird sofort und bei jeder Änderung aufgerufen (1 = als Nächstes). */
@@ -102,7 +114,7 @@ export class PriorityLimiter {
         onPosition: o.onPosition,
         start: () => {
           cleanup();
-          resolve(this.take(userId, Date.now() - waiter.enqueuedAt));
+          resolve(this.take(userId, priority, Date.now() - waiter.enqueuedAt));
         },
         fail: (e) => {
           cleanup();
@@ -154,7 +166,7 @@ export class PriorityLimiter {
       started = false;
       for (let i = 0; i < this.waiters.length; i++) {
         const w = this.waiters[i]!;
-        if (this.canRun(w.userId)) {
+        if (this.canRun(w.userId, w.priority)) {
           this.waiters.splice(i, 1);
           w.start();
           started = true;

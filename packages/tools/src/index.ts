@@ -3,6 +3,8 @@ import { OfficeScriptTool } from './office-live.js';
 import { CreateDocumentTool, OfficeEditTool, PdfFormFieldsTool, PdfFormFillTool } from './documents.js';
 import { UnpackTool, ZipTool } from './archive.js';
 import { BatchTool } from './batch.js';
+import { ResearchTool } from './research/tool.js';
+import { BROWSER_TOOLS } from './browser.js';
 import { CalendarTool } from './calendar.js';
 import { CompareTool } from './compare.js';
 import { CopyTool, DeleteTool, EditTool, GlobTool, GrepTool, ListTool, MkdirTool, MoveTool, MultiEditTool, ReadTool, WriteTool } from './files.js';
@@ -30,6 +32,8 @@ export * from './mcp.js';
 export * from './notebook.js';
 export * from './image.js';
 export * from './batch.js';
+export * from './research/index.js';
+export * from './browser.js';
 export * from './calendar.js';
 export * from './compare.js';
 export * from './invoices.js';
@@ -48,6 +52,8 @@ export interface ToolFeatures {
   skills?: boolean;
   /** Bildgenerierung (Gateway meldet features.images) */
   images?: boolean;
+  /** Browser auf dem Server (Gateway meldet features.serverBrowser) */
+  serverBrowser?: boolean;
 }
 
 /**
@@ -91,6 +97,7 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
     AskTool,
     TaskTool,
     BatchTool,
+    ResearchTool,
     ExitPlanModeTool,
     ToolSearchTool,
   ];
@@ -101,5 +108,6 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
   if (f.semanticSearch) tools.push(SemanticSearchTool);
   if (f.knowledge) tools.push(KnowledgeSearchTool, KnowledgeReadTool, KnowledgeSaveTool);
   if (features.images) tools.push(GenerateImageTool);
+  if (features.serverBrowser) tools.push(...BROWSER_TOOLS);
   return tools;
 }

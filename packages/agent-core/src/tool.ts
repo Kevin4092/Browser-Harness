@@ -2,7 +2,7 @@ import type { FileSystem } from '@bh/fs';
 import type { ContentPart, JsonSchema, ModelProfile, ToolSpec } from '@bh/model-client';
 import type { Services } from './services.js';
 import type { Workspace } from './workspace.js';
-import type { PermissionMode } from './permissions.js';
+import type { PermissionCheck, PermissionMode } from './permissions.js';
 import type { AgentEvent, HostCallbacks, TodoItem } from './events.js';
 
 /** lesend: ohne Rückfrage · schreibend: ändert Dateien · zerstörend: löscht/überschreibt unwiederbringlich · meta: Steuerung */
@@ -35,7 +35,9 @@ export type ToolDisplay =
   | { type: 'images'; images: string[] }
   | { type: 'code-run'; language: 'python' | 'bash'; code: string; stdout: string; stderr: string; images?: string[] }
   | { type: 'search'; results: { title: string; url: string; snippet: string }[] }
-  | { type: 'document'; path: string; format: string };
+  | { type: 'document'; path: string; format: string }
+  /** laufende Tiefe Recherche; ref passt zur Hintergrundaufgabe */
+  | { type: 'research'; ref: string; question: string; queries: string[] };
 
 export interface ToolContext {
   fs: FileSystem;
@@ -65,6 +67,19 @@ export interface ToolContext {
   jobs: import('./jobs.js').JobManager;
   /** Kurze Modellauswertung (z. B. WebFetch mit prompt); nutzt das kleine Modell */
   askModel?(instruction: string, content: string): Promise<string>;
+  /** Wie askModel, aber mit eigenem Systemprompt und eigenem Abbruchsignal (für Abläufe im Hintergrund); small = kleines Modell */
+  complete?(system: string, prompt: string, opts: { signal: AbortSignal; maxTokens?: number; small?: boolean }): Promise<string>;
+  /**
+   * Prüft, ob ein anderes Werkzeug mit dieser Eingabe laufen dürfte (Verfügbarkeit, PreToolUse-Hooks,
+   * Richtlinien, Regeln, Modus), ohne es auszuführen. Für Werkzeuge, die intern suchen, lesen oder schreiben.
+   */
+  gate?(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<PermissionCheck>;
+  /** Was der Nutzer in diesem Gespräch selbst getippt hat (ohne Anhänge und Hinweise) */
+  userText?(): string;
+  /** Kennung der Sitzung */
+  sessionId?: string;
+  /** Der Lauf hat ohne Nutzer begonnen (geplante Aufgabe) */
+  unattended?: boolean;
   /** Zurückgestellte Werkzeuge (ToolSearch) */
   deferred: { list(): Tool[]; activate(names: string[]): void };
 }
@@ -100,6 +115,13 @@ export interface Tool<I = any> {
   targets?(input: I): string[];
   /** Erst über ToolSearch laden (spart Kontext bei vielen MCP-Werkzeugen) */
   deferred?: boolean;
+  /** Art je nach Eingabe, z. B. Scrollen im Browser = lesend; ersetzt dann `kind` bei der Berechtigung */
+  kindFor?(input: I): ToolKind;
+  /**
+   * Zustimmung, die kein Modus, keine Regel und keine Dauerfreigabe ersetzt (z. B. Absenden im Browser).
+   * Liefert den Grund oder null. Ohne Nutzer (geplante Aufgabe, Unteragent) wird dann abgelehnt.
+   */
+  mustConfirm?(input: I, ctx: ToolContext): Promise<string | null>;
   /** Einzeiler für Verlauf und Rückfrage, z. B. "Bearbeite bericht.md" */
   title(input: I): string;
   /** Prüft Eingaben vor der Berechtigungsabfrage; Fehlertext oder null */

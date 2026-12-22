@@ -21,6 +21,7 @@ import { Metrics } from './metrics.js';
 import { fetchPublic } from './netguard.js';
 import { fontRoutes } from './fonts.js';
 import { officeEditorRoutes } from './office-editor.js';
+import { serverBrowserRoutes } from './server-browser/routes.js';
 import { PriorityLimiter } from './queue.js';
 import { listSkills, loadSkill } from './skills.js';
 import { SANDBOX_CSP, SANDBOX_HTML } from './sandbox-page.js';
@@ -55,7 +56,7 @@ function csp(officeScriptSrc: string[] | null, editor?: string): string {
   ].join('; ');
 }
 
-export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx } {
+export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx; close(): Promise<void> } {
   const config = opts.config ?? loadConfig();
   const metrics = new Metrics();
   const limiter = new PriorityLimiter({
@@ -63,6 +64,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
     maxPerUser: config.quotas.maxConcurrentPerUser,
     maxQueue: config.quotas.maxQueue,
     maxWaitMs: config.quotas.maxWaitMs,
+    maxBackground: config.quotas.maxConcurrentBackground,
   });
   const ctx: Ctx = {
     config,
@@ -76,6 +78,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   const seenUsers = new Map<string, string>();
   metrics.gauge('bh_chat_active', 'Aktuell laufende Modellanfragen', () => limiter.stats().active);
   metrics.gauge('bh_chat_waiting', 'Wartende Modellanfragen', () => limiter.stats().waiting);
+  metrics.gauge('bh_chat_active_background', 'Davon Hintergrundanfragen (Unteragenten, Recherche)', () => limiter.backgroundActive());
   metrics.gauge('bh_uptime_seconds', 'Laufzeit des Gateways', () => Math.round((Date.now() - startedAt) / 1000));
 
   const app = new Hono<AppEnv>();
@@ -84,6 +87,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   const editorOrigin = config.officeEditor && new URL(config.officeEditor.url).origin;
   const pluginCsp = `default-src 'none'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' ${editorOrigin ?? ''} ${config.cors.origins.join(' ')}`;
   const officeEditor = officeEditorRoutes(ctx);
+  const serverBrowser = serverBrowserRoutes(ctx);
 
   // Zugriffsprotokoll (nur Methode, Pfad ohne Query, Status, Dauer) und Metriken
   app.use('*', async (c, next) => {
@@ -160,6 +164,12 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
       return c.json({ status: 'fehler' }, 503);
     }
   });
+  // Abmelden beendet auch den Browser auf dem Server samt Cookies
+  app.use('/auth/logout', async (c, next) => {
+    const user = c.get('user');
+    if (user) await serverBrowser.browser?.endUser(user.id);
+    await next();
+  });
   app.route('/auth', authRoutes(ctx));
 
   app.get('/metrics', (c) => {
@@ -202,8 +212,9 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
       ...(Object.keys(permissions).length ? { permissions } : {}),
       ...(config.planModel ? { planModel: config.planModel } : {}),
       mcpServers: config.mcpServers.map((s) => ({ name: s.name, description: s.description })),
-      features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, convert, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config), feedbackCases: config.feedback.casesEnabled, officeEditor: !!config.officeEditor },
+      features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, convert, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config), feedbackCases: config.feedback.casesEnabled, officeEditor: !!config.officeEditor, serverBrowser: !!config.serverBrowser },
       ...(config.webFetch.allowlist.length ? { fetchAllowlist: config.webFetch.allowlist } : {}),
+      research: { parallel: config.research.parallel },
     };
     return c.json(body);
   });
@@ -233,6 +244,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   app.get('/api/output-styles/:name', extItem('styles'));
 
   app.route('/api/office-editor', officeEditor.api);
+  app.route('/api/browser', serverBrowser.api);
   app.route('/api/tools', toolRoutes(ctx));
   app.route('/api/tools', mediaRoutes(ctx));
   app.route('/api/assistants', assistantRoutes(ctx));
@@ -327,5 +339,5 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
     return c.json(errorBody('Interner Fehler.', 'internal_error'), 500);
   });
 
-  return { app, ctx };
+  return { app, ctx, close: async () => void (await serverBrowser.browser?.close()) };
 }

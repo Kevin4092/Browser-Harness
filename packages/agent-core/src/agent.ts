@@ -11,14 +11,14 @@ import {
   type PolicyRule,
   type ToolCall,
 } from '@bh/model-client';
-import { compactMessages, estimateMessages, messageText, TOOL_IMAGES_PREFIX } from './compaction.js';
+import { compactMessages, estimateMessages, isSyntheticUser, messageText, TOOL_IMAGES_PREFIX } from './compaction.js';
 import { buildSystemPrompt, loadFolderInstructions, nestedInstructionsFor, type OutputStyle } from './context.js';
 import type { AgentEvent, HostCallbacks, PermissionDecision, SessionUsage, TodoItem, ToolCallView, ToolResultView } from './events.js';
 import { addWorkspaceRule, type ExtensionRegistry, loadWorkspaceSettings, type WorkspaceSettings } from './extensions.js';
 import { HookRunner } from './hooks.js';
 import { JobManager } from './jobs.js';
 import type { MemoryStore } from './memory.js';
-import { PermissionManager, type PermissionMode } from './permissions.js';
+import { type PermissionCheck, PermissionManager, type PermissionMode } from './permissions.js';
 import { suggestRule } from './rules.js';
 import type { Services } from './services.js';
 import type { SkillRegistry } from './skills.js';
@@ -153,12 +153,16 @@ export interface AgentOptions {
 }
 
 export interface SendOptions {
+  /** Der Lauf beginnt ohne Nutzer (geplante Aufgabe): was eine Pflicht-Rückfrage braucht, wird abgelehnt */
+  unattended?: boolean;
   /** Anzeige in der Oberfläche statt des Modelltextes (z. B. "/brief Meier") */
   display?: string;
   /** Werkzeuge, die für diesen Auftrag ohne Rückfrage laufen (allowed-tools eines Befehls) */
   allowTools?: string[];
   /** Anderes Modell für diesen Auftrag */
   model?: ModelChoice;
+  /** Dieses Werkzeug sofort ausführen, ohne das Modell zu fragen (z. B. /recherche); sein Ergebnis ist die Antwort */
+  toolCall?: { name: string; input: Record<string, unknown> };
   /** Nutzernachricht stammt aus einer importierten Sitzung (Neu erzeugen): Marke bleibt erhalten */
   imported?: boolean;
   /**
@@ -189,6 +193,7 @@ export class Agent {
   readonly jobs: JobManager;
   private listeners = new Set<(e: AgentEvent) => void>();
   private abortCtl: AbortController | null = null;
+  private unattended = false;
   private failures = new Map<string, number>();
   private _running = false;
   private steerQueue: { content: string | ContentPart[]; display?: string }[] = [];
@@ -196,6 +201,7 @@ export class Agent {
   private workspaceSettings: WorkspaceSettings = {};
   private thinkingMode: ThinkingMode;
   private turnModel: ModelChoice | null = null;
+  private deliveries: string[] = [];
 
   constructor(private opts: AgentOptions) {
     this.state = opts.state ?? newSessionState(opts.profile.id, opts.permissions?.mode ?? 'ask');
@@ -278,6 +284,15 @@ export class Agent {
 
   abort(): void {
     this.abortCtl?.abort();
+  }
+
+  /** Ergebnis einer Hintergrundaufgabe in den Verlauf stellen; während eines Laufs erst an dessen Ende. */
+  deliver(markdown: string): void {
+    if (this._running) this.deliveries.push(markdown);
+    else {
+      this.pushMessage({ role: 'assistant', content: markdown });
+      this.state.updated = Date.now();
+    }
   }
 
   /** Nachricht während der Arbeit einsteuern: fließt beim nächsten Schritt ein. */
@@ -404,6 +419,7 @@ export class Agent {
     this.workspace.setTurn(turn);
     this.failures.clear();
     this.turnModel = sendOpts.model ?? null;
+    this.unattended = !!sendOpts.unattended;
     const temporaryGrants = sendOpts.allowTools ?? [];
     const previousSession = this.permissions.getRules('session');
     if (temporaryGrants.length) this.permissions.setRules('session', { ...previousSession, allow: [...(previousSession.allow ?? []), ...temporaryGrants] });
@@ -447,12 +463,17 @@ export class Agent {
       const thinking = this.thinkingMode === 'on' ? true : this.thinkingMode === 'off' ? false : THINK_KEYWORDS.test(text) ? true : undefined;
       const maxTurns = this.opts.maxTurns ?? 150;
       let stopHookRounds = 0;
+      let emptyReplies = 0;
       let i = 0;
       for (; i < maxTurns; i++) {
         if (signal.aborted) throw new DOMException('Abgebrochen', 'AbortError');
         this.drainSteering();
         this.emit({ type: 'turn_start', turn: i });
         const tools = this.activeTools();
+        if (sendOpts.toolCall) {
+          await this.runForcedCall(sendOpts.toolCall, signal);
+          break;
+        }
         const { model, profile } = this.chooseModel();
         const system = await this.buildSystemPrompt(tools);
         await this.maybeCompact(system, signal);
@@ -489,6 +510,12 @@ export class Agent {
           this.pushMessage({ role: 'assistant', content: '(Antwort wurde wegen der Längenbegrenzung abgeschnitten.)' });
         } else if (!empty) {
           this.pushMessage(msg);
+          emptyReplies = 0;
+        } else if (emptyReplies++ < 1) {
+          // Manche Modelle liefern gelegentlich nur Gedanken und keine Antwort: einmal neu anfragen
+          continue;
+        } else {
+          this.pushMessage({ role: 'assistant', content: '(Das Modell hat keine Antwort geliefert. Schreib „weiter“, dann versuche ich es noch einmal.)' });
         }
 
         if (!calls.length) {
@@ -528,11 +555,23 @@ export class Agent {
       if (this.steerQueue.length && reason !== 'completed') this.drainSteering();
       this.steerQueue = [];
       this.turnModel = null;
+      for (const text of this.deliveries.splice(0)) this.pushMessage({ role: 'assistant', content: text });
       this._running = false;
       this.abortCtl = null;
       this.state.updated = Date.now();
       this.emit({ type: 'done', reason });
     }
+  }
+
+  /** Werkzeugaufruf ohne Modell: Verlauf wie bei einem gewöhnlichen Zug, die Antwort ist das Ergebnis */
+  private async runForcedCall(forced: NonNullable<SendOptions['toolCall']>, signal: AbortSignal): Promise<void> {
+    const id = `call_direkt_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const call: ToolCall = { id, type: 'function', function: { name: forced.name, arguments: JSON.stringify(forced.input) } };
+    this.pushMessage({ role: 'assistant', content: null, tool_calls: [call] });
+    await this.runToolCalls([call], signal, false);
+    if (signal.aborted) throw new DOMException('Abgebrochen', 'AbortError');
+    const result = [...this.state.messages].reverse().find((m) => m.role === 'tool' && m.tool_call_id === id);
+    this.pushMessage({ role: 'assistant', content: result ? messageText(result) : '' });
   }
 
   private drainSteering(): void {
@@ -662,6 +701,47 @@ export class Agent {
     return messageText(res.message);
   }
 
+  /** Ein einzelner kurzer Modellaufruf für Abläufe im Code, immer mit niedriger Priorität */
+  private async complete(system: string, prompt: string, o: { signal: AbortSignal; maxTokens?: number; small?: boolean }): Promise<string> {
+    const main = { model: this.opts.model, profile: this.opts.profile };
+    const m = o.small ? (this.opts.smallModel ?? main) : main;
+    const res = await m.model.chat({
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: prompt },
+      ],
+      thinking: false,
+      temperature: 0.2,
+      max_tokens: o.maxTokens,
+      priority: 'background',
+      signal: o.signal,
+    });
+    if (res.usage) {
+      const u = this.state.usage;
+      u.promptTokens += res.usage.prompt_tokens;
+      u.completionTokens += res.usage.completion_tokens;
+      u.requests++;
+    }
+    return messageText(res.message);
+  }
+
+  private async gate(name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<PermissionCheck> {
+    const tool = this.enabledTools().find((t) => t.name === name);
+    if (!tool) return { action: 'deny', reason: `Das Werkzeug ${name} ist hier nicht verfügbar.` };
+    const roFs = this.workspace.asFileSystem(true).fs;
+    const pre = await this.runHooks('PreToolUse', { tool_name: name, tool_input: input, session_id: this.state.id, mode: this.permissions.mode }, roFs, signal, name);
+    if (pre.blocked) return { action: 'deny', reason: `Von einem Hook blockiert: ${pre.blocked}` };
+    const kind = tool.kindFor?.(input) ?? tool.kind;
+    return this.permissions.check(name, kind, tool.paths?.(input) ?? [], tool.kindFor ? false : tool.readOnlyCapable, tool.targets?.(input) ?? []);
+  }
+
+  private userText(): string {
+    return this.state.messages
+      .filter((m) => m.role === 'user' && !m.imported && !isSyntheticUser(m))
+      .map((m) => m.display ?? messageText(m))
+      .join('\n');
+  }
+
   private makeContext(callId: string, signal: AbortSignal): ToolContext {
     return {
       fs: this.opts.fs,
@@ -688,6 +768,11 @@ export class Agent {
       extensions: this.opts.extensions,
       jobs: this.jobs,
       askModel: (instruction, content) => this.askModel(instruction, content, signal),
+      complete: (system, prompt, o) => this.complete(system, prompt, o),
+      gate: (name, input, s) => this.gate(name, input, s ?? signal),
+      userText: () => this.userText(),
+      sessionId: this.state.id,
+      unattended: this.unattended,
       deferred: {
         list: () => this.deferredTools(),
         activate: (names) => {
@@ -771,10 +856,24 @@ export class Agent {
 
       const paths = tool.paths?.(input) ?? [];
       const targets = tool.targets?.(input) ?? [];
-      const check = this.permissions.check(name, tool.kind, paths, tool.readOnlyCapable, targets);
+      const kind = tool.kindFor?.(input) ?? tool.kind;
+      const check = this.permissions.check(name, kind, paths, tool.kindFor ? false : tool.readOnlyCapable, targets);
       if (check.action === 'deny') return finish({ content: `Nicht erlaubt: ${check.reason}`, isError: true }, true);
-      if (check.action === 'ask') {
+      const must = (await tool.mustConfirm?.(input, ctx)) ?? null;
+      if (must && (this.opts.isSubagent || this.unattended)) {
+        return finish(
+          { content: `Nicht ausgeführt: ${must} Dafür muss der Nutzer zustimmen, und bei dieser Aufgabe ist keiner dabei. Halte an, fasse zusammen, was noch zu tun ist, und überlass den Schritt dem Nutzer.`, isError: true },
+          true,
+        );
+      }
+      if (must || check.action === 'ask') {
         const preview = (await tool.preview?.(input, ctx).catch(() => null)) ?? null;
+        // Nach der Prüfung weiß ein Werkzeug oft mehr, z. B. die Beschriftung des Knopfs
+        try {
+          view.title = tool.title(input);
+        } catch {
+          /* Titel optional */
+        }
         let decision: PermissionDecision;
         try {
           decision = await this.opts.host.requestPermission({
@@ -785,8 +884,8 @@ export class Agent {
             title: view.title,
             paths,
             preview,
-            reason: check.reason,
-            suggestedRule: tool.kind === 'destructive' ? undefined : suggestRule(name, [...paths, ...targets]),
+            reason: must ?? (check.action === 'ask' ? check.reason : undefined),
+            ...(must ? { always: true } : { suggestedRule: kind === 'destructive' ? undefined : suggestRule(name, [...paths, ...targets]) }),
           });
         } catch {
           decision = { decision: 'deny' };
@@ -801,8 +900,8 @@ export class Agent {
             true,
           );
         }
-        if (decision.decision === 'allow_session') this.permissions.grant(name, decision.scope);
-        if (decision.decision === 'allow_always') await this.persistRule(decision.rule, decision.scope);
+        if (!must && decision.decision === 'allow_session') this.permissions.grant(name, decision.scope);
+        if (!must && decision.decision === 'allow_always') await this.persistRule(decision.rule, decision.scope);
       }
       let r = await tool.run(input, ctx);
 

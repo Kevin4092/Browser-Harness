@@ -6,6 +6,8 @@ import { bundleReads, describeTool, formatDuration } from '../state/tool-describ
 import { TOOL_ICONS } from './icons';
 import { Markdown } from './Markdown';
 import { TrackChanges } from './TrackChanges';
+import { useApp } from './hooks';
+import { ResearchProgress } from './ResearchProgress';
 
 export function ToolGroup({ entries }: { entries: ToolEntry[] }) {
   const rows = bundleReads(entries);
@@ -97,10 +99,19 @@ export function ToolLine({ entry }: { entry: ToolEntry }) {
           )}
         </div>
       )}
+      {r?.ok && r.display?.type === 'research' && <ResearchState research={r.display.ref} />}
       {open && r && <ToolDetails entry={entry} />}
       {!open && r?.ok && entry.call?.name === 'GenerateImage' && r.display?.type === 'images' && <ImageStrip images={r.display.images} />}
     </div>
   );
+}
+
+/** Live-Stand der Recherche unter der Verlaufszeile; nach einem Neuladen gibt es die Aufgabe nicht mehr */
+function ResearchState({ research }: { research: string }) {
+  const job = useApp((s) => s.jobs.find((j) => j.ref === research));
+  if (job?.status === 'running') return <ResearchProgress job={job} />;
+  if (job?.status === 'done') return null;
+  return <p className="research-note quiet small">Läuft nicht mehr. Ist der Bericht noch nicht da, geht es mit „/recherche weiter“ dort weiter.</p>;
 }
 
 function ImageStrip({ images, label = 'Bild' }: { images: string[]; label?: string }) {

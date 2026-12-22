@@ -1,0 +1,191 @@
+/* Browser auf dem Server neben dem Chat. Die Seite selbst ist ein Bild; die Bedienung folgt den Tokens. */
+
+.sidepanel-body:has(.browser) {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem 0.75rem 0.75rem;
+  overflow: hidden;
+}
+
+.browser {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+}
+
+.browser-tabs,
+.browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.browser-tablist {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.browser-tab {
+  display: inline-flex;
+  align-items: center;
+  max-width: 14rem;
+  min-width: 6rem;
+  border-radius: var(--r-s);
+  color: var(--ink-2);
+}
+
+.browser-tab.is-active {
+  background: var(--wash-3);
+  color: var(--ink);
+}
+
+.browser-tab-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: var(--fs-13);
+  text-align: left;
+}
+
+.browser-address {
+  flex: 1;
+  min-width: 0;
+}
+
+.browser-address input {
+  width: 100%;
+  font-size: var(--fs-13);
+}
+
+.browser-share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.browser-share.is-on {
+  color: var(--ink);
+}
+
+.browser-paused {
+  color: var(--ink-3);
+}
+
+.browser-stage {
+  position: relative;
+  flex: 1;
+  min-height: 200px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--bg);
+}
+
+.browser-stage:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+}
+
+.browser-stage canvas {
+  display: block;
+  touch-action: none;
+}
+
+.browser-stage canvas.is-hidden {
+  visibility: hidden;
+}
+
+/* Muss fokussierbar bleiben, soll aber nicht zu sehen sein */
+.browser-keys {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+}
+
+.browser-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 1.5rem;
+  text-align: center;
+  background: var(--bg);
+  color: var(--ink);
+  z-index: 2;
+}
+
+.browser-agent,
+.browser-hint {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  margin: 0;
+  padding: 4px 10px;
+  width: fit-content;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  background: var(--pop);
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.browser-agent {
+  top: 8px;
+}
+
+.browser-hint {
+  bottom: 8px;
+}
+
+.browser-loading {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  width: 40%;
+  background: var(--ink-2);
+  animation: browser-loading 1.2s var(--ease) infinite;
+  z-index: 3;
+}
+
+@keyframes browser-loading {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-loading {
+    animation: none;
+    width: 100%;
+  }
+}

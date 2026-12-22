@@ -12,6 +12,8 @@ import type {
   PermissionRequest,
   PlanApproval,
   Question,
+  ResearchPlanDecision,
+  ResearchPlanRequest,
   SessionState,
   ToolCallView,
   ToolResultView,
@@ -199,7 +201,8 @@ export interface WorkerApi {
   unmountFolder(arg: { id: string }): Promise<MountedFolder[]>;
   listDir(arg: { path: string }): Promise<FileStat[]>;
   listFiles(arg: { limit?: number }): Promise<{ paths: string[]; truncated: boolean }>;
-  send(arg: { input: string | ContentPart[]; display?: string }): Promise<void>;
+  /** unattended: geplante Aufgabe ohne Nutzer (Pflicht-Rückfragen werden abgelehnt) */
+  send(arg: { input: string | ContentPart[]; display?: string; unattended?: boolean }): Promise<void>;
   /** Nachricht während der Arbeit einsteuern; false, wenn der Agent nicht (mehr) arbeitet */
   steer(arg: { input: string | ContentPart[]; display?: string }): boolean;
   /** Eigener Befehl, MCP-Prompt oder Skill */
@@ -214,6 +217,10 @@ export interface WorkerApi {
   overview(arg: Record<string, never>): Promise<Overview>;
   editRule(arg: { scope: 'user' | 'workspace'; kind: 'allow' | 'ask' | 'deny'; rule: string; remove?: boolean }): Promise<Overview>;
   jobStop(arg: { id: string }): boolean;
+  /** Recherche „Jetzt abschließen“ */
+  jobFinish(arg: { id: string }): boolean;
+  /** /recherche <Frage> | weiter */
+  research(arg: { args: string }): Promise<void>;
   readMcpResource(arg: { server: string; uri: string }): Promise<string>;
   abort(arg: Record<string, never>): void;
   setMode(arg: { mode: PermissionMode }): void;
@@ -265,6 +272,7 @@ export interface HostApi {
   requestPermission(arg: PermissionRequest): Promise<PermissionDecision>;
   askUser(arg: { questions: Question[] }): Promise<string[][]>;
   approvePlan(arg: { plan: string }): Promise<PlanApproval>;
+  approveResearch(arg: ResearchPlanRequest): Promise<ResearchPlanDecision>;
   /** Ungesicherte Eingaben aus dem Office-Editor sichern; close = danach alle Dokumente schließen */
   officeFlush(arg: { close?: boolean }): Promise<void>;
   /** Skript im offenen Dokument ausführen; null = nicht offen bzw. Editor nicht nutzbar */

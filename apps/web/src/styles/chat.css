@@ -244,6 +244,8 @@
 }
 
 .tool-text {
+  /* hält den Vorlesetext („läuft“) innerhalb der gekürzten Zeile */
+  position: relative;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

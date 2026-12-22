@@ -13,6 +13,7 @@ import { profileFor, type Announcement, type HookDef, type ModelProfile, type Pe
 import { resolveProviders, type AuthProvider } from './auth-config.js';
 import { validateHooks, validatePermissions } from './extensions.js';
 import { validateAnnouncements } from './announcements.js';
+import { resolveServerBrowser, type ServerBrowserConfig } from './server-browser/config.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** Ordner apps/gateway */
@@ -102,6 +103,8 @@ export interface ResolvedConfig {
    * gatewayUrl = Adresse des Gateways aus Sicht des Editors
    */
   officeEditor?: { url: string; internalUrl: string; gatewayUrl: string; secret: string };
+  /** Browser auf dem Server neben dem Chat; fehlt = Funktion aus */
+  serverBrowser?: ServerBrowserConfig;
   webFetch: { allowlist: string[]; blocklist: string[]; maxBytes: number; timeoutMs: number; maxRedirects: number };
   quotas: {
     /** 0 = unbegrenzt */
@@ -110,7 +113,13 @@ export interface ResolvedConfig {
     maxConcurrentPerUser: number;
     maxQueue: number;
     maxWaitMs: number;
+    /** Höchstens so viele Plätze für Hintergrundanfragen aller Nutzer zusammen */
+    maxConcurrentBackground: number;
   };
+  /** Zwischenspeicher und Mindestabstand der ausgehenden Websuchen */
+  webSearch: { cacheMinutes: number; minIntervalMs: number };
+  /** Tiefe Recherche: gleichzeitige Modellanfragen je Lauf (1 oder 2) */
+  research: { parallel: number };
   limits: { chatBodyBytes: number; jsonBodyBytes: number; fileBodyBytes: number; userDataBytes: number };
   static: { webDir: string; officeDir: string; /** Hausschriften (ttf/otf) */ fontsDir: string; pyodideDir: string };
   cors: { origins: string[] };
@@ -267,6 +276,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     tts: svc(raw.tts) ? { baseUrl: str(raw.tts.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.tts.apiKey), model: str(raw.tts.model) ?? 'tts-1', voice: str(raw.tts.voice) ?? 'alloy', headers: strMap(raw.tts.headers) } : undefined,
     announcements: validateAnnouncements(raw.announcements) ?? [],
     officeEditor: resolveOfficeEditor(raw.officeEditor, publicUrl, env),
+    serverBrowser: resolveServerBrowser(raw.serverBrowser, env),
     libreOfficePath: env.BH_LIBREOFFICE || str(raw.libreOfficePath) || 'soffice',
     webFetch: {
       allowlist: strList(wf.allowlist),
@@ -281,7 +291,10 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
       maxConcurrentPerUser: Math.max(1, num(q.maxConcurrentPerUser, 4)),
       maxQueue: Math.max(0, num(q.maxQueue, 200)),
       maxWaitMs: num(q.maxWaitMs, 10 * 60_000),
+      maxConcurrentBackground: Math.min(Math.max(1, num(q.maxConcurrent, 8)), Math.max(1, Math.floor(num(q.maxConcurrentBackground, Math.max(1, num(q.maxConcurrent, 8)) / 2)))),
     },
+    webSearch: { cacheMinutes: Math.max(0, num(raw.webSearch?.cacheMinutes, 10)), minIntervalMs: Math.max(0, num(raw.webSearch?.minIntervalMs, 1500)) },
+    research: { parallel: Math.min(2, Math.max(1, Math.floor(num(raw.research?.parallel, 1)))) },
     limits: {
       chatBodyBytes: num(l.chatBodyBytes, 32 * 1024 * 1024),
       jsonBodyBytes: num(l.jsonBodyBytes, 2 * 1024 * 1024),

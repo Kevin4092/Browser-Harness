@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { PendingRequest } from '../state/app';
 import { useApp } from './hooks';
 import { Markdown } from './Markdown';
+import { ResearchPrompt } from './ResearchPrompt';
 import { TrackChanges } from './TrackChanges';
 
 const base = (p: string) => p.split('/').filter(Boolean).pop() ?? p;
@@ -31,6 +32,9 @@ export function permissionHeading(req: PermissionRequest): { node: ReactNode; da
     case 'code':
       return { node: p.language === 'python' ? <>Darf ich dieses Python-Programm ausführen?</> : p.language === 'javascript' ? <>Darf ich das im Dokument ändern{p.description ? <>: {b(p.description)}</> : null}?</> : <>Darf ich diesen Befehl ausführen?</>, danger };
     case 'text':
+      if (req.toolName === 'BrowserAct') return { node: <>Darf ich das im Browser tun: {b(req.title)}?</>, danger: danger || !!req.always };
+      if (req.toolName === 'BrowserWrite') return { node: <>Darf ich diesen Text in die Seite schreiben?</>, danger };
+      if (req.toolName === 'BrowserOpen') return { node: <>Darf ich {b(req.title)} im Browser öffnen?</>, danger: danger || !!req.always };
       if (req.toolName === 'MailMerge') return { node: <>Darf ich diese Dokumente aus {b(req.title)} erstellen?</>, danger };
       if (req.toolName === 'Batch') return { node: <>Darf ich diese Dateien nacheinander bearbeiten?</>, danger };
       if (req.toolName === 'PdfOcr') return { node: <>Darf ich diese Scans durchsuchbar machen?</>, danger };
@@ -92,6 +96,7 @@ export function PromptPanel({ request, queued }: { request: PendingRequest; queu
       {request.type === 'permission' && <PermissionPrompt key={request.id} request={request} />}
       {request.type === 'ask' && <AskPrompt key={request.id} request={request} />}
       {request.type === 'plan' && <PlanPrompt key={request.id} request={request} />}
+      {request.type === 'research' && <ResearchPrompt key={request.id} request={request} />}
       {queued > 0 && <p className="prompt-queued">Danach {queued === 1 ? 'wartet noch eine weitere Rückfrage' : `warten noch ${queued} weitere Rückfragen`}.</p>}
     </section>
   );
@@ -109,7 +114,8 @@ function PermissionPrompt({ request }: { request: Extract<PendingRequest, { type
   const { node, danger } = permissionHeading(req);
 
   useEffect(() => {
-    allowRef.current?.focus({ preventScroll: true });
+    // Was nach außen wirkt, soll ein versehentliches Enter nicht bestätigen
+    if (!req.always) allowRef.current?.focus({ preventScroll: true });
   }, []);
 
   return (
@@ -163,12 +169,14 @@ function PermissionPrompt({ request }: { request: Extract<PendingRequest, { type
       ) : !denying ? (
         <div className="prompt-actions">
           <button ref={allowRef} type="button" className="btn btn-primary" onClick={() => request.resolve({ decision: 'allow' })}>
-            Erlauben <kbd>Enter</kbd>
+            Erlauben {!req.always && <kbd>Enter</kbd>}
           </button>
-          <button type="button" className="btn" onClick={() => request.resolve({ decision: 'allow_session' })}>
-            Für diese Sitzung erlauben
-          </button>
-          {req.kind !== 'destructive' && (
+          {!req.always && (
+            <button type="button" className="btn" onClick={() => request.resolve({ decision: 'allow_session' })}>
+              Für diese Sitzung erlauben
+            </button>
+          )}
+          {!req.always && req.kind !== 'destructive' && (
             <button type="button" className="btn" onClick={() => setAlways(true)}>
               Immer erlauben …
             </button>

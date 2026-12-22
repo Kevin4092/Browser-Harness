@@ -57,6 +57,8 @@
   ],
 
   "searxngUrl": "http://searxng:8080",
+  "webSearch": { "cacheMinutes": 10, "minIntervalMs": 1500 },
+  "research": { "parallel": 1 },
 
   "embedding": { "baseUrl": "http://embeddings:8001/v1", "apiKey": "", "model": "bge-m3" },
 
@@ -87,6 +89,7 @@
     "tokensPerDayPerUser": 2000000,
     "maxConcurrent": 8,
     "maxConcurrentPerUser": 4,
+    "maxConcurrentBackground": 4,
     "maxQueue": 200
   },
 

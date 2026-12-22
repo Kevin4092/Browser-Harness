@@ -6,3 +6,4 @@ export { ThinkSplitter, extractTextToolCalls, parseToolArguments, newToolCallId 
 export { ScriptGuard } from './script-guard.js';
 export { readSse } from './sse.js';
 export * from './gateway.js';
+export * from './server-browser.js';

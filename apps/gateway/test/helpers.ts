@@ -8,9 +8,9 @@ export function makeApp(raw: Record<string, any> = {}, deps: Omit<AppOptions, 'c
     GATEWAY_DIR,
     { BH_SESSION_SECRET: 'x'.repeat(40), ...(raw.__env ?? {}) },
   );
-  const { app, ctx } = createApp({ config, ...deps });
+  const { app, ctx, close } = createApp({ config, ...deps });
   const fetchImpl = ((url: any, init?: any) => app.request(url, init)) as typeof fetch;
-  return { app, ctx, config, fetchImpl };
+  return { app, ctx, config, fetchImpl, close };
 }
 
 export const BASE = 'http://localhost';

@@ -1,0 +1,78 @@
+/* Tiefe Recherche: Plan-Rückfrage und Fortschritt */
+
+.research-plan {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.research-plan > label,
+.research-plan .research-row > label,
+.research-sources legend {
+  font-weight: 500;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+.research-plan textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.research-plan p {
+  margin: 0;
+}
+
+.research-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-6);
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.research-sources label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-14);
+}
+
+.research-row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+
+.research-progress {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.research-progress p {
+  margin: 0;
+}
+
+.research-progress progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--ink);
+}
+
+.research-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.research-buttons .btn:not(.btn-quiet) {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.tool > .research-progress,
+.tool > .research-note {
+  padding-left: 26px;
+}

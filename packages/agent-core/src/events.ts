@@ -70,6 +70,8 @@ export interface PermissionRequest {
   subagent?: string;
   /** Vorschlag für eine dauerhafte Regel, z. B. "Shell(ls *)" oder "Edit(Berichte/**)" */
   suggestedRule?: string;
+  /** Muss jedes Mal einzeln bestätigt werden: keine Freigabe für die Sitzung, keine Dauerregel */
+  always?: boolean;
 }
 
 export type PermissionDecision =
@@ -94,6 +96,35 @@ export interface PlanApproval {
   feedback?: string;
 }
 
+/** Quellen einer Tiefen Recherche */
+export type ResearchSourceKind = 'web' | 'dateien' | 'wissen' | 'browser';
+export type ResearchDepth = 'kurz' | 'normal' | 'gründlich';
+
+/** Plan einer Recherche, den der Nutzer ändern kann */
+export interface ResearchPlan {
+  subquestions: string[];
+  /** Suchanfragen im Web */
+  queries: string[];
+  /** Suchbegriffe für Dateien und Wissen (gehen nie ins Web) */
+  internalQueries: string[];
+  sources: ResearchSourceKind[];
+  depth: ResearchDepth;
+  /** Zieldatei (.md oder .docx); leer = nur im Chat */
+  output: string;
+}
+
+export interface ResearchPlanRequest {
+  question: string;
+  plan: ResearchPlan;
+  available: ResearchSourceKind[];
+  /** Obergrenze je Gründlichkeit */
+  maxCalls: Record<ResearchDepth, number>;
+  /** Fortsetzung eines früheren Laufs: schon gelesene Quellen */
+  resume?: { read: number; calls: number };
+}
+
+export type ResearchPlanDecision = { approved: true; plan: ResearchPlan } | { approved: false; feedback?: string };
+
 /** Interaktive Rückfragen an die Oberfläche */
 export interface HostCallbacks {
   /** `signal` (optional): Abbruch zieht die offene Rückfrage in der Oberfläche zurück */
@@ -101,12 +132,15 @@ export interface HostCallbacks {
   /** Antworten je Frage (Label oder Freitext) */
   askUser(questions: Question[], signal: AbortSignal): Promise<string[][]>;
   approvePlan(plan: string, signal: AbortSignal): Promise<PlanApproval>;
+  /** Plan einer Recherche bestätigen; ohne diese Funktion wird approvePlan verwendet */
+  approveResearch?(req: ResearchPlanRequest, signal: AbortSignal): Promise<ResearchPlanDecision>;
 }
 
 /** Host ohne Oberfläche (Evals): erlaubt alles, beantwortet Fragen mit der ersten Option */
 export const autoHost: HostCallbacks = {
-  async requestPermission() {
-    return { decision: 'allow' };
+  async requestPermission(req) {
+    // Was immer einzeln bestätigt werden muss, braucht einen Menschen
+    return req?.always ? { decision: 'deny', feedback: 'Ohne Nutzer nicht möglich.' } : { decision: 'allow' };
   },
   async askUser(questions) {
     return questions.map((q) => [q.options[0]?.label ?? '']);

@@ -4,6 +4,7 @@
  */
 import { errorResult, fieldKey, type SheetCell, type Tool, type ToolContext } from '@bh/agent-core';
 import { basename, extname, joinPath, MountFs, normalizePath, splitPath } from '@bh/fs';
+import { lastJsonObject } from './research/json.js';
 import { excelDate, type FileSelection, selectFiles, selectionPaths, shortList } from './util.js';
 
 const MAX_FILES = 500;
@@ -100,20 +101,7 @@ Regeln:
 
 /** Letztes JSON-Objekt der Antwort; Modelle schreiben gern Text oder einen Codeblock darum */
 export function parseAnswer(report: string, columns: string[]): Record<string, Value> {
-  let data: Record<string, unknown> | undefined;
-  for (let end = report.lastIndexOf('}'); end >= 0 && !data; end = end > 0 ? report.lastIndexOf('}', end - 1) : -1) {
-    for (let at = report.indexOf('{'); at >= 0 && at < end; at = report.indexOf('{', at + 1)) {
-      try {
-        const v: unknown = JSON.parse(report.slice(at, end + 1));
-        if (v && typeof v === 'object' && !Array.isArray(v)) {
-          data = v as Record<string, unknown>;
-          break;
-        }
-      } catch {
-        /* nächster Anfang */
-      }
-    }
-  }
+  const data = lastJsonObject(report);
   if (!data) throw new Error(`Keine verwertbare Antwort: ${report.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
   const byKey = new Map(Object.entries(data).map(([k, v]) => [fieldKey(k), v]));
   const reason = byKey.get('fehler');

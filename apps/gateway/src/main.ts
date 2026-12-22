@@ -6,7 +6,7 @@ import { purgeOld } from './db.js';
 import { purgeFeedbackCases } from './feedback.js';
 
 const config = loadConfig();
-const { app, ctx } = createApp({ config });
+const { app, ctx, close } = createApp({ config });
 
 function purge() {
   purgeOld(ctx.db, config.stats.retentionDays);
@@ -29,8 +29,10 @@ function shutdown() {
   console.log('Gateway wird beendet …');
   server.close(() => {
     ctx.db.close();
-    process.exit(0);
+    void closed.finally(() => process.exit(0));
   });
+  // Browser-Sitzungen beenden; deren Streams halten den Server sonst offen
+  const closed = close();
   setTimeout(() => process.exit(0), 5000).unref();
 }
 process.on('SIGTERM', shutdown);

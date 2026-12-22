@@ -79,6 +79,7 @@ import type {
   UploadedFile,
   WorkerEvent,
 } from './protocol';
+import { browserService } from './browser-service';
 import { OfficeLink, type OfficeHost } from './office-link';
 import { IdbTextCache } from './stores/text-cache';
 import type { KV } from './stores/kv';
@@ -144,6 +145,14 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+/** „gründlich: Frage“ bzw. „weiter“ in einen Aufruf des Werkzeugs Research übersetzen */
+export function researchCall(args: string): { name: string; input: Record<string, unknown> } {
+  const text = args.trim();
+  if (/^(weiter|fortsetzen|resume)$/i.test(text)) return { name: 'Research', input: { resume: true } };
+  const m = /^(kurz|normal|gründlich|gruendlich)\s*:\s*([\s\S]+)$/i.exec(text);
+  return { name: 'Research', input: m ? { question: m[2]!.trim(), depth: m[1]!.toLowerCase() } : { question: text } };
+}
+
 /** Persönliche Befehle, Agenten und Stile aus den Einstellungen */
 class PersonalExtensions implements ExtensionSource {
   constructor(private get: () => RuntimeSettings) {}
@@ -191,7 +200,12 @@ export class AgentRuntime {
   /** Temporärer Chat: nichts speichern, kein Gedächtnis */
   private temporary = false;
   office?: OfficeLink;
-  private jobs = new JobManager((jobs) => this.emit({ type: 'agent', event: { type: 'jobs', jobs } }));
+  private jobs = new JobManager((jobs) => {
+    this.emit({ type: 'agent', event: { type: 'jobs', jobs } });
+    this.deliverReports();
+  });
+  /** Zustellungen nacheinander, damit sich Speichern und Laden nicht überholen */
+  private delivering: Promise<void> = Promise.resolve();
 
   constructor(private deps: RuntimeDeps) {
     this.memory = deps.memory ?? new GatewayMemoryStore(deps.gateway);
@@ -209,6 +223,8 @@ export class AgentRuntime {
     }
     this.services = {
       liveOffice: this.office,
+      browser: f.serverBrowser ? browserService(this.deps.gateway) : undefined,
+      research: { background: true, parallel: this.config.research?.parallel ?? 1 },
       documents: this.deps.documents,
       python: this.deps.python,
       shell: this.deps.shell,
@@ -226,6 +242,7 @@ export class AgentRuntime {
       memory: true,
       skills: true,
       images: !!(f as { images?: boolean }).images,
+      serverBrowser: !!f.serverBrowser,
     });
     if (f.mcp && this.config.mcpServers.length) {
       try {
@@ -401,6 +418,7 @@ export class AgentRuntime {
       },
       askUser: (questions, sig) => h.askUser(questions, sig),
       approvePlan: (plan, sig) => h.approvePlan(plan, sig),
+      ...(h.approveResearch ? { approveResearch: (req, sig) => h.approveResearch!(req, sig) } : {}),
     };
   }
 
@@ -442,6 +460,12 @@ export class AgentRuntime {
     if (this.agent?.running) throw new AgentBusyError();
   }
 
+  /** Hintergrundaufgaben arbeiten mit den Pfaden der eingebundenen Ordner; ein Wechsel schickte ihr Ergebnis in den falschen */
+  private ensureNoJobs(): void {
+    const job = this.jobs.list().find((j) => j.status === 'running');
+    if (job) throw new Error(`Im Hintergrund läuft noch „${job.title.slice(0, 80)}“. Warte, bis die Aufgabe fertig ist, oder beende sie; danach kannst du die Ordner ändern.`);
+  }
+
   // ───────────────────────── Einstellungen ─────────────────────────
 
   async configure(s: Partial<RuntimeSettings>): Promise<{ skills: import('@bh/model-client').SkillInfo[] }> {
@@ -479,6 +503,7 @@ export class AgentRuntime {
   async mountFolder(arg: { id: string; name: string; kind: FolderKind; handle?: FileSystemDirectoryHandle; files?: UploadedFile[] }): Promise<MountedFolder[]> {
     this.ensureIdle();
     if (this.folders.some((f) => f.id === arg.id)) return this.folders;
+    this.ensureNoJobs();
     // Mit der Zahl der Ordner ändern sich die Pfade
     await this.office?.closeAll();
     let fs: FileSystem;
@@ -509,6 +534,7 @@ export class AgentRuntime {
     this.ensureIdle();
     const f = this.folders.find((x) => x.id === id);
     if (!f) return this.folders;
+    this.ensureNoJobs();
     await this.office?.closeAll();
     this.mount.unmount(f.name);
     this.folders = this.folders.filter((x) => x.id !== id);
@@ -546,6 +572,9 @@ export class AgentRuntime {
     this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
     this.hostAbort = new AbortController();
     void this.deps.gateway.track({ type: 'message' });
+    // Geplante Aufgabe mit /recherche: derselbe Weg wie beim Tippen, ohne Umweg über das Modell
+    const planned = !opts.toolCall && typeof input === 'string' ? /^\/(?:recherche|research)\s+(\S[\s\S]*)$/.exec(input.trim())?.[1] : undefined;
+    if (planned) opts = { ...opts, toolCall: researchCall(planned) };
     try {
       await this.agent.send(input, opts);
     } finally {
@@ -794,6 +823,41 @@ export class AgentRuntime {
 
   jobStop(id: string): boolean {
     return this.jobs.stop(id);
+  }
+
+  jobFinish(id: string): boolean {
+    return this.jobs.finish(id);
+  }
+
+  /** /recherche: startet das Werkzeug direkt, ohne dafür das Modell zu befragen */
+  async research(args: string): Promise<void> {
+    const display = `/recherche ${args}`;
+    const call = researchCall(args);
+    await this.send((call.input.question as string | undefined) ?? 'Setze die angefangene Recherche fort.', { display, toolCall: call });
+  }
+
+  /** Ergebnisse fertiger Aufgaben in die Sitzung stellen, die sie gestartet hat */
+  private deliverReports(): void {
+    for (const r of this.jobs.takeReports()) {
+      this.delivering = this.delivering.then(() => this.deliver(r.owner, r.markdown)).catch((e) => this.emit({ type: 'warning', message: `Das Ergebnis der Recherche konnte nicht angezeigt werden: ${(e as Error).message}` }));
+    }
+  }
+
+  private async deliver(sessionId: string | undefined, markdown: string): Promise<void> {
+    if (!this.agent || !sessionId) return;
+    if (this.agent.state.id === sessionId) {
+      const running = this.agent.running;
+      this.agent.deliver(markdown);
+      // Läuft gerade ein Zug, speichert er am Ende selbst
+      if (!running) await this.save();
+      return;
+    }
+    const rec = await this.deps.sessions.get(sessionId);
+    if (!rec) return;
+    rec.state.messages.push({ role: 'assistant', content: markdown });
+    rec.state.updated = Date.now();
+    this.emit({ type: 'sessions', sessions: await this.deps.sessions.save(rec) });
+    this.emit({ type: 'warning', message: `Die Recherche in „${rec.state.title}“ ist fertig.` });
   }
 
   async readMcpResource(server: string, uri: string): Promise<string> {

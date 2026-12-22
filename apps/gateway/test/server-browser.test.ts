@@ -1,0 +1,236 @@
+/** Browser auf dem Server ohne Chromium: Freigabeliste und Ausgangs-Proxy, Konfiguration, Einstufung, Endpunkte, Rahmen */
+import http from 'node:http';
+import net from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { encodeEvent, encodeFrame, FrameDecoder, FRAME_IMAGE, FRAME_STATE } from '@bh/model-client';
+import { resolveServerBrowser } from '../src/server-browser/config.js';
+import { clickReason, criticalLabel, type ElementInfo, keyReason, urlReason } from '../src/server-browser/classify.js';
+import { decide, isListed, makePolicy, parseAllow } from '../src/server-browser/policy.js';
+import { EgressProxy } from '../src/server-browser/proxy.js';
+import { parseInput } from '../src/server-browser/input.js';
+import { BASE, makeApp } from './helpers.js';
+
+describe('Freigabeliste', () => {
+  const policy = makePolicy(['intern.firma.de', '*.atlassian.net', 'wiki:8443', '10.0.0.5'], false);
+
+  it('erlaubt ohne Port nur 80 und 443 und Unterdomains nur mit Stern', () => {
+    expect(isListed(policy, 'intern.firma.de', 443)).toBe(true);
+    expect(isListed(policy, 'Intern.Firma.de.', 80)).toBe(true);
+    expect(isListed(policy, 'intern.firma.de', 8443)).toBe(false);
+    expect(isListed(policy, 'x.intern.firma.de', 443)).toBe(false);
+    expect(isListed(policy, 'a.atlassian.net', 443)).toBe(true);
+    expect(isListed(policy, 'atlassian.net', 443)).toBe(false);
+    expect(isListed(policy, 'boese-atlassian.net', 443)).toBe(false);
+    expect(isListed(policy, 'wiki', 8443)).toBe(true);
+    expect(isListed(policy, 'wiki', 443)).toBe(false);
+    expect(decide(policy, 'example.com', 443)).toBeNull();
+  });
+
+  it('lässt bei offenem Internet nur öffentliche Adressen auf 80 und 443 dazu', () => {
+    const open = makePolicy([], true);
+    expect(decide(open, 'example.com', 443)).toBe('public');
+    expect(decide(open, 'example.com', 22)).toBeNull();
+    for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.0.1', '169.254.169.254', '[::1]']) expect(decide(open, ip, 80), ip).toBeNull();
+  });
+
+  it('weist falsche Einträge ab', () => {
+    for (const bad of ['http://intern', 'intern/pfad', 'intern:0', 'a b', '*']) expect(() => parseAllow(bad), bad).toThrow(/Freigabeliste/);
+  });
+});
+
+describe('Ausgangs-Proxy', () => {
+  let target: http.Server;
+  let port = 0;
+  const proxies: EgressProxy[] = [];
+
+  beforeAll(async () => {
+    target = http.createServer((_req, res) => res.end('angekommen'));
+    await new Promise<void>((r) => target.listen(0, '127.0.0.1', r));
+    port = (target.address() as net.AddressInfo).port;
+  });
+  afterAll(async () => {
+    for (const p of proxies) await p.close();
+    target.closeAllConnections();
+    target.close();
+  });
+
+  const start = async (allow: string[], publicInternet = false, selfPorts: number[] = []) => {
+    const p = new EgressProxy({ policy: makePolicy(allow, publicInternet), host: '127.0.0.1', port: 0, selfPorts });
+    proxies.push(p);
+    await p.listen();
+    return p;
+  };
+  const get = (proxy: EgressProxy, url: string) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      http
+        .get({ host: '127.0.0.1', port: proxy.port, path: url, agent: false }, (res) => {
+          let body = '';
+          res.on('data', (d) => (body += d));
+          res.on('end', () => resolve({ status: res.statusCode!, body }));
+        })
+        .on('error', reject);
+    });
+  const connect = (proxy: EgressProxy, authority: string) =>
+    new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: proxy.port, method: 'CONNECT', path: authority, agent: false });
+      req.on('connect', (res, socket) => {
+        socket.destroy();
+        resolve(res.statusCode!);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+  it('leitet Gelistetes weiter, auch auf private Adressen', async () => {
+    const p = await start([`127.0.0.1:${port}`]);
+    expect(await get(p, `http://127.0.0.1:${port}/`)).toEqual({ status: 200, body: 'angekommen' });
+    expect(await connect(p, `127.0.0.1:${port}`)).toBe(200);
+  });
+
+  it('sperrt Nicht-Gelistetes und andere Ports mit kurzer deutscher Seite', async () => {
+    const p = await start(['127.0.0.1']);
+    const r = await get(p, `http://127.0.0.1:${port}/`);
+    expect(r.status).toBe(403);
+    expect(r.body).toContain('nicht freigegeben');
+    expect(await connect(p, `127.0.0.1:${port}`)).toBe(403);
+    expect((await get(p, `http://localhost:${port}/`)).status).toBe(403);
+  });
+
+  it('prüft Namen beim Verbindungsaufbau: was auf private Adressen zeigt, bleibt gesperrt', async () => {
+    // Auch bei offenem Internet (nur 80/443): localhost ist ein öffentlich aussehender Name mit privater Adresse
+    const p = await start([], true);
+    expect((await get(p, 'http://localhost/')).status).toBe(403);
+    expect(await connect(p, 'localhost:443')).toBe(403);
+    expect((await get(p, 'http://169.254.169.254/latest')).status).toBe(403);
+  });
+
+  it('erreicht das Gateway selbst auch dann nicht, wenn die Adresse gelistet ist', async () => {
+    const p = await start([`127.0.0.1:${port}`, `localhost:${port}`], false, [port]);
+    expect((await get(p, `http://127.0.0.1:${port}/`)).status).toBe(403);
+    expect((await get(p, `http://localhost:${port}/`)).status).toBe(403);
+    expect(await connect(p, `localhost:${port}`)).toBe(403);
+  });
+});
+
+describe('Konfiguration', () => {
+  it('ist ohne Block aus', () => {
+    expect(resolveServerBrowser(undefined, {})).toBeUndefined();
+    expect(makeApp().config.serverBrowser).toBeUndefined();
+  });
+
+  it('nimmt Werte aus Datei und Umgebung', () => {
+    const c = resolveServerBrowser({ executable: '/usr/bin/chromium', allow: ['intern'] }, { BH_BROWSER_CDP_URL: 'http://browser:9222/', BH_BROWSER_MAX_SESSIONS: '2' })!;
+    expect(c).toMatchObject({ cdpUrl: 'http://browser:9222', allow: ['intern'], maxSessions: 2, idleMinutes: 15, publicInternet: false, proxyHost: '127.0.0.1' });
+    expect(c.executable).toBeUndefined();
+    expect(resolveServerBrowser(undefined, { BH_BROWSER_CDP_URL: 'http://b:1', BH_BROWSER_ALLOW: 'a, b:8443' })!.allow).toEqual(['a', 'b:8443']);
+  });
+
+  it('meldet Fehler verständlich', () => {
+    expect(() => resolveServerBrowser({ executable: 'x' }, {})).toThrow(/Freigabeliste "allow" ist leer/);
+    expect(() => resolveServerBrowser({ allow: ['a'] }, {})).toThrow(/cdpUrl/);
+    expect(() => resolveServerBrowser({ executable: 'x', cdpUrl: 'http://a:1', allow: ['a'] }, {})).toThrow(/schließen sich aus/);
+    expect(() => resolveServerBrowser({ cdpUrl: 'browser:9222', allow: ['a'] }, {})).toThrow(/Form/);
+    expect(resolveServerBrowser({ executable: 'x', publicInternet: true }, {})!.publicInternet).toBe(true);
+  });
+});
+
+const el = (patch: Partial<ElementInfo>): ElementInfo => {
+  const name = patch.name ?? '';
+  return { tag: 'button', role: 'button', type: '', name, labels: name ? [name] : [], inForm: false, search: false, submit: false, href: '', editable: null, multiline: false, secret: null, disabled: false, readOnly: false, dialog: null, ...patch };
+};
+
+describe('Was immer eine Rückfrage braucht', () => {
+  it('erkennt Beschriftungen deutsch und englisch', () => {
+    for (const s of ['Speichern', 'Veröffentlichen', 'Seite löschen', 'Absenden', 'Senden', 'Jetzt kaufen', 'Bestätigen', 'OK', 'Save', 'Publish', 'Delete page', 'Send', 'Submit', 'Buy now', 'Confirm', 'Genehmigen', 'Änderungen übernehmen']) {
+      expect(criticalLabel([s]), s).toBe(s);
+    }
+    for (const s of ['Details', 'Bearbeiten', 'Weiter lesen', 'Suche', 'Menü öffnen', 'Nachrichtenübersicht', 'Jahresbericht']) expect(criticalLabel([s]), s).toBeNull();
+  });
+
+  it('fragt bei Submit-Knöpfen, unbeschrifteten Elementen und Bestätigungen in Dialogen', () => {
+    expect(clickReason(el({ name: 'Weiter', submit: true }))).toContain('Formular');
+    expect(clickReason(el({ name: 'Suchen', submit: true, search: true }))).toBeNull();
+    expect(clickReason(el({ name: '' }))).toContain('keine Beschriftung');
+    expect(clickReason(el({ name: 'Weiter', dialog: 'Freigabe' }))).toContain('Dialog');
+    expect(clickReason(el({ name: 'Weiter' }))).toBeNull();
+    expect(clickReason(el({ name: 'Details' }))).toBeNull();
+    const button = (name: string, extra: Partial<ElementInfo> = {}) => clickReason(el({ role: 'button', name, labels: [name], ...extra }));
+    for (const s of ['Anlegen', 'Ticket anlegen', 'Erstellen', 'Hinzufügen', 'Beantragen', 'Create', 'Add', 'Registrieren', 'Ausführen', 'Buchung auslösen', 'Eintragen', 'Zuweisen', 'Schließen', 'Exportieren', 'Starten', 'Urlaub einplanen', '🗑', '➤', '✔']) expect(button(s), s).toBeTruthy();
+    for (const s of ['Details', 'Bearbeiten', 'Mehr anzeigen', 'Menü öffnen', 'Suchen', 'Filter', 'Abbrechen', 'Zurück', '15', '›', '×', '⋯', '+', 'Fett', 'Einstellungen', 'Datum wählen']) expect(button(s), s).toBeNull();
+    expect(button('Schließen', { dialog: 'Hinweis' })).toBeNull();
+    // Bei Verweisen führt dasselbe Wort meist nur zu einer Seite
+    expect(clickReason(el({ role: 'link', name: 'Ticket anlegen', labels: ['Ticket anlegen'], href: 'http://x/neu' }))).toBeNull();
+    expect(clickReason(el({ role: 'switch', name: 'Benachrichtigungen', labels: ['Benachrichtigungen'] }))).toBeTruthy();
+    expect(clickReason(el({ name: 'Kommentar speichern unter', role: 'textbox', editable: 'plain' }))).toBeNull();
+    expect(clickReason(el({ foreign: true }))).toContain('eingebettet');
+  });
+
+  it('fragt bei Enter, Speichern-Kürzeln und unbekannten Tasten', () => {
+    const k = (key: string, ctrl = false) => ({ key, ctrl, alt: false, shift: false });
+    const field = el({ role: 'textbox', editable: 'plain', inForm: true, name: 'Betreff' });
+    expect(keyReason(k('Enter'), field)).toContain('Formular');
+    expect(keyReason(k('Enter'), null)).toBeTruthy();
+    expect(keyReason(k('Enter'), el({ editable: 'plain', search: true }))).toBeNull();
+    expect(keyReason(k('Enter', true), field)).toBeTruthy();
+    expect(keyReason(k('s', true), null)).toBeTruthy();
+    expect(keyReason(k('a', true), null)).toBeNull();
+    expect(keyReason(k('Escape'), null)).toBeNull();
+    expect(keyReason(k('Delete'), null)).toBeTruthy();
+    expect(keyReason(k('e'), null)).toBeTruthy();
+    expect(keyReason(k(' '), el({ name: 'Löschen' }))).toBeTruthy();
+  });
+
+  it('erkennt Adressen, deren Aufruf etwas auslöst', () => {
+    expect(urlReason(new URL('http://intern/tickets?action=delete&id=1'))).toBeTruthy();
+    expect(urlReason(new URL('http://intern/logout'))).toBeTruthy();
+    expect(urlReason(new URL('http://intern/sendungen/42'))).toBeNull();
+  });
+});
+
+describe('Eingaben vom Client', () => {
+  it('nimmt nur bekannte, begrenzte Ereignisse an', () => {
+    for (const bad of [{ type: 'eval', expression: '1' }, { type: 'cdp', method: 'Runtime.evaluate' }, { type: 'mouse', action: 'down', x: 'a', y: 1 }, { type: 'navigate', url: 'javascript:alert(1)' }, { type: 'navigate', url: 'data:text/html,x' }, { type: 'navigate', url: 'view-source:http://a' }]) {
+      expect(() => parseInput(bad as any), JSON.stringify(bad)).toThrow();
+    }
+  });
+});
+
+describe('Endpunkte', () => {
+  const headers = (n: string) => ({ Authorization: `Bearer token-${n}-1234567890`, 'Content-Type': 'application/json' });
+  const tokens = ['anna', 'ben'].map((n) => ({ name: n, token: `token-${n}-1234567890` }));
+
+  it('gibt es ohne Konfiguration nicht', async () => {
+    const { app } = makeApp({ serviceTokens: tokens });
+    const res = await app.request(`${BASE}/api/browser/session`, { method: 'POST', headers: headers('anna'), body: '{}' });
+    expect(res.status).toBe(404);
+    const cfg = (await (await app.request(`${BASE}/api/config`, { headers: headers('anna') })).json()) as any;
+    expect(cfg.features.serverBrowser).toBe(false);
+  });
+
+  it('verlangen eine Anmeldung und kennen fremde oder erfundene Sitzungen nicht', async () => {
+    const { app, close } = makeApp({ serviceTokens: tokens, serverBrowser: { cdpUrl: 'http://127.0.0.1:1', allow: ['intern'] } });
+    expect((await app.request(`${BASE}/api/browser/session`, { headers: { Authorization: 'Bearer falsch' } })).status).toBe(401);
+    for (const [method, path] of [['GET', '/session/erfunden/stream'], ['POST', '/session/erfunden/input'], ['DELETE', '/session/erfunden']] as const) {
+      const res = await app.request(`${BASE}/api/browser${path}`, { method, headers: headers('ben'), ...(method === 'POST' ? { body: '{"events":[]}' } : {}) });
+      expect(res.status, path).toBe(404);
+    }
+    // Kein Browser erreichbar: verständliche Meldung ohne Einzelheiten
+    const res = await app.request(`${BASE}/api/browser/session`, { method: 'POST', headers: headers('anna'), body: '{}' });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(await res.text()).not.toContain('127.0.0.1');
+    await close();
+  });
+});
+
+describe('Rahmenformat', () => {
+  it('lässt sich aus beliebigen Stücken wieder zusammensetzen', () => {
+    const image = new Uint8Array(70_000).map((_, i) => i % 251);
+    const all = Buffer.concat([encodeEvent({ type: 'hint', text: 'Grüße' }), encodeFrame(FRAME_IMAGE, image)]);
+    const decoder = new FrameDecoder();
+    const frames = [];
+    for (let i = 0; i < all.length; i += 999) frames.push(...decoder.push(all.subarray(i, i + 999)));
+    expect(frames.map((f) => f.kind)).toEqual([FRAME_STATE, FRAME_IMAGE]);
+    expect(JSON.parse(new TextDecoder().decode(frames[0]!.payload))).toEqual({ type: 'hint', text: 'Grüße' });
+    expect(Buffer.from(frames[1]!.payload).equals(Buffer.from(image))).toBe(true);
+  });
+});

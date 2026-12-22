@@ -4,7 +4,7 @@
  * GatewayClient aus @bh/model-client (Web, OCR, Embeddings, MCP).
  */
 import type { FileSystem } from '@bh/fs';
-import type { GatewayClient } from '@bh/model-client';
+import type { BrowserActRequest, BrowserCheck, BrowserCheckRequest, BrowserOpenRequest, BrowserReadRequest, BrowserReply, BrowserWriteRequest, GatewayClient } from '@bh/model-client';
 
 // ───────────────────────── Dokumente ─────────────────────────
 
@@ -379,7 +379,20 @@ export interface LiveOfficeService {
   run(path: string, code: string, opts: { open: boolean }): Promise<{ result: unknown; bytes?: Uint8Array } | null>;
 }
 
+/** Browser auf dem Server, den der Nutzer neben dem Chat sieht (Gateway prüft die Sicherheitsregeln) */
+export interface BrowserService {
+  /** Seite und Element in Klartext; `confirm` = braucht immer die Zustimmung des Nutzers */
+  check(req: BrowserCheckRequest, signal?: AbortSignal): Promise<BrowserCheck>;
+  open(req: BrowserOpenRequest & { ticket?: string }, signal?: AbortSignal): Promise<BrowserReply>;
+  read(req: BrowserReadRequest, signal?: AbortSignal): Promise<BrowserReply>;
+  act(req: BrowserActRequest & { ticket?: string }, signal?: AbortSignal): Promise<BrowserReply>;
+  write(req: BrowserWriteRequest & { ticket?: string }, signal?: AbortSignal): Promise<BrowserReply>;
+}
+
 export interface Services {
+  /** Tiefe Recherche: background = Host zeigt Hintergrundaufgaben und ihr Ergebnis; parallel = gleichzeitige Modellanfragen (1 oder 2) */
+  research?: { background?: boolean; parallel?: number };
+  browser?: BrowserService;
   liveOffice?: LiveOfficeService;
   documents?: DocumentService;
   python?: PythonService;

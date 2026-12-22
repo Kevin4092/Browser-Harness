@@ -4,7 +4,9 @@ Festgehalten, aber weder beschlossen noch eingeplant. Was umgesetzt wird, wander
 
 ## Eigener Browser neben dem Chat (z. B. für Confluence)
 
-Stand: 22.12.2026 · Status: in Arbeit. Entschieden: Browser auf dem Server, Bild und Eingaben neben dem Chat
+Stand: 22.12.2026 · Status: Version 1 gebaut (Zweig `feature/server-browser`), Einrichtung in
+[deploy/BETRIEB.md](../deploy/BETRIEB.md), Abschnitt „Browser neben dem Chat“. Offen: Abbild bauen und in der Zielumgebung prüfen,
+Test mit dem echten Modell und einer echten Anwendung (Editor, Firmen-SSO), Dateien herunter- und hochladen.
 
 **Ziel.** Der Nutzer öffnet eine oder mehrere Webseiten, der Agent zieht Informationen daraus und schreibt hinein. Beispiel: „Erstelle auf
 der aktuellen Confluence-Seite eine Anleitung, wie man den NetBird-Client einrichtet.“

@@ -28,12 +28,13 @@ const EXAMPLES = [
 ];
 
 /** Die Befehle, die man im Alltag braucht; alle übrigen stehen aufklappbar darunter */
-const MAIN_COMMANDS = ['neu', 'plan', 'zurück', 'init', 'ordner', 'prüfen', 'export'];
+const MAIN_COMMANDS = ['neu', 'plan', 'zurück', 'init', 'ordner', 'recherche', 'prüfen', 'export'];
 
 export function HelpView() {
   const skills = useApp((s) => s.skills);
   const commands = useApp((s) => s.extensions.commands);
   const editor = useApp((s) => !!s.config?.features.officeEditor);
+  const hasBrowser = useApp((s) => !!s.config?.features.serverBrowser);
   const main = MAIN_COMMANDS.map((n) => BUILTIN_COMMANDS.find((c) => c.name === n)).filter((c) => !!c);
   return (
     <main className="page help" aria-labelledby="hilfe-h">
@@ -79,6 +80,26 @@ export function HelpView() {
           <p>Markiere Text oder Zellen und wähle „Dazu schreiben“, dann weiß ich, welche Stelle du meinst. Zum Tippen im Dokument öffnest du es wie gewohnt in Office. Die Ansicht ist nah am Original, aber nicht in jedem Detail gleich; Diagramme zeigt sie nicht.</p>
         </section>
       )}
+
+      {hasBrowser && (
+        <section className="settings-section prose">
+          <h2 className="section-title">Webseiten: der Browser neben dem Chat</h2>
+          <p>Im Seitenbereich gibt es den Reiter „Browser“. Er läuft auf dem Server der Firma; du siehst die Seite live und bedienst sie mit Maus und Tastatur. Anmelden musst du dich darin selbst. Mit „Beenden“ werden Anmeldungen und Cookies gelöscht.</p>
+          <p>Ich kann freigegebene Seiten lesen, ausfüllen und formatierten Text hineinschreiben, zum Beispiel: „Trag die Daten aus diesem Ticket in die Maske im anderen Tab ein“ oder „Schreib auf der aktuellen Wiki-Seite eine Anleitung“.</p>
+          <p>Vor Speichern, Senden, Löschen oder Bestätigen frage ich immer. Solange ein Anmeldefeld zu sehen ist, bleibt der Tab für mich gesperrt, und mit „Für den Agenten freigegeben“ entscheidest du je Tab, ob ich ihn überhaupt sehe.</p>
+          <p>Aus dem Livebild kommst du mit der Tastatur wieder heraus, indem du zweimal Escape drückst. Herunter- und Hochladen von Dateien geht dort noch nicht.</p>
+        </section>
+      )}
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Tiefe Recherche</h2>
+        <p>
+          Schreib <strong>/recherche</strong> und deine Frage, oder sag „recherchiere gründlich …“. Ich lege dir zuerst einen Plan vor: Teilfragen, Quellen und die Suchanfragen, die ins Web gehen. Du kannst ihn ändern, starten oder ablehnen.
+        </p>
+        <p>Dann suche und lese ich in Runden. Jede Angabe braucht ein wörtliches Zitat, das in der Quelle wirklich steht; was sich nicht belegen lässt, fällt weg oder ist gekennzeichnet. Am Ende steht ein Bericht mit nummerierten Quellen im Ordner „Recherchen“ und eine Kurzfassung im Chat.</p>
+        <p>Das läuft im Hintergrund, du kannst weiterschreiben. Unter der Verlaufszeile und bei den Hintergrundaufgaben kannst du „Jetzt abschließen“ oder „Abbrechen“. Eine abgebrochene Recherche setzt <strong>/recherche weiter</strong> fort. Mit <strong>/recherche kurz:</strong> oder <strong>gründlich:</strong> stellst du den Aufwand ein.</p>
+        <p>Der Bericht kann trotzdem irren: Prüfe wichtige Aussagen an der verlinkten Quelle.</p>
+      </section>
 
       <section className="settings-section prose">
         <h2 className="section-title">Serienbriefe</h2>

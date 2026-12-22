@@ -2,6 +2,7 @@
  * Vertrag zwischen Clients (Web, Office-Add-in, Evals) und dem Gateway.
  * Das Gateway (apps/gateway) implementiert genau diese Endpunkte.
  */
+import type { BrowserInput, BrowserInputResult, BrowserReply } from './server-browser.js';
 import type { ModelProfile } from './types.js';
 
 export interface GatewayUser {
@@ -190,6 +191,8 @@ export interface GatewayConfig {
     feedbackCases?: boolean;
     /** Office-Editor (Euro-Office) neben dem Chat */
     officeEditor?: boolean;
+    /** Browser auf dem Server neben dem Chat */
+    serverBrowser?: boolean;
   };
   /** Ankündigungen für alle Nutzer (Banner) */
   announcements?: Announcement[];
@@ -205,6 +208,8 @@ export interface GatewayConfig {
   permissions?: PermissionRuleSet;
   /** Modell für den Planmodus (z. B. größeres Modell), optional */
   planModel?: string;
+  /** Tiefe Recherche: gleichzeitige Modellanfragen je Lauf */
+  research?: { parallel: number };
   /** Domains, die WebFetch abrufen darf (leer = alle öffentlichen) */
   fetchAllowlist?: string[];
 }
@@ -375,11 +380,11 @@ export class GatewayClient {
     return this.opts.token ? { Authorization: `Bearer ${this.opts.token}` } : {};
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
     const f = this.opts.fetchImpl ?? fetch;
     const res = await f(`${this.baseUrl}${path}`, {
       method,
-      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...this.authHeaders() },
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers, ...this.authHeaders() },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       credentials: 'include',
       signal,
@@ -421,8 +426,9 @@ export class GatewayClient {
     return this.request('GET', `/api/skills/${encodeURIComponent(name)}`);
   }
 
-  webSearch(query: string, limit = 8, signal?: AbortSignal): Promise<{ results: WebSearchResult[] }> {
-    return this.request('POST', '/api/tools/web-search', { query, limit }, signal);
+  /** unresponsive = Suchdienste, die nicht geantwortet haben; background = hinter interaktive Suchen zurückstellen */
+  webSearch(query: string, limit = 8, signal?: AbortSignal, opts: { background?: boolean } = {}): Promise<{ results: WebSearchResult[]; unresponsive?: string[] }> {
+    return this.request('POST', '/api/tools/web-search', { query, limit }, signal, opts.background ? { 'X-BH-Priority': 'background' } : {});
   }
 
   webFetch(url: string, maxChars = 50_000, signal?: AbortSignal): Promise<WebFetchResult> {
@@ -451,6 +457,49 @@ export class GatewayClient {
 
   async officeClose(id: string): Promise<void> {
     await this.officeRequest('DELETE', `/${id}`);
+  }
+
+  // ───────────── Browser auf dem Server ─────────────
+
+  private async browserFetch(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+    const f = this.opts.fetchImpl ?? fetch;
+    const res = await f(`${this.baseUrl}/api/browser${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...this.authHeaders() },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: 'include',
+      signal,
+    });
+    if (!res.ok) throw new GatewayError(((await res.json().catch(() => null)) as any)?.error?.message ?? res.statusText, res.status);
+    return res;
+  }
+
+  /** Eigene Sitzung anlegen bzw. die laufende zurückbekommen */
+  async browserOpenSession(width: number, height: number): Promise<{ id: string }> {
+    return (await this.browserFetch('POST', '/session', { width, height })).json();
+  }
+
+  /** Kennung der laufenden Sitzung oder null */
+  async browserSession(): Promise<{ id: string | null }> {
+    return (await this.browserFetch('GET', '/session')).json();
+  }
+
+  async browserEndSession(id: string): Promise<void> {
+    await this.browserFetch('DELETE', `/session/${encodeURIComponent(id)}`);
+  }
+
+  /** Lang laufender Strom mit Bildern und Zuständen (Rahmenformat in server-browser.ts) */
+  browserStream(id: string, signal: AbortSignal): Promise<Response> {
+    return this.browserFetch('GET', `/session/${encodeURIComponent(id)}/stream`, undefined, signal);
+  }
+
+  async browserInput(id: string, events: BrowserInput[]): Promise<BrowserInputResult> {
+    return (await this.browserFetch('POST', `/session/${encodeURIComponent(id)}/input`, { events })).json();
+  }
+
+  /** Aufrufe für die Werkzeuge des Agenten */
+  async browserAgent<T = BrowserReply>(op: 'open' | 'read' | 'check' | 'act' | 'write', body: unknown, signal?: AbortSignal): Promise<T> {
+    return (await this.browserFetch('POST', `/agent/${op}`, body, signal)).json() as Promise<T>;
   }
 
   private async officeRequest(method: string, path: string, body?: Uint8Array): Promise<Response> {
