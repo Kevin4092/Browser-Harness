@@ -67,7 +67,7 @@ async function addImagePage(out: PDFDocument, bytes: Uint8Array, name: string): 
 }
 
 /** Sichtbare Größe und Umrechnung: gedrehte Seiten haben ein gedrehtes Koordinatensystem */
-function visual(page: PDFPage) {
+export function visual(page: PDFPage) {
   const box = page.getCropBox();
   const angle = ((page.getRotation().angle % 360) + 360) % 360;
   const swap = angle === 90 || angle === 270;

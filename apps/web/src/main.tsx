@@ -10,6 +10,7 @@ import './styles/pages.css';
 import './styles/feature-anhang.css';
 import './styles/feature-druck.css';
 import './styles/feature-kontingent.css';
+import './styles/feature-live.css';
 import './styles/feature-palette.css';
 import './styles/feature-rueckmeldung.css';
 import './styles/feature-weitergeben.css';

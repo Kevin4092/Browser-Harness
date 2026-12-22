@@ -1,10 +1,13 @@
-import { At, BookmarkSimple, Check, DownloadSimple, X } from '@phosphor-icons/react';
+import { ArrowsInLineHorizontal, ArrowsOutLineHorizontal, At, BookmarkSimple, Check, DownloadSimple, X } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JobView } from '@bh/agent-core';
 import type { FileChange, PreviewData } from '../agent/protocol';
-import { app, type SideTab } from '../state/app';
+import { app, isLiveDocument, type SideTab } from '../state/app';
 import { useApp, useAsync } from './hooks';
 import { Markdown } from './Markdown';
+import { EditorSlot } from './office/EditorSlot';
+import { OfficePreview } from './office/OfficePreview';
+import { isEditable, type OfficeDocState } from '../state/office-editors';
 import { TrackChanges } from './TrackChanges';
 
 const TABS: { id: SideTab; label: string }[] = [
@@ -137,7 +140,12 @@ function Preview() {
   const path = useApp((s) => s.previewPath);
   const version = useApp((s) => s.filesVersion);
   const knowledgeOk = useApp((s) => s.knowledge.status === 'ready');
-  const { data, error, loading } = useAsync<PreviewData | null>(() => (path ? app.preview(path) : Promise.resolve(null)), [path, version]);
+  const narrow = useApp((s) => s.sideNarrow);
+  const live = useApp((s) => s.settings.liveView);
+  const working = useApp((s) => s.live.running && Object.values(s.session.tools).some((t) => !t.result && ['OfficeEdit', 'OfficeScript'].includes(t.call?.name ?? '') && String(t.call!.input.path ?? '').replace(/^(\.?\/)+/, '') === s.previewPath));
+  const editor = useApp((s) => !!s.config?.features.officeEditor && !!path && isEditable(path) && s.office[path]?.status !== 'failed');
+  const doc = useApp((s) => (path ? s.office[path] : undefined));
+  const { data, error, loading } = useAsync<PreviewData | null>(() => (path && !editor ? app.preview(path) : Promise.resolve(null)), [path, version, editor]);
   if (!path) {
     return (
       <div className="empty-panel">
@@ -147,16 +155,24 @@ function Preview() {
     );
   }
   const name = path.split('/').pop() ?? path;
+  const document = isLiveDocument(path);
   return (
-    <div className="preview">
+    <div className={`preview${editor ? ' is-editor' : ''}`}>
       <header className="preview-head">
         <h2 className="preview-title" title={path}>
           {name}
         </h2>
         <p className="quiet small">
           {path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Arbeitsordner'}
-          {data && 'size' in data ? ` · ${formatBytes(data.size)}` : ''}
+          {data && 'size' in data && !editor ? ` · ${formatBytes(data.size)}` : ''}
+          {editor && <span role="status"> · {officeStatusText(doc, working)}</span>}
         </p>
+        {doc?.status === 'failed' && <p className="quiet small">Der Office-Editor ist gerade nicht nutzbar, deshalb nur die Ansicht. {doc.error}</p>}
+        {working && !editor && (
+          <p className="live-state" role="status">
+            Ich arbeite gerade daran …
+          </p>
+        )}
         <div className="preview-actions">
           <button type="button" className="quiet-btn" onClick={() => app.insertIntoComposerMention(path)}>
             <At size={14} aria-hidden /> Erwähnen
@@ -169,13 +185,32 @@ function Preview() {
           <button type="button" className="quiet-btn" onClick={() => void app.downloadFile(path)}>
             <DownloadSimple size={14} aria-hidden /> Herunterladen
           </button>
+          {(document || data?.kind === 'pdf') && (
+            <button type="button" className="quiet-btn only-wide" onClick={() => app.setSideNarrow(!narrow)}>
+              {narrow ? <ArrowsOutLineHorizontal size={14} aria-hidden /> : <ArrowsInLineHorizontal size={14} aria-hidden />} {narrow ? 'Breiter' : 'Schmaler'}
+            </button>
+          )}
+          {document && (
+            <label className="live-toggle" title="Zeigt von selbst das Dokument, an dem ich gerade arbeite">
+              <input type="checkbox" checked={live} onChange={(e) => void app.updateSettings({ liveView: e.target.checked }, false)} /> Live mitlaufen
+            </label>
+          )}
         </div>
       </header>
-      {loading && !data && <p className="quiet">Wird geladen …</p>}
+      {editor && <EditorSlot key={path} path={path} />}
+      {loading && !editor && !data && <p className="quiet">Wird geladen …</p>}
       {error && <p className="error-text">Die Vorschau ist nicht möglich: {error}</p>}
-      {data && <PreviewBody data={data} />}
+      {/* Beim Wechsel der Datei nicht kurz den alten Inhalt unter dem neuen Namen zeigen */}
+      {data && !editor && data.path === path && <PreviewBody data={data} />}
     </div>
   );
+}
+
+function officeStatusText(doc: OfficeDocState | undefined, working: boolean): string {
+  if (!doc || doc.status === 'loading') return 'wird geöffnet …';
+  if (doc.error) return doc.error;
+  if (working) return 'ich arbeite gerade daran …';
+  return doc.saving ? 'wird gespeichert …' : 'wird von selbst gespeichert';
 }
 
 function PreviewBody({ data }: { data: PreviewData }) {
@@ -201,6 +236,8 @@ function PreviewBody({ data }: { data: PreviewData }) {
           {source || target?.line ? <LineNumbered text={data.text} highlight={target?.line} /> : <Markdown text={data.text} className="preview-doc" />}
         </>
       );
+    case 'office':
+      return <OfficePreview key={data.path} path={data.path} view={data.view} data={data.data} />;
     case 'html':
       return <iframe className="preview-frame" title={data.path} sandbox="" srcDoc={data.html} />;
     case 'text':

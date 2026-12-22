@@ -26,6 +26,8 @@ export interface ExtractedDocument {
   pagesWithoutText?: number[];
   metadata?: Record<string, string | number>;
   warnings?: string[];
+  /** Kommentare (Word), quote = kommentierte Stelle */
+  comments?: { author: string; date?: string; quote: string; text: string }[];
 }
 
 export interface ExtractOptions {
@@ -39,10 +41,13 @@ export interface ExtractOptions {
   maxRows?: number;
 }
 
+/** Zellwert; { v, z } = Zahl mit Excel-Zahlenformat, z. B. ein Datum als { v: 46380, z: 'dd.mm.yyyy' } */
+export type SheetCell = string | number | boolean | null | { v: number; z: string } | { /** Formel ohne „=“, englische Funktionsnamen */ f: string };
+
 export type CreateDocumentSpec =
   | { format: 'docx'; markdown: string; title?: string }
   | { format: 'pdf'; markdown: string; title?: string }
-  | { format: 'xlsx'; sheets: { name: string; rows: (string | number | boolean | null)[][] }[] }
+  | { format: 'xlsx'; sheets: { name: string; rows: SheetCell[][] }[] }
   | { format: 'pptx'; slides: { title: string; bullets?: string[]; notes?: string }[]; title?: string };
 
 export interface PdfFormField {
@@ -52,13 +57,15 @@ export interface PdfFormField {
   options?: string[];
 }
 
-/** Gezielte Änderung einer bestehenden Word- oder Excel-Datei (Formatierung bleibt erhalten) */
+/** Gezielte Änderung einer bestehenden Word-, Excel- oder PowerPoint-Datei (Formatierung bleibt erhalten) */
 export interface OfficeEditSpec {
-  /** Word: Textstellen ersetzen */
-  replacements?: { find: string; replace: string; all?: boolean }[];
+  /** Word und PowerPoint: Textstellen ersetzen; slide = nur auf dieser Folie (1-basiert) */
+  replacements?: { find: string; replace: string; all?: boolean; slide?: number }[];
+  /** Word: Kommentare an Textstellen; der Text selbst bleibt unverändert */
+  comments?: { find: string; text: string }[];
   /** Word: als Änderungsverfolgung (annehmen/ablehnen in Word) statt direkt */
   trackChanges?: boolean;
-  /** Name, unter dem Änderungsverfolgungen erscheinen */
+  /** Name, unter dem Änderungsverfolgungen und Kommentare erscheinen */
   author?: string;
   /** Excel: Zellen setzen; value "=…" oder formula = Formel (englische Funktionsnamen) */
   cells?: { cell: string; sheet?: string; value?: string | number | boolean | null; formula?: string }[];
@@ -105,6 +112,104 @@ export interface DataTable {
 /** Ordnet Platzhalter und Spalten einander zu: „Straße_Nr.“ und „straße nr“ meinen dasselbe Feld */
 export const fieldKey = (s: string): string => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
+/** CSS-Eigenschaften in der Schreibweise von React */
+export type ViewStyle = Record<string, string | number>;
+
+export interface CellView {
+  text: string;
+  /** Verweis in WorkbookView.styles */
+  style?: number;
+  /** Zahlen stehen ohne eigene Ausrichtung rechts */
+  numeric?: boolean;
+  formula?: string;
+  /** Ergebnis stammt noch von vor der Änderung; Excel rechnet es beim Öffnen neu */
+  stale?: boolean;
+  changed?: boolean;
+}
+
+export interface SheetView {
+  name: string;
+  /** Spaltenbreiten in px, 0 = ausgeblendet */
+  widths: number[];
+  /** Zeile fehlt in rows, wenn sie ausgeblendet ist; n = Zeilennummer, 1-basiert */
+  rows: { n: number; height?: number; cells: (CellView | null)[] }[];
+  merges: { row: number; col: number; rows: number; cols: number }[];
+  /** Belegte Größe des ganzen Blatts */
+  totalRows: number;
+  totalCols: number;
+  changed: number;
+}
+
+export interface TextParagraph {
+  style: ViewStyle;
+  bullet?: { text: string; style: ViewStyle };
+  runs: { text: string; style: ViewStyle }[];
+}
+
+export interface ShapeView {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Drehung, Füllung, Rand und Form */
+  style: ViewStyle;
+  /** Verweis in DeckView.images */
+  image?: number;
+  line?: { color: string; width: number; flip: boolean };
+  text?: { style: ViewStyle; paragraphs: TextParagraph[] };
+  table?: { widths: number[]; rows: { height: number; cells: { style: ViewStyle; paragraphs: TextParagraph[]; colSpan?: number; rowSpan?: number }[] }[] };
+  /** Inhalt, den die Ansicht nicht zeichnen kann, z. B. "Diagramm" */
+  label?: string;
+  changed?: boolean;
+}
+
+export interface SlideView {
+  n: number;
+  background: string;
+  backgroundImage?: number;
+  shapes: ShapeView[];
+  notes?: string;
+  hidden?: boolean;
+}
+
+/** Word zeichnet die Oberfläche selbst aus der Datei; before = Absatztexte (ohne Leerraum) vor der letzten Änderung */
+export type OfficeView =
+  | { type: 'docx'; before?: string[] }
+  | { type: 'xlsx'; sheets: SheetView[]; styles: ViewStyle[]; active: number }
+  | { type: 'pptx'; width: number; height: number; slides: SlideView[]; images: string[] };
+
+export interface InvoiceParty {
+  name: string;
+  address: string;
+  vatId?: string;
+  taxNumber?: string;
+}
+
+export interface EInvoice {
+  /** z. B. "XRechnung (UBL)" oder "ZUGFeRD/Factur-X EN 16931 (CII)" */
+  format: string;
+  kind: string;
+  number: string;
+  /** Datumsangaben als JJJJ-MM-TT */
+  issueDate?: string;
+  dueDate?: string;
+  deliveryDate?: string;
+  currency: string;
+  seller: InvoiceParty;
+  buyer: InvoiceParty;
+  /** Leitweg-ID bzw. Referenz des Käufers */
+  buyerReference?: string;
+  orderReference?: string;
+  lines: { id: string; name: string; description?: string; quantity?: number; unit?: string; unitPrice?: number; net?: number; taxRate?: number }[];
+  taxes: { category: string; rate?: number; basis?: number; amount?: number; reason?: string }[];
+  totals: { lines?: number; allowances?: number; charges?: number; net?: number; tax?: number; gross?: number; prepaid?: number; due?: number };
+  payment: { iban?: string; bic?: string; reference?: string; terms?: string };
+  notes: string[];
+  /** Fehler (falsche Summe, fehlende Pflichtangabe) und Hinweise */
+  problems: { level: 'fehler' | 'hinweis'; text: string }[];
+}
+
 export interface TemplateResult {
   bytes: Uint8Array;
   /** Platzhalter bzw. Formularfelder, für die es keinen Wert gab */
@@ -135,9 +240,15 @@ export interface DocumentService {
   create(spec: CreateDocumentSpec): Promise<Uint8Array>;
   listPdfFormFields(bytes: Uint8Array): Promise<PdfFormField[]>;
   fillPdfForm(bytes: Uint8Array, values: Record<string, string | boolean>, flatten?: boolean): Promise<Uint8Array>;
-  /** Bestehende .docx/.xlsx gezielt ändern; wirft bei nicht gefundenem oder mehrdeutigem Text */
-  editOffice?(bytes: Uint8Array, kind: 'docx' | 'xlsx', spec: OfficeEditSpec): Promise<OfficeEditResult>;
+  /** Bestehende .docx/.xlsx/.pptx gezielt ändern; wirft bei nicht gefundenem oder mehrdeutigem Text */
+  editOffice?(bytes: Uint8Array, kind: 'docx' | 'xlsx' | 'pptx', spec: OfficeEditSpec): Promise<OfficeEditResult>;
   assemblePdf?(spec: PdfAssembleSpec): Promise<PdfAssembleResult>;
+  /** Zeichenmodell für die Live-Ansicht; before = Fassung vor der letzten Änderung, um Geändertes zu markieren */
+  viewOffice?(bytes: Uint8Array, kind: 'docx' | 'xlsx' | 'pptx', before?: Uint8Array): Promise<OfficeView>;
+  /** Legt erkannten Text unsichtbar über die Seiten eines Scans, damit das PDF durchsuchbar wird */
+  addPdfText?(bytes: Uint8Array, pages: { page: number; text: string }[]): Promise<{ bytes: Uint8Array; warnings: string[] }>;
+  /** Liest eine E-Rechnung (XRechnung oder ZUGFeRD/Factur-X, auch im PDF eingebettet) und prüft sie; wirft, wenn es keine ist */
+  readInvoice?(bytes: Uint8Array, path: string): Promise<EInvoice>;
   readTable?(bytes: Uint8Array, path: string, sheet?: string): Promise<DataTable>;
   /** Platzhalter einer Word-Vorlage bzw. Felder eines PDF-Formulars */
   listPlaceholders?(bytes: Uint8Array, kind: 'docx' | 'pdf'): Promise<string[]>;
@@ -259,7 +370,17 @@ export class MemoryVectorStore implements VectorStore {
   }
 }
 
+/** Dokumente, die der Nutzer im Office-Editor neben dem Chat offen hat */
+export interface LiveOfficeService {
+  /**
+   * Führt ein Skript im geöffneten Dokument aus und speichert die Datei.
+   * null = Editor nicht nutzbar bzw. Datei nicht offen (open: false); bytes fehlt, wenn sich nichts geändert hat.
+   */
+  run(path: string, code: string, opts: { open: boolean }): Promise<{ result: unknown; bytes?: Uint8Array } | null>;
+}
+
 export interface Services {
+  liveOffice?: LiveOfficeService;
   documents?: DocumentService;
   python?: PythonService;
   shell?: ShellService;

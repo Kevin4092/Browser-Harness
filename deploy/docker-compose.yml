@@ -1,4 +1,5 @@
 # Browser Harness: Gateway + SearXNG + Caddy (TLS).  Start:  cd deploy && cp .env.example .env && docker compose up -d --build
+# Der Office-Editor (Dienst "office") läuft nur mit COMPOSE_PROFILES=office in der .env, siehe BETRIEB.md.
 # Das Sprachmodell (vLLM) läuft in der Regel auf einem eigenen GPU-Server; ein Beispiel steht unten auskommentiert.
 
 name: browser-harness
@@ -15,13 +16,19 @@ services:
     environment:
       BH_PUBLIC_URL: "https://${BH_HOSTNAME}"
       BH_SEARXNG_URL: "http://searxng:8080"
+      # Office-Editor: Ohne BH_OFFICE_JWT_SECRET bleibt die Adresse leer und das Gateway schaltet ihn ab.
+      BH_OFFICE_URL: "${BH_OFFICE_JWT_SECRET:+https://${BH_HOSTNAME}:${BH_OFFICE_PORT:-8443}}"
+      BH_OFFICE_INTERNAL_URL: "http://office"
+      BH_OFFICE_GATEWAY_URL: "http://gateway:8787"
+      BH_OFFICE_JWT_SECRET: "${BH_OFFICE_JWT_SECRET:-}"
     volumes:
       - ./config/gateway-config.json:/config/config.json:ro
       - ./config/anweisungen:/config/anweisungen:ro   # optional: Firmen-/Abteilungsanweisungen als Dateien
       - gateway-data:/data
+      - ./schriften:/usr/local/share/fonts/firma:ro   # Hausschriften für Vorschau und PDF-Umwandlung
     depends_on:
       - searxng
-    networks: [intern]
+    networks: [intern, office]
     # Kein veröffentlichter Port: Erreichbar nur über Caddy.
 
   searxng:
@@ -33,14 +40,43 @@ services:
       - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
     networks: [intern]
 
+  # Office-Editor (Euro-Office Document Server), nur mit dem Profil "office"
+  office:
+    image: ghcr.io/euro-office/documentserver:v9.3.10
+    profiles: [office]
+    restart: unless-stopped
+    environment:
+      JWT_ENABLED: "true"
+      JWT_SECRET: "${BH_OFFICE_JWT_SECRET:-}"
+      # Der Editor darf Dateien vom Gateway im Docker-Netz (private Adresse) abholen.
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+      # Kein Nachladen von Plugins aus dem Internet
+      PLUGINS_ENABLED: "false"
+    volumes:
+      - ./schriften:/usr/share/fonts/truetype/firma:ro
+    tmpfs:
+      # geöffnete Dokumente und Zwischenergebnisse der Umwandlung nur im Arbeitsspeicher
+      - /var/lib/euro-office/documentserver:size=1g
+    mem_limit: 4g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthcheck | grep -q true"]
+      interval: 30s
+      timeout: 10s
+      start_period: 180s
+      retries: 3
+    networks: [office]
+    # Kein veröffentlichter Port: Erreichbar nur über Caddy (eigener Port, siehe Caddyfile).
+
   caddy:
     image: caddy:2
     restart: unless-stopped
     environment:
       BH_HOSTNAME: "${BH_HOSTNAME}"
+      BH_OFFICE_PORT: "${BH_OFFICE_PORT:-8443}"
     ports:
       - "80:80"
       - "443:443"
+      - "${BH_OFFICE_PORT:-8443}:${BH_OFFICE_PORT:-8443}"   # Office-Editor
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./zertifikate:/zertifikate:ro      # optional: eigenes Zertifikat der Firmen-CA (siehe Caddyfile)
@@ -48,7 +84,7 @@ services:
       - caddy-config:/config
     depends_on:
       - gateway
-    networks: [intern]
+    networks: [intern, office]
 
   # --- Beispiel: Sprachmodell mit vLLM (GPU-Server, NVIDIA Container Toolkit nötig) -------------------------
   # Zum Aktivieren Kommentarzeichen entfernen und in config/gateway-config.json unter "models" eintragen:
@@ -111,6 +147,9 @@ services:
 
 networks:
   intern:
+  # Netz für den Office-Editor ohne Zugang nach außen: Er erreicht nur Gateway und Caddy.
+  office:
+    internal: true
 
 volumes:
   gateway-data:

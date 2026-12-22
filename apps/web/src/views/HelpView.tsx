@@ -20,6 +20,10 @@ const EXAMPLES = [
   'Suche in den Verträgen nach Kündigungsfristen und schreib sie in eine Übersicht.',
   'Mach aus @notiz.txt ein ordentliches Protokoll als Word-Datei.',
   'Vergleiche die beiden Vertragsfassungen und erkläre mir die Unterschiede.',
+  'Prüfe die E-Rechnungen im Ordner Eingang und schreib sie in eine Excel-Liste.',
+  'Geh alle Mietverträge einzeln durch und liste Mieter, Miete und Vertragsende auf.',
+  'Kommentiere in @vertrag.docx die Stellen, die ich nachverhandeln sollte.',
+  'Trag die Kündigungsfristen aus den Verträgen in eine Kalenderdatei für Outlook ein.',
   'Führe alle PDFs im Ordner zu einer Datei mit Seitenzahlen zusammen.',
 ];
 
@@ -29,6 +33,7 @@ const MAIN_COMMANDS = ['neu', 'plan', 'zurück', 'init', 'ordner', 'prüfen', 'e
 export function HelpView() {
   const skills = useApp((s) => s.skills);
   const commands = useApp((s) => s.extensions.commands);
+  const editor = useApp((s) => !!s.config?.features.officeEditor);
   const main = MAIN_COMMANDS.map((n) => BUILTIN_COMMANDS.find((c) => c.name === n)).filter((c) => !!c);
   return (
     <main className="page help" aria-labelledby="hilfe-h">
@@ -60,10 +65,41 @@ export function HelpView() {
         </ul>
       </section>
 
+      {editor ? (
+        <section className="settings-section prose">
+          <h2 className="section-title">Word, Excel und PowerPoint neben dem Chat</h2>
+          <p>Docx-, xlsx- und pptx-Dateien öffnen sich rechts neben dem Chat im Editor. Du kannst dort selbst tippen. Gespeichert wird von selbst, direkt in deinen Ordner.</p>
+          <p>Markiere Text oder Zellen und schreib mir, was sich ändern soll. Die Stelle geht mit deiner Nachricht mit. Meine Änderungen machst du im Editor mit Strg + Z rückgängig.</p>
+          <p>Ändert ein anderes Programm die Datei, während du ungespeicherte Änderungen hast, fragt die Ansicht, welche Fassung bleibt.</p>
+        </section>
+      ) : (
+        <section className="settings-section prose">
+          <h2 className="section-title">Live-Ansicht</h2>
+          <p>Arbeite ich an einer Word-, Excel- oder PowerPoint-Datei, erscheint sie neben dem Chat. Geändertes ist markiert, und die Ansicht springt an die Stelle. Excel-Formeln rechne ich gleich mit.</p>
+          <p>Markiere Text oder Zellen und wähle „Dazu schreiben“, dann weiß ich, welche Stelle du meinst. Zum Tippen im Dokument öffnest du es wie gewohnt in Office. Die Ansicht ist nah am Original, aber nicht in jedem Detail gleich; Diagramme zeigt sie nicht.</p>
+        </section>
+      )}
+
       <section className="settings-section prose">
         <h2 className="section-title">Serienbriefe</h2>
         <p>Schreib in deine Word-Vorlage Platzhalter in doppelten geschweiften Klammern, zum Beispiel {'{{Nachname}}'}. Leg eine Excel- oder CSV-Tabelle dazu, deren Überschriften genauso heißen.</p>
         <p>Sag mir dann, welche Vorlage und welche Tabelle ich nehmen soll. Für jede Zeile entsteht eine eigene Datei. Word-Seriendruckfelder und PDF-Formulare gehen auch.</p>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Viele Dateien, E-Rechnungen und Scans</h2>
+        <p>
+          <strong>Viele Dateien:</strong> Sag „geh alle Dateien einzeln durch“. Jede bekommt einen eigenen Durchgang, das Ergebnis steht in einer Excel-Tabelle. Brichst du ab oder gibt es Fehler, mache ich beim nächsten Mal nur mit dem Rest weiter. Den Stand speichere ich im Ordner .harness/stapel.
+        </p>
+        <p>
+          <strong>E-Rechnungen:</strong> XRechnung und ZUGFeRD lese ich mit den genauen Werten aus und prüfe Summen, Umsatzsteuer, Pflichtangaben und IBAN. Eine amtliche Prüfung ersetzt das nicht.
+        </p>
+        <p>
+          <strong>Scans:</strong> Auf Wunsch lege ich den erkannten Text unsichtbar in eine Kopie des PDFs. Danach kannst du darin suchen. Die Seite stimmt, die Markierung liegt nur ungefähr richtig.
+        </p>
+        <p>
+          <strong>Termine:</strong> Fristen speichere ich als Kalenderdatei, die du in Outlook importierst. Prüfe berechnete Fristen, bevor du dich darauf verlässt.
+        </p>
       </section>
 
       <section className="settings-section">

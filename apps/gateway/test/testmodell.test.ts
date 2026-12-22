@@ -90,6 +90,11 @@ describe('Testmodell über OpenAIClient', () => {
       ['führe a.pdf, b.pdf und c.pdf zusammen in d.pdf', 'PdfPages', { sources: [{ path: 'a.pdf' }, { path: 'b.pdf' }, { path: 'c.pdf' }], output_path: 'd.pdf' }],
       ['serienbrief v.docx mit k.xlsx in Briefe', 'MailMerge', { template: 'v.docx', data: 'k.xlsx', output_dir: 'Briefe' }],
       ['entpacke x.zip', 'Unpack', { paths: ['x.zip'] }],
+      ['prüfe e-rechnung r.xml', 'InvoiceRead', { paths: ['r.xml'] }],
+      ['e-rechnungen *.xml in liste.xlsx', 'InvoiceExport', { pattern: '*.xml', output_path: 'liste.xlsx' }],
+      ['mach scan.pdf durchsuchbar', 'PdfOcr', { paths: ['scan.pdf'] }],
+      ['termin Kündigung am 2026-09-30 in f.ics', 'Calendar', { events: [{ title: 'Kündigung', start: '2026-09-30', reminders: ['1 Tag'] }], output_path: 'f.ics' }],
+      ['stapel *.txt in liste.xlsx: Fasse zusammen', 'Batch', { pattern: '*.txt', output_path: 'liste.xlsx', instruction: 'Fasse zusammen' }],
     ];
     for (const [text, name, args] of cases) {
       const out = await run(model, text, { [name]: 'Erledigt' }, [...ALL_TOOLS, tool(name)]);

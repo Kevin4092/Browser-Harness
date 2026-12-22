@@ -100,6 +100,16 @@ export function SettingsView() {
         </label>
       </section>
 
+      <section className="settings-section" aria-labelledby="live-h">
+        <h2 id="live-h" className="section-title">
+          Live-Ansicht
+        </h2>
+        <label className="toggle">
+          <input type="checkbox" checked={settings.liveView} onChange={(e) => void app.updateSettings({ liveView: e.target.checked }, false)} />
+          <span>Word-, Excel- und PowerPoint-Dateien neben dem Chat zeigen, während ich daran arbeite</span>
+        </label>
+      </section>
+
       <section className="settings-section" aria-labelledby="sprache-h">
         <h2 id="sprache-h" className="section-title">
           Sprache

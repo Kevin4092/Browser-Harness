@@ -5,6 +5,7 @@
 import type {
   AgentEvent,
   MemoryEntry,
+  OfficeView,
   OutputStyle,
   PermissionDecision,
   PermissionMode,
@@ -175,6 +176,8 @@ export type PreviewData =
   | { kind: 'image'; path: string; dataUrl: string; size: number }
   | { kind: 'pdf'; path: string; pages: { page: number; dataUrl: string }[]; pageCount: number; text?: string; size: number }
   | { kind: 'document'; path: string; format: string; markdown: string; sheets?: { name: string; rows: number; cols: number }[]; size: number; warnings?: string[] }
+  /** Live-Ansicht; data = Word-Datei, die die Oberfläche selbst zeichnet */
+  | { kind: 'office'; path: string; size: number; view: OfficeView; data?: ArrayBuffer }
   | { kind: 'html'; path: string; html: string; size: number }
   | { kind: 'binary'; path: string; size: number; message: string }
   | { kind: 'missing'; path: string };
@@ -249,6 +252,12 @@ export interface WorkerApi {
   exportSession(arg: { id?: string; withSteps: boolean }): Promise<string>;
   /** Sitzungsdatei als neue lokale Sitzung anlegen und öffnen */
   importSession(arg: { json: string }): Promise<SessionSnapshot>;
+  officeOpen(arg: { path: string; dark: boolean }): Promise<OfficeSession>;
+  /** copy = nach einem Konflikt als neue Datei neben dem Original sichern */
+  officeSave(arg: { path: string; copy?: boolean; byAgent?: boolean }): Promise<{ result: OfficeSaveResult; path: string }>;
+  officeClose(arg: { path: string }): Promise<void>;
+  /** Prüft, ob offene Dokumente außerhalb geändert wurden */
+  officeCheck(arg: Record<string, never>): Promise<void>;
 }
 
 /** Methoden der Oberfläche (Rückfragen aus dem Worker) */
@@ -256,7 +265,23 @@ export interface HostApi {
   requestPermission(arg: PermissionRequest): Promise<PermissionDecision>;
   askUser(arg: { questions: Question[] }): Promise<string[][]>;
   approvePlan(arg: { plan: string }): Promise<PlanApproval>;
+  /** Ungesicherte Eingaben aus dem Office-Editor sichern; close = danach alle Dokumente schließen */
+  officeFlush(arg: { close?: boolean }): Promise<void>;
+  /** Skript im offenen Dokument ausführen; null = nicht offen bzw. Editor nicht nutzbar */
+  officeRun(arg: { path: string; code: string; open: boolean }): Promise<{ result: unknown } | null>;
 }
+
+export interface OfficeSession {
+  id: string;
+  /** Adresse der Editor-Bibliothek */
+  script: string;
+  config: Record<string, unknown>;
+  /** Skript, das die Auswahl des Nutzers liefert */
+  selection: string;
+}
+
+/** conflict = die Datei wurde inzwischen von einem anderen Programm geändert, nichts überschrieben */
+export type OfficeSaveResult = 'saved' | 'unchanged' | 'conflict';
 
 export type WorkerEvent =
   | { type: 'agent'; event: AgentEvent }
@@ -264,6 +289,8 @@ export type WorkerEvent =
   | { type: 'sessions'; sessions: SessionMeta[] }
   | { type: 'folders'; folders: MountedFolder[] }
   | { type: 'files_changed'; paths: string[] }
+  /** Eine im Office-Editor offene Datei hat jetzt einen anderen Inhalt als der Editor */
+  | { type: 'office_changed'; path: string }
   | { type: 'index'; progress: IndexProgressInfo }
   | { type: 'skills'; skills: SkillInfo[] }
   | { type: 'extensions'; extensions: ExtensionsInfo }

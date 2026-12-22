@@ -15,7 +15,7 @@ export type ChangePreview =
   | { type: 'binary'; path: string; summary: string; exists: boolean }
   | { type: 'delete'; paths: string[] }
   | { type: 'move'; from: string; to: string }
-  | { type: 'code'; language: 'python' | 'bash'; code: string; description?: string }
+  | { type: 'code'; language: 'python' | 'bash' | 'javascript'; code: string; description?: string }
   | { type: 'text'; text: string };
 
 export interface ToolResult {
@@ -76,6 +76,8 @@ export interface SubagentOptions {
   agent?: string;
   /** "recherche" = nur Lesewerkzeuge, "allgemein" = alle Werkzeuge (Schreiben mit Rückfrage wie beim Hauptagenten) */
   type: 'recherche' | 'allgemein';
+  /** Einzelschritte nicht an die Oberfläche melden (Batch zeigt stattdessen eine Zeile je Datei) */
+  silent?: boolean;
 }
 
 export interface Tool<I = any> {

@@ -881,6 +881,7 @@ export class Agent {
       this.permissions.mode === 'plan' || this.permissions.mode === 'readonly' ? 'readonly' : readOnlyAgent && !def ? 'readonly' : this.permissions.mode;
     const permissions = new PermissionManager(subMode);
     permissions.inheritFrom(this.permissions);
+    let failure = '';
     const sub = new Agent({
       ...this.opts,
       model: m.model,
@@ -895,7 +896,10 @@ export class Agent {
       isSubagent: true,
       maxTurns: 60,
       context: { ...this.opts.context, agentRole: def ? { name: def.name, prompt: def.prompt } : undefined },
-      onEvent: (event) => this.emit({ type: 'subagent', parentCallId, description: def ? `${def.name}: ${o.description}` : o.description, event }),
+      onEvent: (event) => {
+        if (event.type === 'error') failure = event.message;
+        if (!o.silent) this.emit({ type: 'subagent', parentCallId, description: def ? `${def.name}: ${o.description}` : o.description, event });
+      },
     });
     const onAbort = () => sub.abort();
     parentSignal.addEventListener('abort', onAbort, { once: true });
@@ -905,7 +909,7 @@ export class Agent {
       parentSignal.removeEventListener('abort', onAbort);
     }
     const last = [...sub.state.messages].reverse().find((x) => x.role === 'assistant' && messageText(x).trim() && !x.tool_calls?.length);
-    return last ? messageText(last) : '(Der Unteragent hat keinen Bericht geliefert.)';
+    return last ? messageText(last) : `(Der Unteragent hat keinen Bericht geliefert.${failure ? ` ${failure}` : ''})`;
   }
 
   // ───────────────────────── Versionen (neu erzeugen / bearbeiten) ─────────────────────────

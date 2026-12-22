@@ -122,6 +122,8 @@ export async function createDocx(markdown: string, title?: string): Promise<Uint
   const doc = new Document({
     title,
     creator: 'Browser Harness',
+    // Sonst prüft Word die Rechtschreibung auf Englisch
+    styles: { default: { document: { run: { language: { value: 'de-DE' } } } } },
     numbering: { config: [{ reference: 'bullet', levels: bulletLevels }, { reference: 'num', levels: numLevels }] },
     sections: [{ children }],
   });

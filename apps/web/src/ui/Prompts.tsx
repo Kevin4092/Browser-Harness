@@ -29,9 +29,11 @@ export function permissionHeading(req: PermissionRequest): { node: ReactNode; da
     case 'binary':
       return { node: p.exists ? <>Darf ich {b(base(p.path))} überschreiben?</> : <>Darf ich {b(base(p.path))} anlegen?</>, danger: danger || p.exists };
     case 'code':
-      return { node: p.language === 'python' ? <>Darf ich dieses Python-Programm ausführen?</> : <>Darf ich diesen Befehl ausführen?</>, danger };
+      return { node: p.language === 'python' ? <>Darf ich dieses Python-Programm ausführen?</> : p.language === 'javascript' ? <>Darf ich das im Dokument ändern{p.description ? <>: {b(p.description)}</> : null}?</> : <>Darf ich diesen Befehl ausführen?</>, danger };
     case 'text':
       if (req.toolName === 'MailMerge') return { node: <>Darf ich diese Dokumente aus {b(req.title)} erstellen?</>, danger };
+      if (req.toolName === 'Batch') return { node: <>Darf ich diese Dateien nacheinander bearbeiten?</>, danger };
+      if (req.toolName === 'PdfOcr') return { node: <>Darf ich diese Scans durchsuchbar machen?</>, danger };
       if (req.toolName === 'Unpack') return { node: <>Darf ich {b(req.title)} entpacken?</>, danger };
       if (req.toolName === 'Copy') return { node: <>Darf ich {b(req.title)} kopieren?</>, danger };
       return { node: <>Darf ich „{req.toolLabel}“ ausführen{req.title ? <>: {b(req.title)}</> : null}?</>, danger };
@@ -62,6 +64,15 @@ function PreviewBody({ preview }: { preview: ChangePreview }) {
     case 'binary':
       return <p className="prompt-text">{preview.summary}</p>;
     case 'code':
+      if (preview.language === 'javascript')
+        return (
+          <details className="prompt-details">
+            <summary>Technische Einzelheiten</summary>
+            <pre className="code prompt-code">
+              <code>{preview.code}</code>
+            </pre>
+          </details>
+        );
       return (
         <>
           {preview.description && <p>{preview.description}</p>}

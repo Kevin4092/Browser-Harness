@@ -1,0 +1,128 @@
+/**
+ * Bindeglied zwischen Dateien und Office-Editor im Agenten-Worker: übergibt Dokumente an das Gateway, schreibt
+ * gespeicherte Fassungen zurück und merkt, wenn eine offene Datei von anderer Seite geändert wurde.
+ */
+import type { LiveOfficeService, Tool, Workspace } from '@bh/agent-core';
+import type { GatewayClient } from '@bh/model-client';
+import { liveKind, selectionScript, wrapScript } from '@bh/tools';
+import type { OfficeSaveResult, OfficeSession } from './protocol';
+
+export interface OfficeHost {
+  flush(close?: boolean): Promise<void>;
+  run(arg: { path: string; code: string; open: boolean }): Promise<{ result: unknown } | null>;
+}
+
+interface Doc {
+  id: string;
+  /** Inhalt der Datei, wie ihn der Editor kennt */
+  base: Uint8Array;
+  /** Fassung des Editors, die wegen eines Konflikts nicht geschrieben wurde */
+  pending?: Uint8Array;
+  /** Zugriffe auf dieselbe Datei nacheinander */
+  queue: Promise<unknown>;
+}
+
+const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+export class OfficeLink implements LiveOfficeService {
+  private docs = new Map<string, Doc>();
+  constructor(private o: { gateway: GatewayClient; host: OfficeHost; workspace(): Workspace; changed(path: string): void }) {}
+
+  private inTurn<T>(doc: Doc, fn: () => Promise<T>): Promise<T> {
+    const next = doc.queue.then(fn, fn);
+    doc.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  async open(path: string, dark: boolean): Promise<OfficeSession> {
+    const kind = liveKind(path);
+    if (!kind) throw new Error('Diese Datei öffnet der Office-Editor nicht.');
+    const base = await this.o.workspace().fs.readFile(path);
+    const s = await this.o.gateway.officeOpen(base, path.split('/').pop()!, dark);
+    this.docs.set(path, { id: s.id, base, queue: Promise.resolve() });
+    return { ...s, selection: wrapScript(selectionScript(kind), kind, { readOnly: true }) };
+  }
+
+  async close(path: string): Promise<void> {
+    const doc = this.docs.get(path);
+    this.docs.delete(path);
+    if (doc) await this.o.gateway.officeClose(doc.id).catch(() => undefined);
+  }
+
+  /** @param byAgent Änderung des Agenten: gehört zum laufenden Zug und lässt sich zurückspulen */
+  save(path: string, opts: { copy?: boolean; byAgent?: boolean } = {}): Promise<{ result: OfficeSaveResult; path: string }> {
+    const doc = this.docs.get(path);
+    if (!doc) return Promise.resolve({ result: 'unchanged', path });
+    return this.inTurn(doc, async () => {
+      const ws = this.o.workspace();
+      const bytes = await this.o.gateway.officeSave(doc.id);
+      if (opts.copy) {
+        const data = bytes ?? doc.pending ?? doc.base;
+        const target = await this.copyName(path);
+        await ws.writeByUser(target, data);
+        return { result: 'saved', path: target };
+      }
+      if (!bytes) return { result: 'unchanged', path };
+      const current = await ws.fs.readFile(path).catch(() => null);
+      if (!current || !same(current, doc.base)) {
+        doc.pending = bytes;
+        return { result: 'conflict', path };
+      }
+      doc.base = bytes;
+      if (opts.byAgent) await ws.write(path, bytes);
+      else await ws.writeByUser(path, bytes);
+      return { result: 'saved', path };
+    });
+  }
+
+  private async copyName(path: string): Promise<string> {
+    const dot = path.lastIndexOf('.');
+    for (let i = 1; ; i++) {
+      const p = `${path.slice(0, dot)} (Kopie aus dem Editor${i > 1 ? ` ${i}` : ''})${path.slice(dot)}`;
+      if (!(await this.o.workspace().fs.stat(p))) return p;
+    }
+  }
+
+  async run(path: string, code: string, opts: { open: boolean }): Promise<{ result: unknown; bytes?: Uint8Array } | null> {
+    const r = await this.o.host.run({ path, code, open: opts.open });
+    if (!r) return null;
+    const saved = await this.save(path, { byAgent: true });
+    if (saved.result === 'conflict') throw new Error(`${path} wurde inzwischen von einem anderen Programm geändert. Bitte neu lesen.`);
+    return { result: r.result, bytes: saved.result === 'saved' ? this.docs.get(path)?.base : undefined };
+  }
+
+  /** Meldet offene Dateien, deren Inhalt nicht mehr dem des Editors entspricht */
+  async check(paths: string[] = [...this.docs.keys()]): Promise<void> {
+    for (const path of paths) {
+      const doc = this.docs.get(path);
+      if (!doc) continue;
+      await this.inTurn(doc, async () => {
+        const now = await this.o.workspace().fs.readFile(path).catch(() => null);
+        if (this.docs.get(path) === doc && (!now || !same(now, doc.base))) this.o.changed(path);
+      });
+    }
+  }
+
+  async closeAll(): Promise<void> {
+    if (this.docs.size) await this.o.host.flush(true);
+  }
+
+  private async flush(): Promise<void> {
+    if (this.docs.size) await this.o.host.flush().catch(() => undefined);
+  }
+
+  /** Vor jedem Werkzeug sichern, was der Nutzer gerade getippt hat: sonst liest der Agent einen alten Stand */
+  wrap(tool: Tool): Tool {
+    return {
+      ...tool,
+      validate: async (i, ctx) => {
+        await this.flush();
+        return (await tool.validate?.(i, ctx)) ?? null;
+      },
+      run: async (i, ctx) => {
+        await this.flush();
+        return tool.run(i, ctx);
+      },
+    };
+  }
+}

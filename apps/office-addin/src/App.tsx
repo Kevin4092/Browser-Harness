@@ -1,6 +1,6 @@
 /// <reference types="office-js" />
 import { type Agent, type PermissionMode } from '@bh/agent-core';
-import { OpenAIClient, profileFor, type ModelClient, type ModelProfile } from '@bh/model-client';
+import { OpenAIClient, ScriptGuard, profileFor, type ModelClient, type ModelProfile } from '@bh/model-client';
 import { ArrowCounterClockwise, EnvelopeSimple, FileDoc, FilePpt, FileXls } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createAssistant } from './agent/create.js';
@@ -76,7 +76,7 @@ export function App() {
   }, [config, modelId]);
 
   const makeModel = useCallback(
-    (p: ModelProfile): ModelClient => (useDemoModel || !config ? new DemoModel(host.kind) : new OpenAIClient({ baseUrl: '/v1', model: p.id, profile: p, credentials: 'include' })),
+    (p: ModelProfile): ModelClient => (useDemoModel || !config ? new DemoModel(host.kind) : new ScriptGuard(new OpenAIClient({ baseUrl: '/v1', model: p.id, profile: p, credentials: 'include' }))),
     [config, host.kind, useDemoModel],
   );
 

@@ -4,6 +4,7 @@ import { ArrowBendDownRight, ArrowUp, At, Microphone, Notebook, Paperclip, Stop,
 import { type Recording, startRecording } from './speech';
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../state/app';
+import { OfficeContextChip } from './office/EditorSlot';
 import type { Attachment } from '../state/features/attachment-format';
 import {
   ATTACH_LIMITS,
@@ -576,6 +577,7 @@ export function Composer() {
             ))}
           </div>
         )}
+        <OfficeContextChip />
         <AttachmentChips items={atts} onRemove={(i) => setAtts((l) => l.filter((_, k) => k !== i))} />
         <textarea
           ref={ta}

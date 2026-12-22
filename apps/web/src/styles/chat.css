@@ -1,6 +1,8 @@
 /* Gespräch, Werkzeugzeilen, Eingabe, Statuszeile, Rückfragen */
 
 .conversation {
+  /* Bezug für .sr-only, sonst verlängern dessen Elemente die ganze Seite */
+  position: relative;
   flex: 1;
   overflow-y: auto;
   min-height: 0;
@@ -858,6 +860,12 @@
   overflow: auto;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
+}
+
+.prompt-details > summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
 }
 
 .prompt-code {

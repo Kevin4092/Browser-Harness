@@ -35,6 +35,10 @@ export const TEST_MODEL_HELP = `Ich bin das **Testmodell**, eine regelbasierte S
 - \`führe a.pdf und b.pdf zusammen in gesamt.pdf\`
 - \`serienbrief vorlage.docx mit adressen.xlsx in Briefe\`
 - \`entpacke unterlagen.zip\`
+- \`prüfe e-rechnung rechnung.xml\` oder \`e-rechnungen *.xml in liste.xlsx\`
+- \`mach scan.pdf durchsuchbar\`
+- \`termin Kündigung am 2026-09-30 in fristen.ics\`
+- \`stapel *.txt in liste.xlsx: Fasse den Inhalt zusammen\`
 - \`unteragent: Fasse die Dateien zusammen\`
 
 Im Planmodus lege ich einen kleinen Plan vor.`;
@@ -103,6 +107,14 @@ export function detectIntent(text: string): Intent {
   if ((m = t.match(/^serienbrief\s+(\S+\.\w+)\s+mit\s+(\S+\.\w+)\s+in\s+(\S+)/i))) {
     return { kind: 'tool', name: 'MailMerge', args: { template: unq(m[1]!), data: unq(m[2]!), output_dir: unq(m[3]!) }, text: 'Ich fülle die Vorlage für jede Zeile der Tabelle.' };
   }
+  if ((m = t.match(/^prüfe\s+(?:die\s+)?e-rechnung(?:en)?\s+(\S+)/i))) {
+    const what = unq(m[1]!);
+    return { kind: 'tool', name: 'InvoiceRead', args: what.includes('*') ? { pattern: what } : { paths: [what] }, text: 'Ich prüfe die Rechnungsdaten.' };
+  }
+  if ((m = t.match(/^e-rechnungen\s+(\S+)\s+(?:in|nach)\s+(\S+\.xlsx)/i))) return { kind: 'tool', name: 'InvoiceExport', args: { pattern: unq(m[1]!), output_path: unq(m[2]!) }, text: 'Ich schreibe die Rechnungen in eine Tabelle.' };
+  if ((m = t.match(/^mache?\s+(\S+\.pdf)\s+durchsuchbar/i))) return { kind: 'tool', name: 'PdfOcr', args: { paths: [unq(m[1]!)] }, text: 'Ich erkenne den Text und lege ihn in eine Kopie.' };
+  if ((m = t.match(/^termin\s+(.+?)\s+am\s+(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)\s+in\s+(\S+\.ics)/i))) return { kind: 'tool', name: 'Calendar', args: { events: [{ title: unq(m[1]!), start: m[2]!, reminders: ['1 Tag'] }], output_path: unq(m[3]!) }, text: 'Ich lege die Kalenderdatei an.' };
+  if ((m = t.match(/^stapel\s+(\S+)\s+in\s+(\S+\.xlsx)\s*:\s*([\s\S]+)/i))) return { kind: 'tool', name: 'Batch', args: { pattern: unq(m[1]!), output_path: unq(m[2]!), instruction: m[3]!.trim() }, text: 'Ich gehe die Dateien einzeln durch.' };
   if ((m = t.match(/^entpacke\s+(\S+\.(?:zip|eml|msg))/i))) return { kind: 'tool', name: 'Unpack', args: { paths: [unq(m[1]!)] }, text: 'Ich entpacke die Datei.' };
 
   // Dokumente: erstelle bericht.docx ...
@@ -328,7 +340,7 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
     const intent = detectIntent(userText);
     const last = results[results.length - 1]!;
     const lastFailed = readResult(last.content).error;
-    const office = (intent.kind === 'replace' || intent.kind === 'cell') && /\.(docx|xlsx)$/i.test(intent.path);
+    const office = (intent.kind === 'replace' || intent.kind === 'cell') && /\.(docx|xlsx|pptx)$/i.test(intent.path);
     const editName = office ? 'OfficeEdit' : 'Edit';
     if (intent.kind === 'replace' && !calledNames.includes(editName) && calledNames.includes('Read') && has(editName) && !lastFailed) {
       const args = office
@@ -354,9 +366,13 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
     return withThink({ text: parts.join('\n\n') });
   }
 
+  // Auftrag der Stapelverarbeitung an einen Unteragenten: gleich mit den gewünschten Feldern antworten
+  const item = /^Bearbeite genau eine Datei: (.+)[\s\S]*besteht: (\{.*\})/.exec(userText);
+  if (item) return { text: JSON.stringify(Object.fromEntries(Object.keys(JSON.parse(item[2]!) as object).map((k) => [k, `Testmodell: ${item[1]}`]))) };
+
   // Planmodus: nur Lesewerkzeuge plus ExitPlanMode
   // Python/Shell laufen im Planmodus schreibgeschützt und zählen nicht als ändernd
-  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument', 'OfficeEdit', 'PdfPages', 'MailMerge', 'Unpack'].some(has);
+  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument', 'OfficeEdit', 'PdfPages', 'MailMerge', 'Unpack', 'PdfOcr', 'InvoiceExport', 'Calendar', 'Batch'].some(has);
   if (has('ExitPlanMode') && !mutating) {
     return withThink(
       { text: 'Ich habe mir die Aufgabe angesehen und lege dir einen Plan vor.', calls: [{ name: 'ExitPlanMode', args: { plan: genericPlan(userText) } }] },

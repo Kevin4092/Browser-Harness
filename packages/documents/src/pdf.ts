@@ -143,6 +143,23 @@ export function itemsToLines(items: TextItem[]): string {
   return out.join('\n');
 }
 
+/** Im PDF eingebettete Rechnungsdaten (ZUGFeRD, Factur-X, XRechnung) */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function embeddedInvoice(doc: any): Promise<Uint8Array | undefined> {
+  const files = (await doc.getAttachments().catch(() => null)) as Map<string, { filename?: string }> | null;
+  const id = [...(files ?? [])].find(([, f]) => /^(factur-x|zugferd-invoice|xrechnung)\.xml$/i.test(f.filename ?? ''))?.[0];
+  return id === undefined ? undefined : ((await doc.getAttachmentContent(id).catch(() => null)) ?? undefined);
+}
+
+export async function pdfInvoiceXml(bytes: Uint8Array): Promise<Uint8Array | undefined> {
+  const doc = await openPdf(bytes);
+  try {
+    return await embeddedInvoice(doc);
+  } finally {
+    void doc.destroy?.();
+  }
+}
+
 const MIN_TEXT_CHARS = 20;
 
 export async function extractPdf(bytes: Uint8Array, options: ExtractOptions = {}): Promise<ExtractedDocument> {
@@ -193,6 +210,7 @@ export async function extractPdf(bytes: Uint8Array, options: ExtractOptions = {}
     }
     const out = pages.map((p) => `--- Seite ${p.page} ---\n${p.text}`).join('\n\n');
     const { text } = truncateText(out, options.maxChars);
+    if (from === 1 && (await embeddedInvoice(doc))) warnings.push('Enthält eine E-Rechnung (ZUGFeRD/Factur-X). InvoiceRead liest die exakten Werte aus.');
     const needsOcr = pagesWithoutText.length > 0;
     if (needsOcr) {
       warnings.push(

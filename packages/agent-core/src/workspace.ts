@@ -125,6 +125,13 @@ export class Workspace {
     this.opts.onChange?.([p]);
   }
 
+  /** Vom Nutzer selbst geändert (Office-Editor): gehört zu keinem Zug und bleibt beim Zurückspulen; das Modell muss neu lesen */
+  async writeByUser(path: string, data: Uint8Array): Promise<void> {
+    const p = normalizePath(path);
+    await this.fs.writeFile(p, data);
+    this.opts.onChange?.([p]);
+  }
+
   async mkdir(path: string): Promise<void> {
     await this.fs.mkdir(path);
     this.opts.onChange?.([normalizePath(path)]);

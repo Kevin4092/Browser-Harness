@@ -4,7 +4,7 @@ import { textOf } from '../state/conversation';
 import { AssistantIcon } from '../ui/assistant-icons';
 import { MenuSelect } from '../ui/Menu';
 import { speak, useSpeechMode } from '../ui/speech';
-import { app } from '../state/app';
+import { app, isLiveDocument } from '../state/app';
 import { Composer } from '../ui/Composer';
 import { QuotaBanner } from '../ui/features/QuotaMeter';
 import { Conversation } from '../ui/Conversation';
@@ -19,11 +19,12 @@ export function WorkView() {
   const empty = useApp((s) => s.session.messages.length === 0 && !s.live.running && s.notices.length === 0);
   const pending = useApp((s) => s.pending);
   const sideOpen = useApp((s) => s.side.open);
+  const wide = useApp((s) => s.side.open && s.side.tab === 'preview' && !s.sideNarrow && !!s.previewPath && (isLiveDocument(s.previewPath) || /\.pdf$/i.test(s.previewPath)));
   const temporary = useApp((s) => !!s.session.temporary);
   useVoiceModeReadAloud();
 
   return (
-    <div className={`work${sideOpen ? ' has-side' : ''}`}>
+    <div className={`work${sideOpen ? ' has-side' : ''}${wide ? ' is-wide' : ''}`}>
       <main className="chat" aria-label="Gespräch">
         {temporary && (
           <p className="temp-banner" role="status">

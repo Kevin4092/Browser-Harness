@@ -23,7 +23,7 @@ import {
 import { createDocumentService } from '@bh/documents';
 import { MountFs } from '@bh/fs';
 import { NodeFs } from '@bh/fs/node';
-import { GatewayClient, OpenAIClient, profileFor } from '@bh/model-client';
+import { GatewayClient, OpenAIClient, ScriptGuard, profileFor } from '@bh/model-client';
 import { createShellService } from '@bh/sandbox';
 import { createNodePythonService } from '@bh/sandbox/node';
 import { createDefaultTools, createMcpTools } from '@bh/tools';
@@ -105,7 +105,7 @@ async function main(): Promise<number> {
   }
   const apiKey = values['api-key'] ?? process.env.BH_API_KEY;
   const authHeaders = (): Record<string, string> => (values['base-url'] && apiKey ? { Authorization: `Bearer ${apiKey}` } : (gateway?.authHeaders() ?? {}));
-  const mkClient = (id: string) => new OpenAIClient({ baseUrl, model: id, profile: config?.models.find((m) => m.id === id)?.profile ?? profileFor(id), headers: authHeaders });
+  const mkClient = (id: string) => new ScriptGuard(new OpenAIClient({ baseUrl, model: id, profile: config?.models.find((m) => m.id === id)?.profile ?? profileFor(id), headers: authHeaders }));
   const model = mkClient(modelId);
   const smallId = config?.smallModel;
 

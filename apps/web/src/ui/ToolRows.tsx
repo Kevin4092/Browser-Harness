@@ -86,12 +86,12 @@ export function ToolLine({ entry }: { entry: ToolEntry }) {
         {(expandable || sub) && (showSub || open ? <CaretDown size={14} className="tool-caret" aria-hidden /> : <CaretRight size={14} className="tool-caret" aria-hidden />)}
       </button>
       {sub && showSub && (
-        <div className="subagent" aria-label={`Unteragent: ${sub.description}`}>
+        <div className="subagent" aria-label={entry.call?.name === 'Batch' ? sub.description : `Unteragent: ${sub.description}`}>
           {sub.tools.length ? <ToolGroup entries={sub.tools} /> : <p className="quiet small">Startet …</p>}
           {sub.text && !sub.done && <p className="subagent-text">{sub.text.slice(-400)}</p>}
           {r && (
             <details className="subagent-report">
-              <summary>Bericht des Unteragenten</summary>
+              <summary>{entry.call?.name === 'Batch' ? 'Ergebnis' : 'Bericht des Unteragenten'}</summary>
               <Markdown text={r.content} />
             </details>
           )}

@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx';
 import PostalMime from 'postal-mime';
 import MsgReader from '@kenjiuno/msgreader';
 import { htmlToMarkdown, htmlToText } from './html.js';
+import { readComments } from './word-comments.js';
 import { colLetter, decodeXmlEntities, truncateText } from './util.js';
 
 /** Maximale Zeilen pro Tabellenblatt in der Textausgabe */
@@ -30,12 +31,14 @@ export async function extractDocx(bytes: Uint8Array, options: ExtractOptions = {
   }
   const md = htmlToMarkdown(res.value);
   const { text } = truncateText(md, options.maxChars);
-  return { kind: 'docx', text, ...(warnings.length ? { warnings } : {}) };
+  const comments = await readComments(bytes).catch(() => []);
+  return { kind: 'docx', text, ...(warnings.length ? { warnings } : {}), ...(comments.length ? { comments } : {}) };
 }
 
 // ───────────────────────── Tabellen ─────────────────────────
 
 function cellText(cell: XLSX.CellObject | undefined): string {
+  if (cell?.t === 'z') return cell.f ? `(=${cell.f.replace(/\|/g, '\\|')}, noch nicht berechnet)` : '';
   if (!cell || cell.v === undefined || cell.v === null) return '';
   let s: string;
   if (cell.w !== undefined) s = cell.w;
@@ -82,7 +85,8 @@ export function extractSpreadsheet(bytes: Uint8Array, options: ExtractOptions = 
   const warnings: string[] = [];
   let wb: XLSX.WorkBook;
   try {
-    wb = XLSX.read(bytes, { type: 'array', cellFormula: true, cellDates: true, cellNF: false });
+    // sheetStubs: sonst fehlen Formeln ohne gespeichertes Ergebnis, also gerade die frisch gesetzten
+    wb = XLSX.read(bytes, { type: 'array', cellFormula: true, cellDates: true, cellNF: false, sheetStubs: true });
   } catch (e) {
     throw new Error(`Tabelle konnte nicht gelesen werden: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -155,7 +159,7 @@ function slideText(xml: string): { title: string; body: string[] } {
   return { title, body };
 }
 
-async function orderedSlides(zip: JSZip): Promise<string[]> {
+export async function orderedSlides(zip: JSZip): Promise<string[]> {
   const all = Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n));
   const numeric = [...all].sort((a, b) => Number(/(\d+)\.xml$/.exec(a)![1]) - Number(/(\d+)\.xml$/.exec(b)![1]));
   try {

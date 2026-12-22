@@ -1,0 +1,269 @@
+import { describe, expect, it } from 'vitest';
+import { Agent, autoHost, MemoryTextCache, type LiveOfficeService, type Tool } from '@bh/agent-core';
+import { createDocumentService } from '@bh/documents';
+import { MemoryFs } from '@bh/fs';
+import { profileFor, ScriptedModel } from '@bh/model-client';
+import { createDefaultTools, editScript, liveKind, type LiveKind, OfficeScriptTool, readScriptResult, selectionScript, wrapScript } from '../src/index.js';
+
+const KINDS: LiveKind[] = ['docx', 'xlsx', 'pptx'];
+
+/** Wertet ein verpacktes Skript so aus wie der Editor: als Ausdruck mit dem globalen Objekt Api */
+const evaluate = (script: string, Api: unknown = {}): any => new Function('Api', `return ${script}`)(Api);
+
+/** Excel merkt sich die eingestellte Sprache; alle Wechsel werden festgehalten */
+function localeApi(start = 1031) {
+  const calls: number[] = [];
+  let locale = start;
+  return { calls, GetLocale: () => locale, SetLocale: (l: number) => (calls.push(l), (locale = l)) };
+}
+const apiFor = (kind: LiveKind) => (kind === 'xlsx' ? localeApi() : {});
+
+describe('wrapScript', () => {
+  it('liefert für alle Arten und mit oder ohne Helfer {ok} bzw. {error}', () => {
+    for (const kind of KINDS) {
+      for (const helpers of [false, true]) {
+        const run = (code: string) => JSON.parse(evaluate(wrapScript(code, kind, { helpers }), apiFor(kind)));
+        expect(run('return { a: [1, "x"] };'), kind).toEqual({ ok: { a: [1, 'x'] } });
+        expect(run('var x = 1;')).toEqual({ ok: null });
+        expect(run('return 0 // Kommentar am Ende')).toEqual({ ok: 0 });
+        expect(run('return { GetClassType: function () {} };')).toEqual({ ok: null });
+        expect(run('throw new Error("kaputt");')).toEqual({ error: 'kaputt' });
+        expect(run('throw "nur Text";')).toEqual({ error: 'nur Text' });
+        expect(run('var a = {}; a.a = a; return a;').error).toBeTruthy();
+        expect(run('return typeof bh;')).toEqual({ ok: helpers ? 'object' : 'undefined' });
+      }
+    }
+  });
+
+  it('stellt in Excel auf Gebietsschema 1033 und auch nach einem Fehler zurück', () => {
+    for (const code of ['return Api.GetLocale();', 'throw new Error("x");']) {
+      const api = localeApi();
+      const out = JSON.parse(evaluate(wrapScript(code, 'xlsx'), api));
+      expect(out).toEqual(code.startsWith('return') ? { ok: 1033 } : { error: 'x' });
+      expect(api.calls).toEqual([1033, 1031]);
+    }
+    for (const kind of ['docx', 'pptx'] as const) expect(wrapScript('', kind)).not.toContain('Locale');
+  });
+
+  it('verdeckt Fenster, Netz und Speicher vor dem Skript', () => {
+    const names = ['window', 'self', 'globalThis', 'top', 'parent', 'document', 'location', 'navigator', 'fetch', 'XMLHttpRequest', 'WebSocket', 'Worker', 'open', 'postMessage', 'localStorage', 'indexedDB', 'setTimeout', 'AscCommon'];
+    const code = `return [${names.map((n) => `typeof ${n}`).join(',')}];`;
+    for (const kind of KINDS) expect(JSON.parse(evaluate(wrapScript(code, kind, { helpers: true }), apiFor(kind))).ok).toEqual(names.map(() => 'undefined'));
+  });
+
+  it('erzeugt gültigen Code ohne „import “ und ohne verschachteltes eval', () => {
+    const scripts = KINDS.flatMap((kind) => [
+      wrapScript('return 1;', kind, { helpers: true }),
+      wrapScript(selectionScript(kind), kind),
+      wrapScript(editScript(kind, { replacements: [{ find: 'a', replace: 'b' }], cells: [{ cell: 'A1', value: 1 }] })!, kind),
+    ]);
+    for (const s of scripts) {
+      expect(() => new Function('Api', `return ${s}`)).not.toThrow();
+      expect(s).not.toContain('import ');
+      expect(s).not.toMatch(/\beval\b|\bFunction\s*\(\s*['"`]/);
+    }
+  });
+
+  it('gibt den Excel-Helfern absolute Bereiche mit Blattnamen', () => {
+    const ranges: string[] = [];
+    const sheet = { GetName: () => 'Umsatz', AddChart: (r: string) => (ranges.push(r), { SetTitle: () => undefined }) };
+    const api = { ...localeApi(), GetActiveSheet: () => sheet };
+    for (const range of ['A1:B5', '$A$1:$B$5', "'Anderes Blatt'!C2:D3"]) expect(JSON.parse(evaluate(wrapScript(`bh.chart(${JSON.stringify(range)})`, 'xlsx', { helpers: true }), api))).toEqual({ ok: null });
+    expect(ranges).toEqual(["'Umsatz'!$A$1:$B$5", "'Umsatz'!$A$1:$B$5", "'Anderes Blatt'!$C$2:$D$3"]);
+  });
+
+  // FEHLER in office-live.ts (bh.chart): Ein Apostroph im Blattnamen muss im Bezug verdoppelt werden
+  it('maskiert einen Apostroph im Blattnamen', () => {
+    const ranges: string[] = [];
+    const api = { ...localeApi(), GetActiveSheet: () => ({ GetName: () => "Anna's", AddChart: (r: string) => (ranges.push(r), {}) }) };
+    evaluate(wrapScript('bh.chart("A1:B5")', 'xlsx', { helpers: true }), api);
+    expect(ranges).toEqual(["'Anna''s'!$A$1:$B$5"]);
+  });
+});
+
+describe('readScriptResult', () => {
+  it('unterscheidet Wert, Fehler und ausgebliebene Antwort', () => {
+    expect(readScriptResult('{"ok":[1,2]}')).toEqual({ value: [1, 2] });
+    expect(readScriptResult('{"ok":null}')).toEqual({ value: null });
+    expect(readScriptResult('{"error":"kaputt"}')).toEqual({ error: 'kaputt' });
+    expect(readScriptResult(undefined).error).toContain('Syntaxfehler');
+    expect(readScriptResult({ ok: 1 }).error).toBeTruthy();
+    for (const raw of ['kein JSON', 'null', '']) expect(readScriptResult(raw).error).toContain('nicht lesbar');
+  });
+});
+
+const TRICKY = 'Er sagte "nein" \\ \'doch\' </script><!-- ${x} `y` \u2028\u2029 ÄÖ';
+
+describe('editScript', () => {
+  const run = (kind: LiveKind, spec: Parameters<typeof editScript>[1], api: unknown) => readScriptResult(evaluate(wrapScript(editScript(kind, spec)!, kind), api));
+
+  it('Word: übergibt Sonderzeichen unverändert und stellt die Änderungsverfolgung zurück', () => {
+    const calls: unknown[] = [];
+    let text = `Vor ${TRICKY} nach`;
+    let track = false;
+    const doc = {
+      IsTrackRevisions: () => track,
+      SetTrackRevisions: (v: boolean) => (calls.push(['track', v]), (track = v)),
+      Search: (s: string) => (text.includes(s) ? [{ AddComment: (t: string, author: string) => (calls.push(['comment', t, author]), true) }] : []),
+      SearchAndReplace: (o: any) => (calls.push(['replace', o.searchString, o.replaceString]), (text = text.replace(o.searchString, () => o.replaceString))),
+    };
+    const spec = { replacements: [{ find: TRICKY, replace: 'neu "$&"' }], comments: [{ find: 'nach', text: TRICKY }], trackChanges: true };
+    expect(run('docx', spec, { GetDocument: () => doc })).toEqual({ value: true });
+    expect(calls).toEqual([['track', true], ['replace', TRICKY, 'neu "$&"'], ['comment', TRICKY, 'Browser Harness'], ['track', false]]);
+    expect(run('docx', { replacements: [{ find: 'fehlt', replace: 'x' }] }, { GetDocument: () => doc }).error).toBe('Fundstelle nicht eindeutig');
+  });
+
+  it('Excel: setzt Zahlen, Wahrheitswerte, Formeln und Text ohne Umdeutung', () => {
+    const values: Record<string, unknown> = {};
+    const sheet = {
+      GetRange: (a: string) => ({ SetValue: (v: unknown) => (values[a] = v), ClearContents: () => (values[a] = null), GetNumberFormat: () => (a === 'A7' ? '@' : 'General') }),
+    };
+    const api = { ...localeApi(), GetSheets: () => [sheet], GetSheet: (n: string) => (n === TRICKY ? sheet : null) };
+    const cells = [
+      { cell: 'A1', value: 1.5 },
+      { cell: 'A2', value: true },
+      { cell: 'A3', value: '=SUM(A1:A2)' },
+      { cell: 'A4', formula: '=A1*2' },
+      { cell: 'A5', value: TRICKY, sheet: TRICKY },
+      { cell: 'A6', value: null },
+      { cell: 'A7', value: '007' },
+      { cell: 'A8', value: '007' },
+    ];
+    expect(run('xlsx', { cells }, api)).toEqual({ value: true });
+    expect(values).toEqual({ A1: 1.5, A2: '=TRUE()', A3: '=SUM(A1:A2)', A4: '=A1*2', A5: `'${TRICKY}`, A6: null, A7: '007', A8: "'007" });
+    expect(run('xlsx', { cells: [{ cell: 'A1', sheet: 'fehlt', value: 1 }] }, api).error).toBe('Blatt fehlt');
+  });
+
+  it('PowerPoint: ersetzt über Laufgrenzen hinweg und verlangt Eindeutigkeit', () => {
+    const run_ = (initial: string) => {
+      const r = { text: initial, GetClassType: () => 'run', GetText: () => r.text, ClearContent: () => (r.text = ''), AddText: (t: string) => (r.text += t) };
+      return r;
+    };
+    const runs = [run_('Jahr "20'), run_('25" </script>'), run_(' Ende')];
+    const content = { GetElementsCount: () => 1, GetElement: () => ({ GetClassType: () => 'paragraph', GetElementsCount: () => runs.length, GetElement: (i: number) => runs[i] }) };
+    const slide = { GetAllShapes: () => [{ GetDocContent: () => content }], GetAllTables: () => [] };
+    const api = { GetPresentation: () => ({ GetSlidesCount: () => 1, GetSlideByIndex: () => slide }) };
+    expect(run('pptx', { replacements: [{ find: '"2025" </script>', replace: TRICKY }] }, api)).toEqual({ value: true });
+    expect(runs.map((r) => r.text)).toEqual([`Jahr ${TRICKY}`, '', ' Ende']);
+    expect(run('pptx', { replacements: [{ find: 'e', replace: 'E' }] }, api).error).toBe('Fundstelle nicht eindeutig');
+  });
+
+  it('gibt auf, wenn die Suche des Editors den Text anders deuten würde', () => {
+    for (const t of ['a\nb', 'a\rb', 'a\tb', 'a^b']) {
+      for (const kind of KINDS) expect(editScript(kind, { replacements: [{ find: t, replace: 'x' }] })).toBeNull();
+      expect(editScript('docx', { replacements: [{ find: 'x', replace: t }] })).toBeNull();
+      expect(editScript('docx', { comments: [{ find: t, text: 'x' }] })).toBeNull();
+    }
+    expect(editScript('docx', { replacements: [{ find: 'a'.repeat(251), replace: 'x' }] })).toBeNull();
+    expect(editScript('pptx', { replacements: [{ find: 'a'.repeat(251), replace: 'x' }] })).not.toBeNull();
+    // Kommentartexte dürfen Umbrüche enthalten
+    expect(editScript('docx', { comments: [{ find: 'x', text: 'Zeile\nZeile' }] })).not.toBeNull();
+  });
+
+  // FEHLER in office-live.ts (editScript): Nutzertext steht wörtlich im Skript; der Editor lehnt Code mit „import “ ab
+  it('schreibt auch bei entsprechendem Inhalt kein „import “ in den Code', () => {
+    const code = wrapScript("return 'Kosten import und export'", 'docx');
+    expect(code).not.toContain('import ');
+    expect(readScriptResult(evaluate(code, {})).value).toBe('Kosten import und export');
+  });
+});
+
+describe('selectionScript und liveKind', () => {
+  it('meldet die Auswahl je Dokumentart', () => {
+    const run = (kind: LiveKind, api: object) => readScriptResult(evaluate(wrapScript(selectionScript(kind), kind), api)).value;
+    const word = (text: string) => ({ GetDocument: () => ({ GetRangeBySelect: () => ({ GetText: () => text }) }) });
+    expect(run('docx', word('Absatz'))).toEqual({ where: '', text: 'Absatz' });
+    expect(run('docx', word('  \n'))).toBeNull();
+    expect(run('docx', word('a'.repeat(5000)))).toEqual({ where: '', text: 'a'.repeat(4000) });
+    const sheet = { ...localeApi(), GetActiveSheet: () => ({ GetName: () => 'Umsatz' }), GetSelection: () => ({ GetAddress: () => 'A1:B2', GetCount: () => 4, GetValue: () => [['a', 'b'], ['1', '2']] }) };
+    expect(run('xlsx', sheet)).toEqual({ where: 'Blatt Umsatz, A1:B2', text: 'a\tb\n1\t2', single: false });
+    expect(run('pptx', { GetPresentation: () => ({ GetCurSlideIndex: () => 2 }) })).toEqual({ where: 'Folie 3', text: '', single: true });
+  });
+
+  it('kennt nur die drei Formate', () => {
+    expect(['a.docx', 'o/b.XLSX', 'c.pptx'].map(liveKind)).toEqual(['docx', 'xlsx', 'pptx']);
+    expect(['a.docm', 'a.doc', 'a.pdf', 'docx'].map(liveKind)).toEqual([null, null, null, null]);
+  });
+});
+
+// ───────────── Werkzeuge mit geöffnetem Dokument ─────────────
+
+const documents = createDocumentService();
+type Call = { path: string; code: string; open: boolean };
+
+/** Editor-Ersatz: merkt sich die Aufrufe und antwortet mit dem vorgegebenen Ergebnis */
+function live(answer: () => Promise<{ result: unknown; bytes?: Uint8Array } | null>) {
+  const calls: Call[] = [];
+  const service: LiveOfficeService = { run: async (path, code, opts) => (calls.push({ path, code, open: opts.open }), answer()) };
+  return { calls, service };
+}
+
+async function agentRun(fs: MemoryFs, call: { name: string; arguments: Record<string, unknown> }, liveOffice: LiveOfficeService) {
+  const agent = new Agent({
+    model: new ScriptedModel([{ tools: [{ name: 'Read', arguments: { path: call.arguments.path } }] }, { tools: [call] }]),
+    profile: profileFor('testmodell'),
+    fs,
+    tools: createDefaultTools(),
+    host: autoHost,
+    services: { documents, textCache: new MemoryTextCache(), liveOffice },
+  });
+  agent.setMode('auto');
+  await agent.send('los');
+  return String(agent.state.messages.filter((m) => m.role === 'tool').at(-1)!.content);
+}
+
+const word = (text: string) => documents.create({ format: 'docx', markdown: text });
+const textOf = async (fs: MemoryFs) => (await documents.extract(await fs.readFile('a.docx'), 'a.docx', { maxChars: 1000 })).text;
+const edit = { name: 'OfficeEdit', arguments: { path: 'a.docx', replacements: [{ find: 'alt', replace: 'neu' }] } };
+const folder = async () => new MemoryFs('P', { 'a.docx': await word('Stand alt') });
+
+describe('OfficeEdit bei geöffnetem Dokument', () => {
+  it('ändert im Editor und schreibt die Datei dann nicht selbst', async () => {
+    const fs = await folder();
+    const l = live(async () => ({ result: '{"ok":true}', bytes: new Uint8Array([1]) }));
+    expect(await agentRun(fs, edit, l.service)).toContain('a.docx geändert (1 Stelle)');
+    expect(l.calls).toMatchObject([{ path: 'a.docx', open: true }]);
+    expect(l.calls[0]!.code).toContain('"find":"alt"');
+    expect(await textOf(fs)).toContain('Stand alt');
+  });
+
+  it('schreibt selbst, wenn der Editor nicht nutzbar ist, scheitert oder nichts speichert', async () => {
+    for (const answer of [null, { result: '{"ok":true}' }, { result: '{"error":"nein"}', bytes: new Uint8Array([1]) }, { result: undefined }]) {
+      const fs = await folder();
+      await agentRun(fs, edit, live(async () => answer).service);
+      expect(await textOf(fs), JSON.stringify(answer)).toContain('Stand neu');
+    }
+  });
+});
+
+describe('OfficeScript', () => {
+  const script = (code = 'return 1') => ({ name: 'OfficeScript', arguments: { path: 'a.docx', code } });
+
+  it('meldet Rückgabe und Textänderungen', async () => {
+    const bytes = await word('Stand neu');
+    const l = live(async () => ({ result: '{"ok":{"n":2}}', bytes }));
+    const out = await agentRun(await folder(), script(), l.service);
+    expect(out).toContain('Rückgabe: {"n":2}');
+    expect(out).toContain('- Stand alt');
+    expect(out).toContain('+ Stand neu');
+    expect(l.calls[0]!.code).toContain('var bh=');
+  });
+
+  it('meldet Fehler, unveränderte Dokumente und einen nicht nutzbaren Editor', async () => {
+    const out = async (answer: { result: unknown; bytes?: Uint8Array } | null) => agentRun(await folder(), script(), live(async () => answer).service);
+    expect(await out({ result: '{"ok":null}' })).toContain('nichts geändert');
+    const failed = await out({ result: '{"error":"kaputt"}', bytes: await word('Stand halb') });
+    expect(failed).toContain('Fehler im Skript: kaputt');
+    expect(failed).toContain('steht schon im Dokument');
+    expect(await out(null)).toContain('konnte a.docx nicht öffnen');
+  });
+
+  it('ist nur mit Editor und nicht in Teilaufgaben verfügbar', () => {
+    const enabled = (OfficeScriptTool as Tool).isEnabled!;
+    const profile = profileFor('testmodell');
+    const liveOffice = live(async () => null).service;
+    expect(enabled({ services: { liveOffice }, profile, isSubagent: false })).toBe(true);
+    expect(enabled({ services: { liveOffice }, profile, isSubagent: true })).toBe(false);
+    expect(enabled({ services: {}, profile, isSubagent: false })).toBe(false);
+  });
+});

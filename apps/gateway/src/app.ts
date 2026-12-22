@@ -19,6 +19,8 @@ import { imagesAvailable, mediaRoutes, sttAvailable, ttsAvailable } from './medi
 import { mcpRoutes } from './mcp.js';
 import { Metrics } from './metrics.js';
 import { fetchPublic } from './netguard.js';
+import { fontRoutes } from './fonts.js';
+import { officeEditorRoutes } from './office-editor.js';
 import { PriorityLimiter } from './queue.js';
 import { listSkills, loadSkill } from './skills.js';
 import { SANDBOX_CSP, SANDBOX_HTML } from './sandbox-page.js';
@@ -34,8 +36,8 @@ export interface AppOptions {
   fetchPage?: Ctx['fetchPage'];
 }
 
-function csp(officeScriptSrc: string[] | null): string {
-  const script = ["'self'", "'wasm-unsafe-eval'", ...(officeScriptSrc ?? [])].join(' ');
+function csp(officeScriptSrc: string[] | null, editor?: string): string {
+  const script = ["'self'", "'wasm-unsafe-eval'", ...(officeScriptSrc ?? []), ...(editor ? [editor] : [])].join(' ');
   return [
     "default-src 'self'",
     `script-src ${script}`,
@@ -44,7 +46,7 @@ function csp(officeScriptSrc: string[] | null): string {
     "font-src 'self' data:",
     "connect-src 'self'",
     "worker-src 'self' blob:",
-    "frame-src 'self' blob:",
+    `frame-src 'self' blob:${editor ? ` ${editor}` : ''}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -79,6 +81,9 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   const app = new Hono<AppEnv>();
   const https = config.publicUrl.startsWith('https://');
   const ownHost = new URL(config.publicUrl).host;
+  const editorOrigin = config.officeEditor && new URL(config.officeEditor.url).origin;
+  const pluginCsp = `default-src 'none'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' ${editorOrigin ?? ''} ${config.cors.origins.join(' ')}`;
+  const officeEditor = officeEditorRoutes(ctx);
 
   // Zugriffsprotokoll (nur Methode, Pfad ohne Query, Status, Dauer) und Metriken
   app.use('*', async (c, next) => {
@@ -95,13 +100,14 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
     const pathname = new URL(c.req.url).pathname;
     const office = pathname.startsWith('/office/');
     const sandbox = pathname === '/sandbox/html';
+    const plugin = pathname.startsWith('/office-editor/plugin/');
     const h = c.res.headers;
-    h.set('Content-Security-Policy', sandbox ? SANDBOX_CSP : csp(office ? config.security.officeScriptSrc : null));
+    h.set('Content-Security-Policy', sandbox ? SANDBOX_CSP : plugin ? pluginCsp : csp(office ? config.security.officeScriptSrc : null, office ? undefined : editorOrigin));
     h.set('X-Content-Type-Options', 'nosniff');
     h.set('Referrer-Policy', 'same-origin');
     h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     if (sandbox) h.set('X-Frame-Options', 'SAMEORIGIN');
-    else if (!office) h.set('X-Frame-Options', 'DENY');
+    else if (!office && !plugin) h.set('X-Frame-Options', 'DENY');
     if (https) h.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   });
 
@@ -196,7 +202,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
       ...(Object.keys(permissions).length ? { permissions } : {}),
       ...(config.planModel ? { planModel: config.planModel } : {}),
       mcpServers: config.mcpServers.map((s) => ({ name: s.name, description: s.description })),
-      features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, convert, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config), feedbackCases: config.feedback.casesEnabled },
+      features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, convert, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config), feedbackCases: config.feedback.casesEnabled, officeEditor: !!config.officeEditor },
       ...(config.webFetch.allowlist.length ? { fetchAllowlist: config.webFetch.allowlist } : {}),
     };
     return c.json(body);
@@ -226,6 +232,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
   app.get('/api/agents/:name', extItem('agents'));
   app.get('/api/output-styles/:name', extItem('styles'));
 
+  app.route('/api/office-editor', officeEditor.api);
   app.route('/api/tools', toolRoutes(ctx));
   app.route('/api/tools', mediaRoutes(ctx));
   app.route('/api/assistants', assistantRoutes(ctx));
@@ -291,6 +298,10 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx 
 
   // ---- Vorschau-Sandbox (öffentlich, ohne Cookie-Zwang)
   app.get('/sandbox/html', (c) => c.body(SANDBOX_HTML, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }));
+
+  // ---- Office-Editor: Abruf und Rückmeldung (signiert) sowie das Plugin
+  app.route('/office-editor', officeEditor.open);
+  app.route('/schriften', fontRoutes(ctx));
 
   // ---- Statische Dateien
   app.get('/office', (c) => c.redirect('/office/'));

@@ -146,6 +146,16 @@ Es gelten die Preise der aktuellen Preisliste zuzüglich Umsatzsteuer.`,
       ],
     },
   },
+  {
+    path: 'Angebote/Vorstellung.pptx',
+    spec: {
+      format: 'pptx',
+      slides: [
+        { title: 'Angebot für Müller GmbH', bullets: ['Befestigungsmaterial aus einer Hand', 'Lieferung innerhalb von zwei Tagen', 'Feste Preise bis Ende 2026'] },
+        { title: 'Nächste Schritte', bullets: ['Rahmenvertrag prüfen', 'Erste Bestellung im Oktober'], notes: 'Nach dem Ansprechpartner im Einkauf fragen.' },
+      ],
+    },
+  },
 ];
 
 /** Erzeugt den Beispielordner; Dokumente nur, wenn ein Dokumentdienst da ist. */

@@ -1,5 +1,5 @@
 /**
- * Gezielte Änderungen an bestehenden Word- (.docx) und Excel-Dateien (.xlsx).
+ * Gezielte Änderungen an bestehenden Word- (.docx) und Excel-Dateien (.xlsx). PowerPoint: edit-pptx.ts.
  *
  * Bearbeitet wird direkt das XML im ZIP: Alles, was nicht geändert wird (Layout, Formatvorlagen,
  * Kopf-/Fußzeilen, Bilder, Formeln, Zellformate), bleibt Byte für Byte erhalten.
@@ -14,10 +14,11 @@
 import type { OfficeEditResult, OfficeEditSpec } from '@bh/agent-core';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
+import { addComments } from './word-comments.js';
 
 export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+export const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+export const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
 export type El = Element;
@@ -84,14 +85,14 @@ export const paragraphText = (p: El) =>
     .map((s) => s.t.textContent ?? '')
     .join('');
 
-function findAll(hay: string, needle: string, from = 0): number[] {
+export function findAll(hay: string, needle: string, from = 0): number[] {
   const out: number[] = [];
   for (let i = hay.indexOf(needle, from); i >= 0; i = hay.indexOf(needle, i + needle.length)) out.push(i);
   return out;
 }
 
 /** Markdown-Zeichen, die Read bei Word-Dateien einfügt, aber nicht im Dokument stehen */
-function stripMarkdown(s: string): string {
+export function stripMarkdown(s: string): string {
   return s
     .replace(/\\([\\`*_{}[\]()#+\-.!>|])/g, '$1')
     .replace(/\*\*|__/g, '')
@@ -195,7 +196,8 @@ function partLabel(name: string): string {
 
 export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise<OfficeEditResult> {
   const reps = spec.replacements ?? [];
-  if (!reps.length) throw new Error('Für Word-Dateien sind replacements nötig.');
+  const notes = spec.comments ?? [];
+  if (!reps.length && !notes.length) throw new Error('Für Word-Dateien sind replacements oder comments nötig.');
   const zip = await JSZip.loadAsync(bytes);
   const names = Object.keys(zip.files)
     .filter((n) => WORD_PARTS.test(n))
@@ -259,11 +261,16 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
     });
     if (touched) zip.file(part.name, serialize(part.doc));
   }
-  if (spec.trackChanges) warnings.push('Die Änderungen sind als Änderungsverfolgung markiert und lassen sich in Word annehmen oder ablehnen.');
+  if (notes.length) {
+    const main = parts.find((p) => p.name === 'word/document.xml')!;
+    changes.push(...(await addComments(zip, main.doc, notes, spec.author || 'KI-Assistent')));
+    zip.file(main.name, serialize(main.doc));
+  }
+  if (spec.trackChanges && reps.length) warnings.push('Die Änderungen sind als Änderungsverfolgung markiert und lassen sich in Word annehmen oder ablehnen.');
   return { bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), changes, warnings };
 }
 
-const short = (s: string) => (s.length > 80 ? `${s.slice(0, 77)}…` : s);
+export const short = (s: string) => (s.length > 80 ? `${s.slice(0, 77)}…` : s);
 
 // ───────────────────────── Excel ─────────────────────────
 
@@ -275,7 +282,7 @@ function colNum(col: string): number {
   return n;
 }
 
-function resolvePath(base: string, target: string): string {
+export function resolvePath(base: string, target: string): string {
   if (target.startsWith('/')) return target.slice(1);
   const parts = base.split('/').slice(0, -1);
   for (const seg of target.split('/')) {
@@ -338,6 +345,8 @@ export async function editXlsx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
       docs.set(sheet.path, doc);
     }
     const data = byTag(doc, S, 'sheetData')[0];
+    // Der angegebene Bereich wächst nicht mit; ohne ihn (er ist freiwillig) lesen alle Programme den echten Umfang
+    for (const d of byTag(doc, S, 'dimension')) d.parentNode?.removeChild(d);
     if (!data) throw new Error(`Tabellenblatt „${sheet.name}“ ist kein normales Tabellenblatt (z. B. ein Diagrammblatt).`);
 
     // Zeile finden oder einsortieren

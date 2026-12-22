@@ -53,6 +53,7 @@ peer.handle({
         askUser: (questions, signal) => peer.call('askUser', { questions }, { signal }),
         approvePlan: (plan, signal) => peer.call('approvePlan', { plan }, { signal }),
       },
+      office: { flush: (close) => peer.call('officeFlush', { close }), run: (a) => peer.call('officeRun', a) },
       emit: (e) => peer.emit(e),
     });
     return runtime.init(args);
@@ -118,4 +119,8 @@ peer.handle({
   },
   exportSession: (a) => rt().exportSession(a.id, a.withSteps),
   importSession: (a) => rt().importSession(a.json),
+  officeOpen: (a) => rt().office!.open(a.path, a.dark),
+  officeSave: (a) => rt().office!.save(a.path, a),
+  officeClose: (a) => rt().office!.close(a.path),
+  officeCheck: () => rt().office!.check(),
 });

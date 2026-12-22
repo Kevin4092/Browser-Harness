@@ -43,7 +43,7 @@ import {
   workspaceSkillSource,
 } from '@bh/agent-core';
 import { DEFAULT_IGNORE, extname, type FileStat, type FileSystem, isTempOfficeFile, joinPath, MemoryFs, MountFs } from '@bh/fs';
-import { type ContentPart, type GatewayClient, type GatewayConfig, type ModelClient, type ModelProfile, OpenAIClient, type PermissionRuleSet, profileFor, type Skill } from '@bh/model-client';
+import { type ContentPart, type GatewayClient, type GatewayConfig, type ModelClient, type ModelProfile, OpenAIClient, ScriptGuard, type PermissionRuleSet, profileFor, type Skill } from '@bh/model-client';
 import {
   createDefaultTools,
   createMcpResourceTool,
@@ -79,6 +79,7 @@ import type {
   UploadedFile,
   WorkerEvent,
 } from './protocol';
+import { OfficeLink, type OfficeHost } from './office-link';
 import { IdbTextCache } from './stores/text-cache';
 import type { KV } from './stores/kv';
 import type { SessionStore } from './stores/sessions';
@@ -99,6 +100,8 @@ export interface RuntimeDeps {
   /** Ordner aus einem Handle (Standard: BrowserFs) */
   fsFromHandle?(handle: FileSystemDirectoryHandle): Promise<FileSystem>;
   host: HostCallbacks;
+  /** Office-Editor in der Oberfläche */
+  office?: OfficeHost;
   emit(e: WorkerEvent): void;
   /** Gedächtnis (Standard: Gateway, Rückfall Arbeitsspeicher) */
   memory?: MemoryStore;
@@ -106,6 +109,8 @@ export interface RuntimeDeps {
 
 const UI_HIDDEN = new Set([...DEFAULT_IGNORE].filter((n) => n !== '.papierkorb' && n !== '.harness'));
 const TEXT_PREVIEW_MAX = 2 * 1024 * 1024;
+/** Größere Office-Dateien zeigt die Vorschau nur als Text */
+const LIVE_VIEW_MAX = 30 * 1024 * 1024;
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']);
 
 function mimeOf(path: string): string {
@@ -185,6 +190,7 @@ export class AgentRuntime {
   private mcpToolNames = new Map<string, string[]>();
   /** Temporärer Chat: nichts speichern, kein Gedächtnis */
   private temporary = false;
+  office?: OfficeLink;
   private jobs = new JobManager((jobs) => this.emit({ type: 'agent', event: { type: 'jobs', jobs } }));
 
   constructor(private deps: RuntimeDeps) {
@@ -198,7 +204,11 @@ export class AgentRuntime {
     this.settings = args.settings;
     const warnings: string[] = [];
     const f = this.config.features;
+    if (f.officeEditor && this.deps.office) {
+      this.office = new OfficeLink({ gateway: this.deps.gateway, host: this.deps.office, workspace: () => this.agent.workspace, changed: (path) => this.emit({ type: 'office_changed', path }) });
+    }
     this.services = {
+      liveOffice: this.office,
       documents: this.deps.documents,
       python: this.deps.python,
       shell: this.deps.shell,
@@ -283,6 +293,7 @@ export class AgentRuntime {
 
   private emit(e: WorkerEvent): void {
     this.deps.emit(e);
+    if (e.type === 'files_changed') void this.office?.check(e.paths);
   }
 
   private workspaceKey(): string {
@@ -304,7 +315,7 @@ export class AgentRuntime {
     const profile = entry?.profile ? { ...profileFor(id), ...entry.profile, id } : profileFor(id);
     const model = this.deps.modelFactory
       ? this.deps.modelFactory(id, profile)
-      : new OpenAIClient({ baseUrl: '/v1', model: id, profile, credentials: 'include' });
+      : new ScriptGuard(new OpenAIClient({ baseUrl: '/v1', model: id, profile, credentials: 'include' }));
     return { model, profile };
   }
 
@@ -336,7 +347,8 @@ export class AgentRuntime {
   }
 
   private toolsForSession(): Tool[] {
-    return this.temporary ? this.tools.filter((t) => t.name !== 'Memory') : this.tools;
+    const tools = this.office ? this.tools.map((t) => this.office!.wrap(t)) : this.tools;
+    return this.temporary ? tools.filter((t) => t.name !== 'Memory') : tools;
   }
 
   private createAgent(state?: SessionState): void {
@@ -467,6 +479,8 @@ export class AgentRuntime {
   async mountFolder(arg: { id: string; name: string; kind: FolderKind; handle?: FileSystemDirectoryHandle; files?: UploadedFile[] }): Promise<MountedFolder[]> {
     this.ensureIdle();
     if (this.folders.some((f) => f.id === arg.id)) return this.folders;
+    // Mit der Zahl der Ordner ändern sich die Pfade
+    await this.office?.closeAll();
     let fs: FileSystem;
     if (arg.kind === 'native') {
       if (!arg.handle) throw new Error('Ordner-Handle fehlt.');
@@ -491,10 +505,11 @@ export class AgentRuntime {
     return this.folders;
   }
 
-  unmountFolder(id: string): MountedFolder[] {
+  async unmountFolder(id: string): Promise<MountedFolder[]> {
     this.ensureIdle();
     const f = this.folders.find((x) => x.id === id);
     if (!f) return this.folders;
+    await this.office?.closeAll();
     this.mount.unmount(f.name);
     this.folders = this.folders.filter((x) => x.id !== id);
     this.afterMountChange();
@@ -936,6 +951,13 @@ export class AgentRuntime {
 
   // ───────────────────────── Dateien ansehen ─────────────────────────
 
+  /** Fassung vor dem letzten Zug, der diese Datei geändert hat; null bei neuen oder unveränderten Dateien */
+  private async previousVersion(path: string): Promise<Uint8Array | null> {
+    const ws = this.agent.workspace;
+    const last = (await ws.changesSince(0)).filter((e) => e.kind === 'content' && e.path === path).sort((a, b) => b.turn - a.turn || a.time - b.time)[0];
+    return last?.kind === 'content' && last.existed && last.backedUp ? ws.store.get(last.id) : null;
+  }
+
   async preview(path: string): Promise<PreviewData> {
     const st = await this.mount.stat(path).catch(() => null);
     if (!st || st.kind !== 'file') return { kind: 'missing', path };
@@ -974,6 +996,15 @@ export class AgentRuntime {
       return { kind: 'image', path, size, dataUrl: `data:${mimeOf(path)};base64,${toBase64(bytes)}` };
     }
     if (kind === 'binary') return { kind: 'binary', path, size, message: 'Diese Datei ist kein Text und kein bekanntes Dokument.' };
+    if (docs.viewOffice && (ext === 'docx' || ext === 'docm' || ext === 'xlsx' || ext === 'xlsm' || ext === 'pptx' || ext === 'pptm') && size <= LIVE_VIEW_MAX) {
+      try {
+        const type = ext.replace(/m$/, 'x') as 'docx' | 'xlsx' | 'pptx';
+        const view = await docs.viewOffice(bytes, type, (await this.previousVersion(path)) ?? undefined);
+        return { kind: 'office', path, size, view, ...(type === 'docx' ? { data: new Uint8Array(bytes).buffer } : {}) };
+      } catch (e) {
+        console.warn('Live-Ansicht nicht möglich, zeige den Text:', e);
+      }
+    }
     const doc = await docs.extract(bytes, path, { maxChars: 300_000 });
     return { kind: 'document', path, size, format: kind, markdown: doc.text, sheets: doc.sheets, warnings: doc.warnings };
   }

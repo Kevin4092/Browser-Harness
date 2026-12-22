@@ -30,6 +30,8 @@ export interface Settings {
   /** Sprachmodus: nach dem Diktat automatisch senden und die Antwort vorlesen */
   voiceMode: boolean;
   sidePanelOpen: boolean;
+  /** Office-Dateien, an denen gerade gearbeitet wird, von selbst neben dem Chat zeigen */
+  liveView: boolean;
   /** Rundgang erledigt oder abgelehnt (ein Wahrheitswert, kein Inhalt) */
   onboardingDone: boolean;
 }
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: false,
   voiceMode: false,
   sidePanelOpen: true,
+  liveView: true,
   onboardingDone: false,
 };
 
@@ -91,6 +94,7 @@ export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Set
   if (typeof s.planModelId !== 'string') s.planModelId = '';
   s.notifications = s.notifications === true;
   s.voiceMode = s.voiceMode === true;
+  s.liveView = s.liveView !== false;
   if (typeof s.modelId !== 'string') s.modelId = '';
   if (typeof s.personalInstructions !== 'string') s.personalInstructions = '';
   s.personalSkills = Array.isArray(s.personalSkills)

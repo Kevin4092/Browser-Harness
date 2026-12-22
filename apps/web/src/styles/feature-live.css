@@ -1,0 +1,373 @@
+/* Live-Ansicht für Word, Excel und PowerPoint. Die Bedienung nutzt die Tokens; das Papier ist wie im Original immer weiß. */
+
+@media (min-width: 981px) {
+  .work.has-side.is-wide {
+    grid-template-columns: minmax(384px, 1fr) minmax(0, 1.5fr);
+  }
+}
+
+@media (max-width: 980px) {
+  .work.is-wide .sidepanel {
+    width: min(760px, 96vw);
+  }
+  .only-wide {
+    display: none;
+  }
+}
+
+.live-state {
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+}
+
+.live-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.live-selection {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 8px 8px 14px;
+  background: var(--pop);
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow);
+  font-size: var(--fs-14);
+}
+
+.live-selection-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ───────── Excel ───────── */
+
+.live-formula {
+  display: flex;
+  gap: 10px;
+  min-height: 30px;
+  margin: 0 0 6px;
+  padding: 5px 10px;
+  background: var(--wash-1);
+  border-radius: var(--r-s);
+  font-size: var(--fs-13);
+}
+
+.live-formula-ref {
+  min-width: 56px;
+  font-weight: 600;
+}
+
+.live-formula-text {
+  overflow-wrap: anywhere;
+}
+
+.live-grid {
+  overflow: auto;
+  max-height: calc(100vh - 300px);
+  background: #fff;
+  color: #000;
+  border-radius: var(--r-s) var(--r-s) 0 0;
+  user-select: none;
+  touch-action: pan-x pan-y;
+}
+
+.live-grid table {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 11pt/1.3 Calibri, Carlito, 'Segoe UI', Arial, sans-serif;
+}
+
+.live-grid td,
+.live-grid th {
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-right: 1px solid #e3e2dd;
+  border-bottom: 1px solid #e3e2dd;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: clip;
+  vertical-align: bottom;
+  text-align: left;
+}
+
+.live-grid th {
+  position: sticky;
+  z-index: 2;
+  background: #f3f2ef;
+  color: #5f5e58;
+  font: 12px/1 var(--font);
+  text-align: center;
+  vertical-align: middle;
+}
+
+.live-grid thead th {
+  top: 0;
+}
+
+.live-grid tbody th,
+.live-grid thead th:first-child {
+  left: 0;
+}
+
+.live-grid thead th:first-child {
+  z-index: 3;
+}
+
+.live-grid th.is-selected {
+  background: #d9d8d2;
+  color: #000;
+}
+
+.live-grid td.is-spilling {
+  overflow: visible;
+}
+
+.live-grid td.is-number {
+  text-align: right;
+}
+
+.live-grid td.is-stale {
+  font-style: italic;
+  text-decoration: underline dotted;
+}
+
+.live-grid td.is-changed {
+  box-shadow: inset 0 0 0 2px #151513;
+}
+
+.live-grid td.is-selected {
+  background-image: linear-gradient(#15151322, #15151322);
+}
+
+.live-tabs {
+  display: flex;
+  overflow-x: auto;
+  background: var(--wash-1);
+  border-radius: 0 0 var(--r-s) var(--r-s);
+}
+
+.live-tab {
+  padding: 7px 14px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-13);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.live-tab.is-active {
+  background: var(--pop);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.live-tab-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--wash-3);
+}
+
+/* ───────── PowerPoint ───────── */
+
+.live-slides {
+  display: grid;
+  gap: 18px;
+}
+
+.live-slide-row {
+  min-width: 0;
+}
+
+.live-slide-head {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 4px;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+}
+
+.live-slide {
+  overflow: hidden;
+  border-radius: var(--r-xs);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.live-canvas {
+  position: relative;
+  overflow: hidden;
+  transform-origin: 0 0;
+  color: #000;
+}
+
+.live-shape {
+  position: absolute;
+  overflow: visible;
+}
+
+.live-shape.is-changed {
+  outline: 3px solid #151513;
+  outline-offset: 4px;
+  box-shadow: 0 0 0 4px #fff;
+}
+
+.live-fill {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.live-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.live-canvas p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.live-bullet {
+  display: inline-block;
+  text-indent: 0;
+}
+
+.live-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 2px dashed #8f8e88;
+  background: #f3f2efcc;
+  color: #5f5e58;
+  font: 20px var(--font);
+}
+
+.live-table {
+  position: relative;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.live-table td {
+  padding: 5px 10px;
+}
+
+.live-notes {
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+}
+
+.live-notes p {
+  white-space: pre-wrap;
+}
+
+/* ───────── Office-Editor ───────── */
+
+.sidepanel-body:has(.preview.is-editor) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.preview.is-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.office-slot {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Liegt über dem Platz in der Vorschau, siehe state/office-editors.ts. Versteckt behält der Editor eine sinnvolle Größe. */
+.office-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1100px;
+  height: 800px;
+  z-index: 1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.office-layer.is-shown {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.office-layer iframe {
+  display: block;
+  border: 0;
+}
+
+@media (max-width: 980px) {
+  .office-layer {
+    z-index: 31;
+  }
+}
+
+.office-conflict {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: var(--pop);
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow);
+  font-size: var(--fs-14);
+}
+
+.office-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.office-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+  margin-bottom: 4px;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+}
+
+.office-context span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

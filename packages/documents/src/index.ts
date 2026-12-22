@@ -13,6 +13,12 @@ import { createPdf } from './create-pdf.js';
 import { createPptx } from './create-pptx.js';
 import { createXlsx } from './create-xlsx.js';
 import { editDocx, editXlsx } from './edit-office.js';
+import { editPptx } from './edit-pptx.js';
+import { readInvoice } from './einvoice.js';
+import { viewDocx } from './view-docx.js';
+import { viewPptx } from './view-pptx.js';
+import { viewXlsx } from './view-xlsx.js';
+import { addPdfText } from './pdf-text.js';
 import { detectKind, looksBinary } from './detect.js';
 import { fillPdfForm, listPdfFormFields } from './forms.js';
 import {
@@ -103,8 +109,11 @@ export function createDocumentService(options: DocumentServiceOptions = {}): Doc
     create,
     listPdfFormFields: (bytes: Uint8Array): Promise<PdfFormField[]> => listPdfFormFields(bytes),
     fillPdfForm: (bytes, values, flatten) => fillPdfForm(bytes, values, flatten),
-    editOffice: (bytes, kind, spec) => (kind === 'docx' ? editDocx(bytes, spec) : editXlsx(bytes, spec)),
+    editOffice: (bytes, kind, spec) => (kind === 'docx' ? editDocx(bytes, spec) : kind === 'pptx' ? editPptx(bytes, spec) : editXlsx(bytes, spec)),
     assemblePdf,
+    addPdfText,
+    viewOffice: (bytes, kind, before) => (kind === 'docx' ? viewDocx(bytes, before) : kind === 'pptx' ? viewPptx(bytes, before) : viewXlsx(bytes, before)),
+    readInvoice: (bytes, path) => readInvoice(bytes, path, async () => (await extractPdf(bytes)).text),
     readTable: async (bytes, path, sheet) => readTable(bytes, path, sheet),
     listPlaceholders: async (bytes, kind) => (kind === 'docx' ? docxPlaceholders(bytes) : (await listPdfFormFields(bytes)).map((f) => f.name)),
     fillTemplate: (bytes, kind, values) => (kind === 'docx' ? fillDocxTemplate(bytes, values) : fillPdfTemplate(bytes, values)),

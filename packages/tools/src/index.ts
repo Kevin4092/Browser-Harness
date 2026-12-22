@@ -1,11 +1,16 @@
 import type { Tool } from '@bh/agent-core';
+import { OfficeScriptTool } from './office-live.js';
 import { CreateDocumentTool, OfficeEditTool, PdfFormFieldsTool, PdfFormFillTool } from './documents.js';
 import { UnpackTool, ZipTool } from './archive.js';
+import { BatchTool } from './batch.js';
+import { CalendarTool } from './calendar.js';
 import { CompareTool } from './compare.js';
 import { CopyTool, DeleteTool, EditTool, GlobTool, GrepTool, ListTool, MkdirTool, MoveTool, MultiEditTool, ReadTool, WriteTool } from './files.js';
+import { InvoiceExportTool, InvoiceReadTool } from './invoices.js';
 import { KnowledgeReadTool, KnowledgeSaveTool, KnowledgeSearchTool } from './knowledge.js';
 import { AskTool, ExitPlanModeTool, MemoryTool, SkillTool, TaskTool, TodoTool, ToolSearchTool } from './meta.js';
 import { MailMergeTool } from './mailmerge.js';
+import { PdfOcrTool } from './pdf-ocr.js';
 import { PdfPagesTool } from './pdf-pages.js';
 import { JobOutputTool, JobStopTool, PythonTool, ShellTool } from './code.js';
 import { NotebookEditTool } from './notebook.js';
@@ -18,12 +23,17 @@ export * from './meta.js';
 export * from './web.js';
 export * from './code.js';
 export * from './documents.js';
+export * from './office-live.js';
 export * from './knowledge.js';
 export * from './search.js';
 export * from './mcp.js';
 export * from './notebook.js';
 export * from './image.js';
+export * from './batch.js';
+export * from './calendar.js';
 export * from './compare.js';
+export * from './invoices.js';
+export * from './pdf-ocr.js';
 export * from './mailmerge.js';
 export * from './pdf-pages.js';
 export * from './archive.js';
@@ -60,10 +70,15 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
     DeleteTool,
     CreateDocumentTool,
     OfficeEditTool,
+    OfficeScriptTool,
     PdfFormFieldsTool,
     PdfFormFillTool,
     PdfPagesTool,
+    PdfOcrTool,
     MailMergeTool,
+    InvoiceReadTool,
+    InvoiceExportTool,
+    CalendarTool,
     CompareTool,
     UnpackTool,
     ZipTool,
@@ -75,6 +90,7 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
     TodoTool,
     AskTool,
     TaskTool,
+    BatchTool,
     ExitPlanModeTool,
     ToolSearchTool,
   ];

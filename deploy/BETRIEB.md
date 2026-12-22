@@ -10,7 +10,8 @@ Mitarbeiter-PC (Edge/Chrome)  ──HTTPS──►  Caddy (TLS)  ──►  Gate
                                                               │  ├──►  SearXNG (Websuche)
                                                               │  ├──►  OCR-/Embedding-Modell (optional)
                                                               │  ├──►  LibreOffice (Konvertierung, im Container)
-                                                              │  └──►  MCP-Server (optional)
+                                                              │  ├──►  MCP-Server (optional)
+                                                              │  └──►  Office-Editor (optional, Euro-Office, im Container)
                                                               └── SQLite (/data/gateway.db): Nutzerdaten, Verbrauch, Wissenssammlungen
 ```
 
@@ -84,13 +85,15 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `webFetch` | `allowlist`, `blocklist` (Domains inkl. Subdomains), `maxBytes`, `timeoutMs`, `maxRedirects` |
 | `quotas` | `tokensPerDayPerUser` (0 = unbegrenzt), `maxConcurrent`, `maxConcurrentPerUser`, `maxQueue`, `maxWaitMs` |
 | `limits` | Größenlimits für Anfragen und Nutzerdaten |
-| `static` | `webDir`, `officeDir`, `pyodideDir` |
+| `static` | `webDir`, `officeDir`, `pyodideDir`, `fontsDir` (Hausschriften) |
+| `officeEditor` | `url` (aus Sicht des Browsers), `internalUrl` (aus Sicht des Gateways), `gatewayUrl` (Gateway aus Sicht des Editors), `secret` (mind. 32 Zeichen). Ohne `url` ist der Editor aus. Siehe Abschnitt „Office-Editor (Euro-Office)“ |
 | `cors.origins` | Standard leer (kein CORS). Nur füllen, wenn eine andere Herkunft zugreifen muss |
 | `stats` | `minGroupSize` (Abteilungen unter dieser Personenzahl werden zusammengefasst), `retentionDays` (gilt auch für die Zählung der Rückmeldungen) |
 | `feedback` | `casesEnabled`: Nutzer dürfen Fälle (Frage und Antwort) einreichen (Standard `false`; erst nach Freigabe durch Betriebsrat und Datenschutz einschalten, siehe Abschnitt 7). Das anonyme Zählen ist davon unabhängig immer an. `caseRetentionDays`: Tage, nach denen eingereichte Rückmeldefälle gelöscht werden (Standard 180, mindestens 1) |
 
 Umgebungsvariablen: `BH_CONFIG`, `BH_PORT`, `BH_HOST`, `BH_PUBLIC_URL`, `BH_DATA_DIR`, `BH_AUTH_MODE`, `BH_SESSION_SECRET`,
-`BH_OIDC_TYPE`, `BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_LIBREOFFICE`, `BH_PYODIDE_DIR`.
+`BH_OIDC_TYPE`, `BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_LIBREOFFICE`, `BH_PYODIDE_DIR`,
+`BH_FONTS_DIR`, `BH_OFFICE_URL`, `BH_OFFICE_INTERNAL_URL`, `BH_OFFICE_GATEWAY_URL`, `BH_OFFICE_JWT_SECRET`.
 
 Änderungen an der Konfigurationsdatei werden nach einem Neustart wirksam (`docker compose restart gateway`). Anweisungsdateien und
 Skills werden bei jeder Anfrage neu gelesen.
@@ -152,6 +155,90 @@ Sobald ein echtes Modell konfiguriert ist, gibt es keine Attrappen mehr und nich
 **Vorschau-Sandbox:** `GET /sandbox/html` liefert die Seite für HTML-Vorschauen, Mermaid-Diagramme und Formeln im Chat. Die Web-App bettet sie als
 `<iframe sandbox="allow-scripts">` (ohne `allow-same-origin`) ein. Nur diese Route hat eine eigene CSP (`default-src 'none'`, Inline-Skripte und -Styles
 erlaubt, `connect-src 'none'`, `form-action 'none'`, `frame-ancestors 'self'`). Die normale App-CSP erlaubt zusätzlich `style-src 'unsafe-inline'`, Skripte bleiben auf `'self'` beschränkt.
+
+## Office-Editor (Euro-Office)
+
+Der Editor zeigt Word-, Excel- und PowerPoint-Dateien (docx, xlsx, pptx) neben dem Chat und lässt sie dort bearbeiten. Er ist
+optional. Ohne ihn zeigt die Web-App ihre eigene Live-Ansicht.
+
+Euro-Office ist eine quelloffene Abspaltung (Fork) von ONLYOFFICE, die unter anderem von IONOS und Nextcloud vorangetrieben wird.
+Die Lizenz ist die AGPL: Sie verlangt im Kern, dass wer das Programm verändert und anderen über das Netz zur Nutzung anbietet,
+ihnen auch den veränderten Quelltext zugänglich macht. Hier läuft das unveränderte Abbild als eigener Dienst; ob das für deinen
+Einsatz genügt, klärst du bei Bedarf mit deiner Rechtsberatung.
+
+### Einrichten
+
+1. Geheimnis erzeugen: `openssl rand -hex 32`.
+2. In der `.env` eintragen:
+   ```
+   COMPOSE_PROFILES=office
+   BH_OFFICE_JWT_SECRET=<das Geheimnis>
+   BH_OFFICE_PORT=8443
+   ```
+3. `docker compose up -d --build`. Beim ersten Mal wird das Abbild (mehrere GB) geladen; der Start dauert einige Minuten, weil der
+   Editor dabei die Schriften einliest.
+4. Prüfen: `docker compose ps office` zeigt `healthy`, und `https://ki.firma.example:8443/healthcheck` antwortet im Browser mit `true`.
+
+Die beiden Einträge gehören zusammen. Ohne Profil, aber mit Geheimnis, bietet die Web-App einen Editor an, den es nicht gibt.
+Ist das Geheimnis kürzer als 32 Zeichen, startet das Gateway nicht.
+
+### Netz, Port und Zertifikat
+
+- Der Editor läuft unter demselben Namen auf einem eigenen Port (`BH_OFFICE_PORT`, Standard 8443). Diesen Port in der Firewall für
+  die Arbeitsplätze freigeben. Caddy leitet dorthin auch die WebSocket-Verbindungen weiter.
+- Das Zertifikat ist dasselbe wie für die Web-App. Nutzt du ein Zertifikat der Firmen-CA, die `tls`-Zeile im `Caddyfile` an
+  **beiden** Stellen ändern. Bei der internen CA von Caddy muss deren Wurzelzertifikat auf den Arbeitsplätzen verteilt sein.
+- Der Container hängt nur am Netz `office`, das keinen Zugang nach außen hat (`internal: true`). Er erreicht Gateway und Caddy,
+  sonst nichts. Bilder oder Daten von Internetadressen lädt er deshalb nicht. Diese Trennung nicht aufheben.
+- Im Editor laufen auch Skripte, die das KI-Modell schreibt. Die Sicherheitsrichtlinie (CSP) im `Caddyfile` legt fest, wohin der
+  Browser dabei Verbindungen aufbauen darf. Nicht lockern.
+- Von außen gesperrt sind unter anderem die Befehls- und Konvertierungsschnittstellen, die Beispiel-, Info- und Verwaltungsseiten
+  sowie der KI-Proxy des Editors.
+- Läuft vor Caddy ein weiterer Proxy, muss er den Port, WebSockets und den ursprünglichen `Host` durchreichen und darf die
+  Kopfzeilen nicht ersetzen.
+
+### Speicher
+
+Der Container ist auf 4 GB begrenzt (`mem_limit`). Im Leerlauf braucht er grob 1 GB, mit offenen und großen Dokumenten mehr.
+Plane das zusätzlich zum Gateway ein. Bei vielen gleichzeitigen Nutzern vorher mit echten Dateien testen; die Grenze lässt sich in
+`docker-compose.yml` anheben.
+
+### Schriften
+
+Schriften aus `deploy/schriften/` stehen im Editor, in der Live-Ansicht und bei der Umwandlung nach PDF bereit
+(siehe [schriften/README.md](schriften/README.md)). Nach Änderungen: `docker compose restart gateway office`.
+Alles kommt vom eigenen Server, Google Fonts wird nicht verwendet.
+
+### Was mit den Dokumenten passiert
+
+- Beim Öffnen schickt der Browser die Datei an das Gateway. Es hält sie nur im Arbeitsspeicher, bis der Editor sie geholt hat.
+- Der Editor hält die geöffnete Datei vorübergehend auf dem eigenen Server; dieser Ordner liegt im Arbeitsspeicher (tmpfs) und ist
+  nach einem Neustart leer. Seine interne Datenbank kann Änderungen am Dokument zwischenzeitlich auch im Container auf der Platte
+  ablegen. `docker compose up -d --force-recreate office` verwirft den Container samt diesen Resten.
+- Gespeichert wird zurück in den Ordner auf dem Rechner des Nutzers. Auf dem Server bleibt keine Ablage.
+- Die Dokumente verlassen das Firmennetz dabei nicht. Unabhängig davon geht, was der Agent liest, wie immer an den eingerichteten
+  Modellserver.
+- Gateway und Editor signieren ihren Austausch mit `BH_OFFICE_JWT_SECRET`.
+
+### Updates und Ausschalten
+
+- **Update:** Die Version steht fest in `docker-compose.yml`. Zum Aktualisieren die Versionsnummer ändern, dann
+  `docker compose pull office && docker compose up -d office`. Vorher die offenen Dokumente schließen lassen und danach Öffnen,
+  Speichern und Änderungen durch den Agenten ausprobieren; prüfe auch, ob sich gesperrte Schnittstellen geändert haben.
+- **Ausschalten:** `COMPOSE_PROFILES` und `BH_OFFICE_JWT_SECRET` in der `.env` leeren, dann
+  `docker compose --profile office rm -sf office && docker compose up -d`. Der Port 8443 antwortet danach nur noch mit Fehlern;
+  er kann in der Firewall wieder geschlossen werden.
+
+### Fehlersuche
+
+| Symptom | Ursache und Abhilfe |
+|---|---|
+| `office` ist `unhealthy` oder startet neu | `docker compose logs office`. Der erste Start dauert einige Minuten. Häufig ist der Speicher zu knapp. Im Container: `docker compose exec office curl -s http://127.0.0.1/healthcheck` |
+| „Der Office-Editor ist nicht erreichbar.“ | Port in der Firewall gesperrt, Profil `office` nicht aktiv, oder der Container läuft nicht |
+| Der Browser lädt den Editor nicht, die Konsole nennt ein Zertifikat | Zertifikat für den Port 8443 nicht vertrauenswürdig oder `tls`-Zeilen im `Caddyfile` unterschiedlich. `https://ki.firma.example:8443/healthcheck` direkt öffnen |
+| Konsole zeigt CSP-Fehler | Adresse im Browser weicht von `BH_HOSTNAME` ab. Web-App und Editor müssen unter genau diesem Namen aufgerufen werden |
+| Fehlermeldung beim Öffnen (Sicherheitstoken, Download fehlgeschlagen) | Geheimnis in Gateway und Editor verschieden: nach Änderungen `docker compose up -d`, damit beide neu erstellt werden. Sonst: Der Editor erreicht das Gateway nicht, prüfen mit `docker compose exec office curl -s http://gateway:8787/healthz` |
+| „Der Office-Editor konnte nicht speichern“ oder „nicht rechtzeitig gespeichert“ | Protokolle von `gateway` und `office` prüfen; meist Geheimnis oder Netz zwischen den beiden |
 
 ## 4. Anmeldung (OIDC und OAuth 2.0)
 
@@ -312,6 +399,8 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
   Rückmeldungen und die freiwillig eingereichten Rückmeldefälle (die einzige Stelle, an der Gesprächsinhalte auf dem Gateway liegen).
 - Verbrauchszähler je Nutzer und Tag (Token, Anzahl Anfragen) dienen der Kontingentprüfung. Ausgegeben wird davon einzeln nur der eigene
   Wert von heute an den Nutzer selbst (`GET /api/me/usage`), nie an Dritte und nie als Verlauf.
+- Ist der Office-Editor eingeschaltet, laufen geöffnete Dokumente vorübergehend über Gateway und Editor (siehe Abschnitt
+  „Office-Editor (Euro-Office)“).
 - Angehängte Dateien liest der Browser selbst. Ihr Text steht in der Sitzung im Browser und geht mit der Nachricht an den Modellserver
   (Bilder ohne Bildmodell an die eingerichtete Texterkennung).
 - Weitergegebene Sitzungen laufen nicht über das Gateway, und es gibt keine Freigabelinks: Der Nutzer lädt eine Datei im Klartext herunter

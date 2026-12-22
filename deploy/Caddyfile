@@ -18,3 +18,39 @@
 		}
 	}
 }
+
+# Office-Editor auf eigenem Ursprung: derselbe Name, eigener Port (BH_OFFICE_PORT in der .env).
+# Ohne Editor (Profil "office" nicht aktiv) antwortet dieser Port nur mit Fehlern.
+{$BH_HOSTNAME}:{$BH_OFFICE_PORT:8443} {
+	# Dieselbe Variante wählen wie oben, sonst lehnt der Browser den Editor ab.
+	tls internal
+	# tls /zertifikate/server.crt /zertifikate/server.key
+
+	encode zstd gzip
+
+	# Im Editor laufen auch Skripte, die das KI-Modell schreibt. Die Richtlinie (vor allem connect-src)
+	# verhindert, dass sie Daten an fremde Server schicken. Nicht lockern.
+	# "defer" ersetzt die Kopfzeilen, die der Editor selbst setzt.
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' wss://{$BH_HOSTNAME}:{$BH_OFFICE_PORT:8443} https://{$BH_HOSTNAME}/office-editor/plugin/ data: blob:; frame-src 'self' blob: https://{$BH_HOSTNAME}; form-action 'self'; base-uri 'self'; frame-ancestors https://{$BH_HOSTNAME}"
+		X-Content-Type-Options nosniff
+		-X-Frame-Options
+		defer
+	}
+
+	# Seiten nicht zwischenspeichern, sonst behält der Browser eine alte Richtlinie
+	@seiten path_regexp \.html$
+	header @seiten {
+		Cache-Control no-cache
+		-Expires
+		defer
+	}
+
+	# Von außen gesperrt: Schnittstellen, die nur das Gateway (intern) braucht, sowie Beispiel-, Info- und Verwaltungsseiten
+	@gesperrt path_regexp (?i)^/+([0-9]+\.[0-9]+\.[0-9]+[.|-]\w+/+)?(command|coauthoring/+commandservice\.ashx|converter|convertservice\.ashx|docbuilder|ai-proxy|dummycallback|welcome|example|info|internal|admin|index\.html)(/|$)
+	respond @gesperrt 404
+	@wurzel path /
+	respond @wurzel 404
+
+	reverse_proxy office:80
+}

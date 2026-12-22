@@ -1,4 +1,5 @@
 import { type CreateDocumentSpec, errorResult, type OfficeEditResult, type OfficeEditSpec, type Tool, type ToolContext } from '@bh/agent-core';
+import { editScript, readScriptResult, wrapScript } from './office-live.js';
 import { basename, extname, normalizePath } from '@bh/fs';
 import { formatSize } from './util.js';
 
@@ -11,6 +12,10 @@ interface CreateInput {
   slides?: { title: string; bullets?: string[]; notes?: string }[];
 }
 
+/** Formel statt Text. Formeln, die andere Programme starten oder Daten nach außen schicken könnten, bleiben Text. */
+const isFormulaText = (v: unknown): v is string => typeof v === 'string' && /^=[^=\s]/.test(v) && !/\||\bWEBSERVICE\s*\(/i.test(v);
+const GERMAN_FORMULA = /;|\b(SUMME|MITTELWERT|WENN|WENNFEHLER|ANZAHL2?|SVERWEIS|RUNDEN|SUMMEWENNS?|ZÄHLENWENNS?|HEUTE|UND|ODER)\s*\(/iu;
+
 function formatOf(i: CreateInput): 'docx' | 'pdf' | 'xlsx' | 'pptx' | null {
   const f = (i.format ?? extname(i.path)) as string;
   return ['docx', 'pdf', 'xlsx', 'pptx'].includes(f) ? (f as 'docx') : null;
@@ -22,9 +27,9 @@ export const CreateDocumentTool: Tool<CreateInput> = {
   kind: 'write',
   description: `Erstellt ein neues Office-Dokument oder PDF.
 - docx / pdf: aus markdown (Überschriften #, Absätze, **fett**, *kursiv*, Listen, Tabellen).
-- xlsx: aus sheets (Liste von Blättern mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen übergeben).
+- xlsx: aus sheets (Liste von Blättern mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen übergeben; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19").
 - pptx: aus slides (title, bullets, notes).
-Format ergibt sich aus der Dateiendung oder format. Eine bestehende Datei wird ersetzt (vorher gesichert). Bestehende Word-/Excel-Dateien änderst du gezielt mit OfficeEdit.`,
+Format ergibt sich aus der Dateiendung oder format. Eine bestehende Datei wird ersetzt (vorher gesichert). Bestehende Word-/Excel-/PowerPoint-Dateien änderst du gezielt mit OfficeEdit.`,
   parameters: {
     type: 'object',
     properties: {
@@ -55,6 +60,8 @@ Format ergibt sich aus der Dateiendung oder format. Eine bestehende Datei wird e
     if (!f) return 'Format unbekannt: Endung .docx, .pdf, .xlsx oder .pptx verwenden oder format angeben.';
     if ((f === 'docx' || f === 'pdf') && !i.markdown) return `Für ${f} ist markdown nötig.`;
     if (f === 'xlsx' && !i.sheets?.length) return 'Für xlsx sind sheets nötig.';
+    const german = f === 'xlsx' && i.sheets!.flatMap((s) => s.rows.flat()).find((v) => isFormulaText(v) && GERMAN_FORMULA.test(v.replace(/"[^"]*"/g, '')));
+    if (german) return `Die Formel ${String(german).slice(0, 80)} braucht englische Funktionsnamen (z. B. SUM statt SUMME) und Kommas als Trennzeichen.`;
     if (f === 'pptx' && !i.slides?.length) return 'Für pptx sind slides nötig.';
     return null;
   },
@@ -74,7 +81,7 @@ Format ergibt sich aus der Dateiendung oder format. Eine bestehende Datei wird e
     const p = normalizePath(i.path);
     const f = formatOf(i)!;
     let spec: CreateDocumentSpec;
-    if (f === 'xlsx') spec = { format: 'xlsx', sheets: i.sheets! };
+    if (f === 'xlsx') spec = { format: 'xlsx', sheets: i.sheets!.map((s) => ({ ...s, rows: s.rows.map((r) => r.map((v) => (isFormulaText(v) ? { f: v.slice(1) } : v))) })) };
     else if (f === 'pptx') spec = { format: 'pptx', slides: i.slides!, title: i.title };
     else spec = { format: f, markdown: i.markdown!, title: i.title };
     const bytes = await ctx.services.documents!.create(spec);
@@ -134,25 +141,28 @@ export const PdfFormFillTool: Tool<{ path: string; values: Record<string, string
 
 interface OfficeEditInput {
   path: string;
-  replacements?: { find: string; replace: string; all?: boolean }[];
+  replacements?: { find: string; replace: string; all?: boolean; slide?: number }[];
+  comments?: { find: string; text: string }[];
   track_changes?: boolean;
   cells?: { cell: string; sheet?: string; value?: string | number | boolean | null }[];
 }
 
-function officeKind(path: string): 'docx' | 'xlsx' | null {
-  const e = extname(path).toLowerCase();
-  return e === 'docx' || e === 'docm' ? 'docx' : e === 'xlsx' || e === 'xlsm' ? 'xlsx' : null;
+type OfficeKind = 'docx' | 'xlsx' | 'pptx';
+
+function officeKind(path: string): OfficeKind | null {
+  const kind = extname(path).toLowerCase().replace(/m$/, 'x');
+  return kind === 'docx' || kind === 'xlsx' || kind === 'pptx' ? kind : null;
 }
 
 async function dryRun(i: OfficeEditInput, ctx: ToolContext): Promise<OfficeEditResult> {
   const p = normalizePath(i.path);
-  const spec: OfficeEditSpec = { replacements: i.replacements, trackChanges: !!i.track_changes, cells: i.cells };
+  const spec: OfficeEditSpec = { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells };
   return ctx.services.documents!.editOffice!(await ctx.fs.readFile(p), officeKind(p)!, spec);
 }
 
 /** Vorher/Nachher als Text für Vorschau und Verlauf */
-function changeText(r: OfficeEditResult, kind: 'docx' | 'xlsx'): { before: string; after: string } {
-  if (kind === 'xlsx') {
+function changeText(r: OfficeEditResult, kind: OfficeKind): { before: string; after: string } {
+  if (kind !== 'docx') {
     return {
       before: r.changes.map((c) => `${c.where}: ${c.before || '(leer)'}`).join('\n'),
       after: r.changes.map((c) => `${c.where}: ${c.after || '(leer)'}`).join('\n'),
@@ -163,21 +173,28 @@ function changeText(r: OfficeEditResult, kind: 'docx' | 'xlsx'): { before: strin
 
 export const OfficeEditTool: Tool<OfficeEditInput> = {
   name: 'OfficeEdit',
-  label: 'Word/Excel ändern',
+  label: 'Office-Datei ändern',
   kind: 'write',
-  description: `Ändert eine bestehende Word- (.docx) oder Excel-Datei (.xlsx) gezielt. Layout, Formatierung, Kopf-/Fußzeilen, Bilder und Formeln bleiben erhalten. Lies die Datei vorher mit Read.
+  description: `Ändert eine bestehende Word- (.docx), Excel- (.xlsx) oder PowerPoint-Datei (.pptx) gezielt. Layout, Formatierung, Kopf-/Fußzeilen, Bilder und Formeln bleiben erhalten. Lies die Datei vorher mit Read.
 - Word: replacements = [{find, replace, all?}]. find ist Text aus einem einzigen Absatz, genau wie Read ihn zeigt (ohne Markdown-Zeichen wie ** oder #). Er muss eindeutig sein – sonst mehr umgebenden Text angeben oder all: true. Der neue Text übernimmt die Formatierung der Fundstelle.
+- Word-Kommentare: comments = [{find, text}] hängt eine Anmerkung an die Textstelle find, der Text selbst bleibt unverändert. Nutze das, wenn der Nutzer Hinweise, Rückfragen oder eine Durchsicht möchte. Lässt sich mit replacements kombinieren; find bezieht sich dann auf den neuen Text.
 - track_changes: true markiert die Änderungen als Änderungsverfolgung, die man in Word annehmen oder ablehnen kann. Nutze das bei Verträgen und fremden Dokumenten oder wenn der Nutzer Änderungen nachvollziehen will.
 - Excel: cells = [{cell: "B3", sheet?, value}]. value ist eine Zahl, Text, true/false oder null (leert die Zelle); eine Formel als Text mit "=" und englischen Funktionsnamen, z. B. "=SUM(B2:B9)". Ohne sheet gilt das erste Blatt. Das Zellformat bleibt.
-- Neue Absätze, Tabellenzeilen, Diagramme oder PowerPoint: nutze Python (python-docx, openpyxl, python-pptx).`,
+- PowerPoint: replacements wie bei Word, auch in Tabellen und Notizen. slide begrenzt auf eine Folie, z. B. {find: "2025", replace: "2026", slide: 3}. Der neue Text sollte ähnlich lang sein, damit er ins Textfeld passt.
+- Neue Absätze, Tabellenzeilen, Folien oder Diagramme: nutze OfficeScript, falls vorhanden, sonst Python (python-docx, openpyxl, python-pptx).`,
   parameters: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: 'Die .docx- oder .xlsx-Datei' },
+      path: { type: 'string', description: 'Die .docx-, .xlsx- oder .pptx-Datei' },
       replacements: {
         type: 'array',
-        description: 'Nur Word: zu ersetzende Textstellen',
-        items: { type: 'object', properties: { find: { type: 'string' }, replace: { type: 'string' }, all: { type: 'boolean' } }, required: ['find', 'replace'] },
+        description: 'Word und PowerPoint: zu ersetzende Textstellen',
+        items: { type: 'object', properties: { find: { type: 'string' }, replace: { type: 'string' }, all: { type: 'boolean' }, slide: { type: 'integer', description: 'Nur PowerPoint: Foliennummer' } }, required: ['find', 'replace'] },
+      },
+      comments: {
+        type: 'array',
+        description: 'Nur Word: Kommentare an Textstellen',
+        items: { type: 'object', properties: { find: { type: 'string' }, text: { type: 'string' } }, required: ['find', 'text'] },
       },
       track_changes: { type: 'boolean', description: 'Nur Word: als Änderungsverfolgung markieren' },
       cells: {
@@ -194,8 +211,10 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
   async validate(i, ctx) {
     const p = normalizePath(i.path);
     const kind = officeKind(p);
-    if (!kind) return 'OfficeEdit kann nur .docx- und .xlsx-Dateien ändern. Für .doc/.xls/.pptx nutze Python, für Textdateien Edit.';
-    if (kind === 'docx' && !i.replacements?.length) return 'Für Word-Dateien sind replacements nötig.';
+    if (!kind) return 'OfficeEdit kann nur .docx-, .xlsx- und .pptx-Dateien ändern. Für .doc/.xls/.ppt nutze Python, für Textdateien Edit.';
+    if (kind === 'docx' && !i.replacements?.length && !i.comments?.length) return 'Für Word-Dateien sind replacements oder comments nötig.';
+    if (kind === 'pptx' && !i.replacements?.length) return 'Für PowerPoint-Dateien sind replacements nötig.';
+    if (kind !== 'docx' && (i.comments?.length || i.track_changes)) return 'Kommentare und Änderungsverfolgung gibt es nur bei Word-Dateien.';
     if (kind === 'xlsx' && !i.cells?.length) return 'Für Excel-Dateien sind cells nötig.';
     const st = await ctx.fs.stat(p);
     if (!st) return `${p} gibt es nicht. Neue Dokumente erstellt CreateDocument.`;
@@ -223,9 +242,12 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
     } catch (e) {
       return errorResult((e as Error).message);
     }
-    await ctx.workspace.write(p, r.bytes);
-    const what = kind === 'xlsx' ? `${r.changes.length} Zelle${r.changes.length === 1 ? '' : 'n'}` : `${r.changes.length} Absatz${r.changes.length === 1 ? '' : 'e'}`;
-    const lines = r.changes.slice(0, 20).map((c) => `- ${c.where}: ${kind === 'xlsx' ? `${c.before || '(leer)'} → ${c.after || '(leer)'}` : c.after.slice(0, 200)}`);
+    // Ist die Datei im Editor offen (oder soll sie es sein), dort ändern: der Nutzer sieht es und kann es zurücknehmen
+    const script = ctx.services.liveOffice && !p.endsWith('m') ? editScript(kind, { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells }) : null;
+    const live = script ? await ctx.services.liveOffice!.run(p, wrapScript(script, kind), { open: !ctx.isSubagent }) : null;
+    if (!live?.bytes || readScriptResult(live.result).error) await ctx.workspace.write(p, r.bytes);
+    const what = kind === 'xlsx' ? `${r.changes.length} Zelle${r.changes.length === 1 ? '' : 'n'}` : r.changes.length === 1 ? '1 Stelle' : `${r.changes.length} Stellen`;
+    const lines = r.changes.slice(0, 20).map((c) => `- ${c.where}: ${kind === 'xlsx' ? `${c.before || '(leer)'} → ${c.after || '(leer)'}` : c.after.replace(/\n/g, ' ').slice(0, 300)}`);
     return {
       content: [`${p} geändert (${what}).`, ...lines, ...(r.changes.length > 20 ? [`… und ${r.changes.length - 20} weitere`] : []), ...r.warnings].join('\n'),
       display: { type: 'diff', path: p, ...changeText(r, kind) },

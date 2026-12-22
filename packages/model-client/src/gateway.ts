@@ -188,6 +188,8 @@ export interface GatewayConfig {
     tts?: boolean;
     /** Rückmeldung: Fälle (Frage und Antwort) dürfen eingereicht werden (feedback.casesEnabled) */
     feedbackCases?: boolean;
+    /** Office-Editor (Euro-Office) neben dem Chat */
+    officeEditor?: boolean;
   };
   /** Ankündigungen für alle Nutzer (Banner) */
   announcements?: Announcement[];
@@ -433,6 +435,29 @@ export class GatewayClient {
 
   embed(input: string[], signal?: AbortSignal): Promise<EmbedResult> {
     return this.request('POST', '/api/tools/embed', { input }, signal);
+  }
+
+  /** Dokument an den Office-Editor geben; liefert die Einstellungen für DocsAPI.DocEditor */
+  async officeOpen(bytes: Uint8Array, name: string, dark = false): Promise<{ id: string; script: string; config: Record<string, unknown> }> {
+    const res = await this.officeRequest('POST', `?name=${encodeURIComponent(name)}${dark ? '&dark=1' : ''}`, bytes);
+    return res.json();
+  }
+
+  /** Aktuellen Stand holen; null = nichts geändert */
+  async officeSave(id: string): Promise<Uint8Array | null> {
+    const res = await this.officeRequest('POST', `/${id}/save`);
+    return res.status === 204 ? null : new Uint8Array(await res.arrayBuffer());
+  }
+
+  async officeClose(id: string): Promise<void> {
+    await this.officeRequest('DELETE', `/${id}`);
+  }
+
+  private async officeRequest(method: string, path: string, body?: Uint8Array): Promise<Response> {
+    const f = this.opts.fetchImpl ?? fetch;
+    const res = await f(`${this.baseUrl}/api/office-editor${path}`, { method, headers: this.authHeaders(), body: body as BodyInit | undefined, credentials: 'include' });
+    if (!res.ok) throw new GatewayError(((await res.json().catch(() => null)) as any)?.error?.message ?? res.statusText, res.status);
+    return res;
   }
 
   convert(data: string, filename: string, to: string, signal?: AbortSignal): Promise<ConvertResult> {

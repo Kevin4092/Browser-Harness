@@ -1,5 +1,5 @@
 import type { DocumentKind, ExtractedDocument, ExtractOptions, ToolContext } from '@bh/agent-core';
-import { dirname, extname, joinPath, normalizePath } from '@bh/fs';
+import { basename, dirname, extname, glob, joinPath, normalizePath } from '@bh/fs';
 
 export const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'xml', 'html', 'htm', 'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
@@ -28,7 +28,8 @@ export async function loadDocument(ctx: ToolContext, path: string, options: Extr
   if (!docs) throw new Error('Dokumentformate werden in dieser Umgebung nicht unterstützt.');
   const st = await ctx.fs.stat(p);
   if (!st) throw new Error(`Datei nicht gefunden: ${p}`);
-  const key = `${p}|${st.size}|${st.mtime}|${JSON.stringify(options)}`;
+  // v2: mit Word-Kommentaren und Hinweis auf E-Rechnungen; ältere Cache-Einträge kennen beides nicht
+  const key = `v2|${p}|${st.size}|${st.mtime}|${JSON.stringify(options)}`;
   const cached = await ctx.services.textCache?.get(key);
   if (cached) return cached;
   const bytes = await ctx.fs.readFile(p);
@@ -174,6 +175,41 @@ export async function freePath(ctx: ToolContext, path: string, taken = new Set<s
     return candidate;
   }
 }
+
+export interface FileSelection {
+  paths?: string[];
+  pattern?: string;
+  folder?: string;
+}
+
+/** Dateien aus paths oder Glob-Muster, nach Namen sortiert und ohne Doppelte; wirft, wenn nichts passt */
+export async function selectFiles(ctx: ToolContext, i: FileSelection, max: number): Promise<string[]> {
+  const out = new Set<string>();
+  for (const raw of i.paths ?? []) {
+    const p = normalizePath(String(raw));
+    if ((await ctx.fs.stat(p))?.kind !== 'file') throw new Error(`Datei nicht gefunden: ${p}`);
+    out.add(p);
+  }
+  if (i.pattern) {
+    const found = await glob(ctx.fs, i.pattern, { path: i.folder, signal: ctx.signal });
+    // Sperrdateien von Office (~$Name.docx) sind keine Dokumente
+    for (const p of found.map((f) => f.path).filter((f) => !basename(f).startsWith('~$')).sort((a, b) => a.localeCompare(b, 'de', { numeric: true }))) out.add(p);
+  }
+  if (!out.size) throw new Error(i.pattern ? `Keine Dateien gefunden für "${i.pattern}"${i.folder ? ` in ${i.folder}` : ''}.` : 'Gib paths oder pattern an.');
+  if (out.size > max) throw new Error(`Das sind ${out.size} Dateien (höchstens ${max} auf einmal). Grenze die Auswahl mit folder oder pattern ein.`);
+  return [...out];
+}
+
+/** Pfade einer Auswahl für die Berechtigungsprüfung */
+export const selectionPaths = (i: FileSelection): string[] => [...(i.paths ?? []).map(String), ...(i.pattern ? [i.folder ?? ''] : [])];
+
+/** Tag als Excel-Datum mit deutschem Format */
+export function excelDate(iso: string): { v: number; z: string } {
+  return { v: Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000 + 25_569, z: 'dd.mm.yyyy' };
+}
+
+/** 2026-12-24 → 24.12.2026 */
+export const germanDate = (iso: string): string => iso.replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3.$2.$1');
 
 /** Kurze Aufzählung mit „… und n weitere“ */
 export function shortList(items: string[], max = 10): string {

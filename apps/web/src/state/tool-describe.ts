@@ -62,8 +62,22 @@ export function describeTool(entry: ToolEntry): ToolDescription {
     }
     case 'CreateDocument':
       return { icon: 'document', verb: 'Erstellt', object: base(i.path) };
+    case 'OfficeScript':
+      return { icon: 'document', verb: 'Arbeitet in', object: base(i.path), suffix: i.description ? `· ${str(i.description)}` : undefined };
     case 'OfficeEdit':
       return { icon: 'document', verb: 'Ändert', object: base(i.path), suffix: i.track_changes ? 'mit Änderungsverfolgung' : undefined };
+    case 'Batch':
+      return { icon: 'task', verb: 'Bearbeitet einzeln', object: Array.isArray(i.paths) ? plural(i.paths.length, 'Datei', 'Dateien') : str(i.pattern), suffix: `für ${base(i.output_path)}` };
+    case 'BatchItem':
+      return { icon: 'document', verb: 'Bearbeitet', object: base(i.path) };
+    case 'InvoiceRead':
+      return { icon: 'read', verb: 'Prüft E-Rechnungen:', object: Array.isArray(i.paths) ? (i.paths.length === 1 ? base(i.paths[0]) : plural(i.paths.length, 'Datei', 'Dateien')) : str(i.pattern) };
+    case 'InvoiceExport':
+      return { icon: 'document', verb: 'Schreibt E-Rechnungen in', object: base(i.output_path) };
+    case 'PdfOcr':
+      return { icon: 'read', verb: 'Macht Scans durchsuchbar:', object: Array.isArray(i.paths) ? (i.paths.length === 1 ? base(i.paths[0]) : plural(i.paths.length, 'PDF', 'PDFs')) : str(i.pattern) };
+    case 'Calendar':
+      return { icon: 'document', verb: 'Erstellt Termine in', object: base(i.output_path) };
     case 'PdfFormFields':
       return { icon: 'form', verb: 'Liest die Formularfelder aus', object: base(i.path) };
     case 'PdfFormFill':

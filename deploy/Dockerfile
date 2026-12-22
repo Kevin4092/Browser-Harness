@@ -28,6 +28,7 @@ ENV NODE_ENV=production \
     BH_HOST=0.0.0.0 \
     BH_PORT=8787 \
     BH_PYODIDE_DIR=/app/pyodide \
+    BH_FONTS_DIR=/usr/local/share/fonts/firma \
     TZ=Europe/Berlin
 
 # LibreOffice nur mit den nötigen Teilen (Konvertierung doc/xls/ppt -> docx/xlsx/pptx/pdf) plus Schriften,
@@ -38,6 +39,10 @@ RUN apt-get update \
       fonts-liberation2 fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core \
       tini ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
+
+# Hausschriften: für LibreOffice (PDF-Umwandlung) und die Vorschau der Web-App
+COPY deploy/schriften /usr/local/share/fonts/firma
+RUN fc-cache -f
 
 WORKDIR /app
 COPY --from=build /app /app

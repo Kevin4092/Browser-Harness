@@ -3,6 +3,7 @@
  * Gateway-Zugriffe der Oberfläche (Wissen, Admin), Ordnerwahl und Slash-Befehle.
  */
 import {
+  type AgentEvent,
   INIT_PROMPT,
   MODE_ALIASES,
   MODE_LABELS,
@@ -21,6 +22,8 @@ import {
 } from '@bh/agent-core';
 import type { FileStat } from '@bh/fs';
 import { type AssistantDef, type Announcement, type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type OwnUsage, type SkillInfo } from '@bh/model-client';
+import { type OfficeDocState, OfficeEditors } from './office-editors';
+import { type OfficeContext, officeContextBlock } from './features/office-context';
 import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
@@ -37,6 +40,9 @@ import { COMMAND_WITH_ATTACHMENT_WARNING, commandKind, reattachMessage } from '.
 import { loadQuota, quotaLine, quotaWarning } from './features/quota';
 
 export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help' | 'archive' | 'assistants' | 'schedules';
+/** Dateien, die der Seitenbereich wie im Originalprogramm zeigt */
+export const isLiveDocument = (path: string): boolean => /\.(docx|docm|xlsx|xlsm|pptx|pptm)$/i.test(path);
+
 export type SideTab = 'todos' | 'preview' | 'changes';
 
 export type PendingRequest =
@@ -99,7 +105,13 @@ export interface AppState {
   fileIndex: string[];
   skills: SkillInfo[];
   side: { open: boolean; tab: SideTab };
+  /** Dokumente im Seitenbereich schmal statt breit zeigen */
+  sideNarrow: boolean;
   previewPath: string | null;
+  /** Im Office-Editor offene Dokumente */
+  office: Record<string, OfficeDocState>;
+  /** Vom Nutzer weggeklickter Zusammenhang (Dokument und Auswahl) */
+  officeContextOff: string | null;
   /** Sprungziel in der Vorschau (aus Quellenangaben) */
   previewTarget: { line?: number; page?: number } | null;
   /** Sprungziel im Wissen (aus Quellenangaben) */
@@ -208,6 +220,9 @@ export class AppController {
       fileIndex: [],
       skills: [],
       side: { open: true, tab: 'todos' },
+      sideNarrow: false,
+      office: {},
+      officeContextOff: null,
       previewPath: null,
       filesVersion: 0,
       knowledge: { bases: [], status: 'idle' },
@@ -326,6 +341,8 @@ export class AppController {
       requestPermission: (req, ctx) => this.enqueue<PermissionDecision>((resolve, id) => ({ id, type: 'permission', req, resolve }), ctx.signal),
       askUser: (a, ctx) => this.enqueue<string[][]>((resolve, id) => ({ id, type: 'ask', questions: a.questions, resolve }), ctx.signal),
       approvePlan: (a, ctx) => this.enqueue<PlanApproval>((resolve, id) => ({ id, type: 'plan', plan: a.plan, resolve }), ctx.signal),
+      officeFlush: (a) => this.officeEditors.flush(a.close),
+      officeRun: (a) => this.officeEditors.run(a.path, a.code, a.open && this.state.settings.liveView),
     });
     this.peer = peer;
     peer.onEvent((e) => this.onWorkerEvent(e));
@@ -397,6 +414,7 @@ export class AppController {
         const ev = e.event;
         const { session, live } = reduceAgentEvent(this.state.session, this.state.live, ev);
         this.set({ session, live });
+        this.followDocument(ev);
         if (ev.type === 'error') this.notice(`Es ist ein Fehler aufgetreten: ${ev.message}`, 'error');
         if (ev.type === 'message' && ev.message.steered) this.set((s) => ({ steering: s.steering.slice(1) }));
         if (ev.type === 'jobs') {
@@ -453,6 +471,10 @@ export class AppController {
         return;
       case 'files_changed':
         this.markChanged(e.paths);
+        this.followWrites(e.paths);
+        return;
+      case 'office_changed':
+        this.officeEditors.fileChanged(e.path);
         return;
       case 'index':
         this.set({ index: e.progress });
@@ -485,6 +507,7 @@ export class AppController {
     const dark = t === 'dark' || (t === 'system' && !!this.mediaQuery?.matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0C0C0B' : '#FBFAF8');
+    this.officeEditors.themeChanged();
   }
 
   go(view: View): void {
@@ -513,8 +536,14 @@ export class AppController {
 
   setSide(patch: Partial<AppState['side']>): void {
     const side = { ...this.state.side, ...patch };
+    // Wer den Bereich während der Arbeit schließt oder umschaltet, will ihn in diesem Zug nicht wieder aufspringen sehen
+    if (this.state.live.running && (patch.open === false || (patch.tab && patch.tab !== 'preview'))) this.liveMuted = true;
     this.set({ side });
     if (patch.open !== undefined && patch.open !== this.state.settings.sidePanelOpen) void this.updateSettings({ sidePanelOpen: patch.open });
+  }
+
+  setSideNarrow(sideNarrow: boolean): void {
+    this.set({ sideNarrow });
   }
 
   openDialog(d: Dialog | null): void {
@@ -533,6 +562,36 @@ export class AppController {
   /** Befehl vor die Eingabe setzen; der Entwurf wird zu seinem Argument */
   insertCommandIntoComposer(name: string): void {
     this.set({ composerInsert: { text: name, nonce: Date.now() + Math.random(), command: true } });
+  }
+
+  // ───────────────────────── Office-Editor ─────────────────────────
+
+  readonly officeEditors = new OfficeEditors({
+    open: (path) => this.call('officeOpen', { path, dark: document.documentElement.dataset.theme === 'dark' }),
+    save: (path, opts) => this.call('officeSave', { path, ...opts }),
+    close: (path) => this.call('officeClose', { path }),
+    changed: (office) => this.set({ office }),
+    notice: (text) => this.toast(text, 'warning'),
+    dark: () => document.documentElement.dataset.theme === 'dark',
+  });
+
+  /** Was der Nutzer gerade vor sich hat: geht mit der nächsten Nachricht mit */
+  officeContext(s: AppState = this.state): OfficeContext | null {
+    const path = s.previewPath;
+    if (!path || !s.side.open || s.side.tab !== 'preview' || s.view !== 'work' || s.office[path]?.status !== 'ready') return null;
+    const context = { path, selection: s.office[path]!.selection ?? null };
+    return JSON.stringify(context) === s.officeContextOff ? null : context;
+  }
+
+  dismissOfficeContext(): void {
+    const c = this.officeContext();
+    if (c) this.set({ officeContextOff: JSON.stringify(c) });
+  }
+
+  /** Auswahl aus der Live-Ansicht in die Eingabe übernehmen */
+  askAboutSelection(path: string, where: string): void {
+    const mention = /\s/.test(path) ? `@"${path}"` : `@${path}`;
+    this.set({ composerInsert: { text: `${mention} (${where}): `, nonce: Date.now() + Math.random(), append: true } });
   }
 
   /** „@pfad“ an die Eingabe anhängen */
@@ -735,6 +794,44 @@ export class AppController {
         /* egal */
       }
     }, 400);
+  }
+
+  private liveMuted = false;
+  private liveFollowed = false;
+  private liveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  private follow(path: unknown): void {
+    if (typeof path !== 'string' || !isLiveDocument(path) || this.liveMuted || !this.state.settings.liveView) return;
+    // Schmal liegt der Seitenbereich über dem Chat und würde ihn verdecken
+    if (this.state.view !== 'work' || !matchMedia('(min-width: 981px)').matches) return;
+    this.liveFollowed = true;
+    const p = path.replace(/^(\.?\/)+/, '');
+    if (this.state.previewPath !== p || this.state.side.tab !== 'preview' || !this.state.side.open) this.openPreview(p);
+  }
+
+  /** Live-Ansicht: das Dokument zeigen, an dem der Agent gerade arbeitet */
+  private followDocument(e: AgentEvent): void {
+    if (e.type === 'turn_start') {
+      // kommt je Zwischenschritt; nur der erste ist ein neuer Auftrag
+      if (e.turn > 0) return;
+      this.liveMuted = false;
+      this.liveFollowed = false;
+    } else if (e.type === 'tool_start') {
+      // Beim Lesen nur die erste Datei zeigen, sonst blättert die Ansicht bei einer Suche durch den ganzen Ordner
+      if (e.call.name === 'OfficeEdit' || e.call.name === 'OfficeScript' || (e.call.name === 'Read' && !this.liveFollowed)) this.follow(e.call.input.path);
+    } else if (e.type === 'tool_end' && e.result.ok && this.state.session.tools[e.id]?.call?.name === 'CreateDocument') {
+      this.follow(this.state.session.tools[e.id]!.call!.input.path);
+    }
+  }
+
+  /** Dateien, die Python oder eine Sammelauswertung schreibt; bei vielen hintereinander zählt die letzte */
+  private followWrites(paths: string[]): void {
+    const path = paths.filter(isLiveDocument).pop();
+    if (!path || !this.state.live.running) return;
+    const running = Object.values(this.state.session.tools).some((t) => !t.result && t.call && ['Python', 'InvoiceExport', 'Batch'].includes(t.call.name));
+    if (!running) return;
+    clearTimeout(this.liveTimer);
+    this.liveTimer = setTimeout(() => this.follow(path), 300);
   }
 
   openPreview(path: string, target: { line?: number; page?: number } | null = null): void {
@@ -1036,7 +1133,7 @@ export class AppController {
       }
       return;
     }
-    const withContext = formatAttachments(await this.attachResources(trimmed), attachments);
+    const withContext = formatAttachments(await this.attachResources(trimmed), attachments) + officeContextBlock(this.officeContext());
     const display = withContext !== trimmed ? trimmed : undefined;
     const input: string | ContentPart[] = images.length
       ? [{ type: 'text', text: withContext || 'Siehe Bild.' }, ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))]

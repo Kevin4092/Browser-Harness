@@ -10,6 +10,7 @@ import {
   encodeWithInfo,
   formatDate,
   formatSize,
+  germanDate,
   loadDocument,
   mimeForImage,
   numberLines,
@@ -111,6 +112,10 @@ export const ReadTool: Tool<ReadInput> = {
       if (doc.pageCount) notes.push(`${doc.pageCount} ${kind === 'pptx' ? 'Folien' : 'Seiten'}`);
       if (doc.sheets?.length) notes.push(`Tabellenblätter: ${doc.sheets.map((s) => `${s.name} (${s.rows}×${s.cols})`).join(', ')}`);
       for (const w of doc.warnings ?? []) notes.push(w);
+      if (doc.comments?.length) {
+        notes.push(doc.comments.length === 1 ? '1 Kommentar am Ende' : `${doc.comments.length} Kommentare am Ende`);
+        text += `\n\nKommentare im Dokument (gehören nicht zum Text):\n${doc.comments.map((c) => `- ${c.author}${c.date ? `, ${germanDate(c.date)}` : ''}${c.quote ? ` zu „${c.quote}“` : ''}: ${c.text}`).join('\n')}`;
+      }
 
       // Gescannte Seiten: OCR bzw. Bilder
       const missing = (doc.pagesWithoutText ?? []).filter((p) => !pages || (p >= pages[0] && p <= pages[1]));
@@ -153,6 +158,7 @@ export const ReadTool: Tool<ReadInput> = {
       return errorResult(`${path} ist sehr groß (${formatSize(st.size)}). Lies Ausschnitte mit offset/limit oder suche mit Grep.`);
     }
     const { text } = decodeWithInfo(bytes);
+    const invoice = extname(path) === 'xml' && /CrossIndustryInvoice|ubl:schema:xsd:(Invoice|CreditNote)-2/.test(text.slice(0, 5000)) ? `${path} ist eine E-Rechnung. InvoiceRead zeigt sie lesbar an und prüft sie.\n` : '';
     if (!text.length) return { content: `${path} ist leer.` };
     const lines = text.replace(/\r\n/g, '\n').split('\n');
     if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
@@ -160,7 +166,7 @@ export const ReadTool: Tool<ReadInput> = {
     const slice = lines.slice(offset - 1, offset - 1 + limit);
     const more = lines.length - (offset - 1 + slice.length);
     return {
-      content: `${numberLines(slice, offset)}${more > 0 ? `\n\n…(${more} weitere Zeilen; mit offset=${offset + slice.length} weiterlesen)` : ''}`,
+      content: `${invoice}${numberLines(slice, offset)}${more > 0 ? `\n\n…(${more} weitere Zeilen; mit offset=${offset + slice.length} weiterlesen)` : ''}`,
     };
   },
 };
@@ -178,7 +184,7 @@ async function checkWritableText(ctx: ToolContext, path: string, requireRead: bo
   const kind = detectKind(ctx, path, st ? (await ctx.fs.readFile(path)).subarray(0, 8192) : undefined);
   if (kind !== 'text' && (st || kind !== 'binary')) {
     if (DOCUMENT_KINDS.has(kind) || kind === 'image')
-      return `${path} ist keine Textdatei (${kind}). Bestehende Word-/Excel-Dateien änderst du mit OfficeEdit, neue erstellt CreateDocument; für PowerPoint/PDF nutze Python.`;
+      return `${path} ist keine Textdatei (${kind}). Bestehende Word-/Excel-/PowerPoint-Dateien änderst du mit OfficeEdit, neue erstellt CreateDocument; für PDF nutze Python.`;
   }
   if (st && requireRead && !ctx.workspace.wasRead(path)) return `Lies ${path} zuerst mit Read, bevor du die Datei änderst.`;
   if (st) {

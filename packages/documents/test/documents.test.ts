@@ -204,6 +204,23 @@ describe('XLSX', () => {
     expect(r.text).toContain('1234.5');
     expect(r.text).toContain('März');
   });
+  it('schreibt Formeln mit Ergebnis, Text mit „=“ bleibt Text', async () => {
+    const bytes = await svc.create({
+      format: 'xlsx',
+      sheets: [
+        { name: 'Preise', rows: [['Netto', 'Brutto'], [100, { f: 'A2*1.19' }], [50, { f: 'ROUND(A3*1.19,2)' }], ['Summe', { f: 'SUM(B2:B3)' }]] },
+        { name: 'Rest', rows: [[{ f: 'Preise!B4' }, { f: '1/0' }, { f: 'XLOOKUP(1,A1:A1,A1:A1)' }, '=1+1']] },
+      ],
+    });
+    expect((await svc.extract(bytes, 'f.xlsx')).text).toContain('=XLOOKUP(1,A1:A1,A1:A1)');
+    const wb = XLSX.read(bytes, { type: 'array', sheetStubs: true });
+    expect(wb.Sheets['Preise']['B4']).toMatchObject({ t: 'n', f: 'SUM(B2:B3)', v: 178.5 });
+    expect(wb.Sheets['Rest']['A1']).toMatchObject({ v: 178.5 });
+    expect(wb.Sheets['Rest']['B1']).toMatchObject({ t: 'e', f: '1/0', w: '#DIV/0!' });
+    expect(wb.Sheets['Rest']['C1'].f).toBe('XLOOKUP(1,A1:A1,A1:A1)');
+    expect(wb.Sheets['Rest']['D1']).toMatchObject({ t: 's', v: '=1+1' });
+    expect(wb.Sheets['Rest']['D1'].f).toBeUndefined();
+  });
 });
 
 describe('PPTX', () => {

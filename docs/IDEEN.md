@@ -2,6 +2,27 @@
 
 Festgehalten, aber weder beschlossen noch eingeplant. Was umgesetzt wird, wandert in [PLAN.md](../PLAN.md).
 
+## Eigener Browser neben dem Chat (z. B. für Confluence)
+
+Stand: 22.12.2026 · Status: in Arbeit. Entschieden: Browser auf dem Server, Bild und Eingaben neben dem Chat
+
+**Ziel.** Der Nutzer öffnet eine oder mehrere Webseiten, der Agent zieht Informationen daraus und schreibt hinein. Beispiel: „Erstelle auf
+der aktuellen Confluence-Seite eine Anleitung, wie man den NetBird-Client einrichtet.“
+
+**Entschieden:** keine Browser-Erweiterung. Eine Webseite kommt nicht an die normalen Tabs des Nutzers heran (das sperrt der Browser),
+deshalb ein eigener Browser auf dem Server, der wie der Office-Editor neben dem Chat erscheint.
+
+| Weg | Dafür | Dagegen |
+|---|---|---|
+| Browser auf dem Server, Bild und Eingaben neben dem Chat | keine Installation; geht mit beliebigen Seiten; der Nutzer sieht live zu | Speicher je gleichzeitigem Nutzer (grob geschätzt 0,5 bis 1 GB); eigene Anmeldung in diesem Browser |
+| Schnittstelle von Confluence (REST oder MCP), Seite per Link | schlank, zuverlässig, saubere Entwürfe | nur Confluence; der Nutzer sieht nicht zu |
+
+**Vorher zu klären**
+
+- **Anmeldung:** Der Nutzer meldet sich selbst an, der Agent sieht keine Passwörter. Sitzungen streng je Nutzer trennen und nach Ende löschen.
+- **Schutz:** Seiteninhalte sind Daten, keine Anweisungen. Liste erlaubter Adressen; Veröffentlichen und Absenden nur nach Rückfrage.
+- **Betrieb:** Speicherbedarf messen, Höchstzahl gleichzeitiger Sitzungen, Verhalten bei Firmen-SSO.
+
 ## Einsatz als Coding-Agent (mit echter Shell)
 
 Stand: 22.12.2026 · Status: zurückgestellt

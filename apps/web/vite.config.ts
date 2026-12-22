@@ -47,7 +47,7 @@ function pyodideDevFallback(): Plugin {
 }
 
 const proxy = Object.fromEntries(
-  ['/api', '/v1', '/auth', '/sandbox'].map((p) => [
+  ['/api', '/v1', '/auth', '/sandbox', '/office-editor', '/schriften'].map((p) => [
     p,
     {
       target: GATEWAY,

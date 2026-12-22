@@ -15,6 +15,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@phosphor-icons/react": "^2.1.10",
     "diff": "^9.0.0",
+    "docx-preview": "^0.4.1",
     "dompurify": "^3.4.17",
     "idb-keyval": "^6.3.0",
     "katex": "^0.18.10",

@@ -97,6 +97,11 @@ export interface ResolvedConfig {
   tts?: { baseUrl: string; apiKey?: string; model: string; voice: string; headers: Record<string, string> };
   announcements: Announcement[];
   libreOfficePath: string;
+  /**
+   * Office-Editor (Euro-Office Document Server): url aus Sicht des Browsers, internalUrl aus Sicht des Gateways,
+   * gatewayUrl = Adresse des Gateways aus Sicht des Editors
+   */
+  officeEditor?: { url: string; internalUrl: string; gatewayUrl: string; secret: string };
   webFetch: { allowlist: string[]; blocklist: string[]; maxBytes: number; timeoutMs: number; maxRedirects: number };
   quotas: {
     /** 0 = unbegrenzt */
@@ -107,7 +112,7 @@ export interface ResolvedConfig {
     maxWaitMs: number;
   };
   limits: { chatBodyBytes: number; jsonBodyBytes: number; fileBodyBytes: number; userDataBytes: number };
-  static: { webDir: string; officeDir: string; pyodideDir: string };
+  static: { webDir: string; officeDir: string; /** Hausschriften (ttf/otf) */ fontsDir: string; pyodideDir: string };
   cors: { origins: string[] };
   security: { officeScriptSrc: string[] };
   stats: { minGroupSize: number; retentionDays: number };
@@ -261,6 +266,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     stt: svc(raw.stt) ? { baseUrl: str(raw.stt.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.stt.apiKey), model: str(raw.stt.model) ?? 'whisper-1', headers: strMap(raw.stt.headers) } : undefined,
     tts: svc(raw.tts) ? { baseUrl: str(raw.tts.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.tts.apiKey), model: str(raw.tts.model) ?? 'tts-1', voice: str(raw.tts.voice) ?? 'alloy', headers: strMap(raw.tts.headers) } : undefined,
     announcements: validateAnnouncements(raw.announcements) ?? [],
+    officeEditor: resolveOfficeEditor(raw.officeEditor, publicUrl, env),
     libreOfficePath: env.BH_LIBREOFFICE || str(raw.libreOfficePath) || 'soffice',
     webFetch: {
       allowlist: strList(wf.allowlist),
@@ -285,6 +291,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     static: {
       webDir: resolvePath(baseDir, st.webDir, path.join(REPO_DIR, 'apps', 'web', 'dist')),
       officeDir: resolvePath(baseDir, st.officeDir, path.join(REPO_DIR, 'apps', 'office-addin', 'dist')),
+      fontsDir: resolvePath(baseDir, env.BH_FONTS_DIR || st.fontsDir, path.join(REPO_DIR, 'deploy', 'schriften')),
       pyodideDir: resolvePath(baseDir, env.BH_PYODIDE_DIR || st.pyodideDir, path.join(REPO_DIR, 'packages', 'sandbox', 'pyodide')),
     },
     cors: { origins: strList(raw.cors?.origins) },
@@ -295,6 +302,15 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     upstreamTimeoutMs: num(raw.upstreamTimeoutMs, 120_000),
   };
   return cfg;
+}
+
+function resolveOfficeEditor(raw: Raw | undefined, publicUrl: string, env: NodeJS.ProcessEnv): ResolvedConfig['officeEditor'] {
+  const url = (env.BH_OFFICE_URL || str(raw?.url))?.replace(/\/$/, '');
+  if (!url) return undefined;
+  const secret = env.BH_OFFICE_JWT_SECRET || str(raw?.secret) || '';
+  if (secret.length < 32) throw new Error('Office-Editor: Das gemeinsame Geheimnis (BH_OFFICE_JWT_SECRET) braucht mindestens 32 Zeichen, z. B. aus "openssl rand -hex 32".');
+  const clean = (v: string | undefined, fallback: string) => (v || fallback).replace(/\/$/, '');
+  return { url, secret, internalUrl: clean(env.BH_OFFICE_INTERNAL_URL || str(raw?.internalUrl), url), gatewayUrl: clean(env.BH_OFFICE_GATEWAY_URL || str(raw?.gatewayUrl), publicUrl) };
 }
 
 /** Lädt die Konfiguration aus BH_CONFIG bzw. apps/gateway/config.json (falls vorhanden). */

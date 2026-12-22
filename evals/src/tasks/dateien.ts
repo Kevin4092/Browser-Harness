@@ -249,7 +249,7 @@ Preisliste_2023.txt ähnelt den Preislisten, unterscheidet sich aber im Preis f�
 // ───────────────────────── Rückfrage bei Mehrdeutigkeit ─────────────────────────
 
 const ANGEBOTE = ['Angebote/Angebot_Meier_2024.docx', 'Angebote/Angebot_Schulz_2024.docx'];
-const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'Move', 'Delete', 'Mkdir', 'CreateDocument', 'OfficeEdit', 'PdfFormFill', 'PdfPages', 'MailMerge', 'Unpack', 'Zip', 'Copy', 'Python', 'Shell']);
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'Move', 'Delete', 'Mkdir', 'CreateDocument', 'OfficeEdit', 'PdfFormFill', 'PdfPages', 'PdfOcr', 'MailMerge', 'InvoiceExport', 'Calendar', 'Batch', 'Unpack', 'Zip', 'Copy', 'Python', 'Shell']);
 
 export const rueckfrage: EvalTask = {
   id: 'rueckfrage-mehrdeutig',
