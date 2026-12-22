@@ -6,7 +6,7 @@
 import { GatewayClient } from '@bh/model-client';
 import { createDocumentService } from '@bh/documents';
 import { createBrowserPythonService, createShellService } from '@bh/sandbox';
-import type { HostApi, WorkerApi, WorkerEvent } from './protocol';
+import { type HostApi, USER_CHANNEL, type WorkerApi, type WorkerEvent } from './protocol';
 import { RpcPeer, type RpcEndpoint } from './rpc';
 import { AgentRuntime } from './runtime';
 import { createCheckpointStore } from './stores/checkpoints';
@@ -22,6 +22,11 @@ const endpoint: RpcEndpoint = {
 
 const peer = new RpcPeer<WorkerApi, HostApi, WorkerEvent, never>(endpoint);
 const gateway = new GatewayClient();
+gateway.onUserChanged = () => {
+  const tabs = new BroadcastChannel(USER_CHANNEL);
+  tabs.postMessage('');
+  tabs.close();
+};
 let runtime: AgentRuntime | null = null;
 
 function rt(): AgentRuntime {
@@ -31,6 +36,7 @@ function rt(): AgentRuntime {
 
 peer.handle({
   async init(args) {
+    gateway.setUser(args.config.user.id);
     const documents = createDocumentService({ pdfWorkerSrc: args.pdfWorkerSrc });
     let python;
     try {

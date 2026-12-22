@@ -355,7 +355,7 @@ export class AgentRuntime {
     const profile = entry?.profile ? { ...profileFor(id), ...entry.profile, id } : profileFor(id);
     const model = this.deps.modelFactory
       ? this.deps.modelFactory(id, profile)
-      : new ScriptGuard(new OpenAIClient({ baseUrl: '/v1', model: id, profile, credentials: 'include' }));
+      : new ScriptGuard(new OpenAIClient({ baseUrl: '/v1', model: id, profile, credentials: 'include', headers: () => this.deps.gateway.authHeaders() }));
     return { model, profile };
   }
 

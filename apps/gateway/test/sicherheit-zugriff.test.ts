@@ -138,3 +138,26 @@ describe('Entwicklungsmodus gegen DNS-Rebinding', () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe('Nutzerwechsel im selben Browser', () => {
+  it('lehnt Anfragen einer Seite ab, die für einen anderen Nutzer geöffnet wurde', async () => {
+    const m = app();
+    const bernd = m.login('haupt', { sub: 'bernd', name: 'Bernd' });
+    const page = (id: string) => ({ ...bernd, 'X-BH-User': encodeURIComponent(id) });
+    const { user } = await m.get('/api/me', bernd);
+
+    // Annas alter Tab: Die Anfrage käme sonst in Bernds Konto an
+    const put = (headers: Record<string, string>) =>
+      m.app.request(`${BASE}/api/user-data/personal-instructions`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ value: 'Annas Text' }) });
+    const res = await put(page('Änna'));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.type).toBe('user_changed');
+    expect((await m.get('/api/user-data/personal-instructions', bernd)).value ?? null).toBeNull();
+    expect((await m.app.request(`${BASE}/v1/models`, { headers: page('Änna') })).status).toBe(409);
+
+    // Die Seite kann nachsehen, wer angemeldet ist; Bernds eigene Seite und Aufrufe ohne Angabe gehen durch
+    expect((await m.get('/api/me', page('Änna'))).user.id).toBe(user.id);
+    expect((await put(page(user.id))).status).toBe(200);
+    expect((await m.app.request(`${BASE}/v1/models`, { headers: bernd })).status).toBe(200);
+  });
+});

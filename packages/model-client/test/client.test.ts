@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractTextToolCalls, OpenAIClient, parseToolArguments, ThinkSplitter } from '../src/index.js';
+import { extractTextToolCalls, GatewayClient, OpenAIClient, parseToolArguments, ThinkSplitter } from '../src/index.js';
 
 function sseResponse(chunks: unknown[]): Response {
   const body = chunks.map((c) => `data: ${typeof c === 'string' ? c : JSON.stringify(c)}\n\n`).join('');
@@ -105,5 +105,28 @@ describe('OpenAIClient', () => {
       fetchImpl: (async () => new Response(JSON.stringify({ error: { message: 'kaputt' } }), { status: 400 })) as unknown as typeof fetch,
     });
     await expect(client.chat({ messages: [] })).rejects.toThrow(/400: kaputt/);
+  });
+});
+
+describe('GatewayClient und Nutzerwechsel', () => {
+  it('nennt den Nutzer der Seite und meldet nur einen Wechsel, nicht jeden Konflikt', async () => {
+    const seen: (string | undefined)[] = [];
+    let type = 'user_changed';
+    const g = new GatewayClient({
+      fetchImpl: (async (_u: unknown, init: RequestInit) => {
+        seen.push((init.headers as Record<string, string>)['X-BH-User']);
+        return Response.json({ error: { message: 'x', type } }, { status: 409 });
+      }) as unknown as typeof fetch,
+    });
+    let changed = 0;
+    g.onUserChanged = () => changed++;
+    await expect(g.config()).rejects.toThrow();
+    g.setUser('partner:Jürgen');
+    await expect(g.config()).rejects.toThrow();
+    await expect(g.officeSave('1')).rejects.toThrow();
+    type = 'gateway_error';
+    await expect(g.config()).rejects.toThrow();
+    expect(seen).toEqual([undefined, ...Array(3).fill('partner%3AJ%C3%BCrgen')]);
+    expect(changed).toBe(3);
   });
 });

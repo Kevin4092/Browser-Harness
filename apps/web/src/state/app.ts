@@ -29,6 +29,7 @@ import { type OfficeDocState, OfficeEditors } from './office-editors';
 import { type OfficeContext, officeContextBlock } from './features/office-context';
 import { browserContextBlock } from './features/browser-context';
 import { type BrowserViewState, EMPTY_BROWSER, ServerBrowserView } from './server-browser';
+import { USER_CHANNEL } from '../agent/protocol';
 import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
@@ -192,6 +193,8 @@ export class AppController {
   readonly gateway = new GatewayClient();
   private peer: RpcPeer<HostApi, WorkerApi, never, WorkerEvent> | null = null;
   private worker: Worker | null = null;
+  private userTabs: BroadcastChannel | null = null;
+  private leaving = false;
   /** Lokale Datenbanken gibt es je Nutzer; geöffnet wird erst, wenn er feststeht (boot) */
   private openStorage!: (s: UserStorage) => void;
   private storage = new Promise<UserStorage>((resolve) => (this.openStorage = resolve));
@@ -304,6 +307,7 @@ export class AppController {
       location.href = this.gateway.loginUrl(location.pathname + location.search + location.hash);
       return;
     }
+    this.watchUser(user.id);
     let config: GatewayConfig;
     try {
       config = await this.gateway.config();
@@ -343,6 +347,32 @@ export class AppController {
     void this.loadSessionFolders();
     void this.refreshQuota();
     void this.startScheduler();
+  }
+
+  /**
+   * Alle Tabs teilen sich eine Anmeldung. Meldet sich in einem anderen Tab jemand anderes an, lädt sich dieser neu,
+   * statt Daten des bisherigen Nutzers weiter anzuzeigen.
+   */
+  private watchUser(id: string): void {
+    this.gateway.setUser(id);
+    if (this.userTabs) return;
+    this.gateway.onUserChanged = () => void this.checkUser();
+    this.userTabs = new BroadcastChannel(USER_CHANNEL);
+    this.userTabs.onmessage = () => void this.checkUser();
+    this.userTabs.postMessage('');
+    document.addEventListener('visibilitychange', () => document.hidden || void this.checkUser());
+  }
+
+  private async checkUser(): Promise<void> {
+    const mine = this.state.user?.id;
+    if (!mine || this.leaving) return;
+    const now = await this.gateway.me().catch(() => null);
+    // Abgemeldet oder nicht erreichbar: Was hier gerade offen ist, soll nicht verloren gehen
+    if (!now || now.id === mine || this.leaving) return;
+    this.leaving = true;
+    this.worker?.terminate();
+    this.set({ phase: 'booting' });
+    location.reload();
   }
 
   private async startWorker(config: GatewayConfig, settings: Settings, demo: boolean): Promise<void> {
@@ -439,6 +469,8 @@ export class AppController {
         this.set({ session, live });
         this.followDocument(ev);
         if (this.state.config?.features.serverBrowser) this.followBrowser(ev);
+        // Den Modellzugang nutzt der Agent direkt; auch dort kann das Gateway wegen eines Nutzerwechsels ablehnen
+        if (ev.type === 'error') void this.checkUser();
         if (ev.type === 'error') this.notice(`Es ist ein Fehler aufgetreten: ${ev.message}`, 'error');
         if (ev.type === 'message' && ev.message.steered) this.set((s) => ({ steering: s.steering.slice(1) }));
         if (ev.type === 'jobs') {

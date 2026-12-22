@@ -125,6 +125,9 @@ export interface CommandEntry {
   source: 'company' | 'workspace' | 'personal' | 'mcp';
 }
 
+/** Kanal zwischen den Tabs: Hier hat sich jemand angemeldet, bitte prüfen, ob ihr noch zu eurem Nutzer gehört */
+export const USER_CHANNEL = 'bh-nutzer';
+
 export interface ExtensionsInfo {
   commands: CommandEntry[];
   agents: { name: string; description: string; source: string; tools?: string[]; model?: string }[];

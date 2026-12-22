@@ -472,6 +472,11 @@ Nutzer weiterer Anbieter gelten als extern (Rolle `extern`):
   Externe kein Konto auf diesem Gateway bekommen.
 - Mit gesetzter `adminGroup` können auch Nutzer eines weiteren Anbieters Administrator werden. Sie dort nur bewusst setzen.
 
+**Gemeinschaftsrechner:** Teilen sich mehrere Personen ein Browserprofil, hat jedes Konto dort seinen eigenen lokalen Speicher. Meldet
+sich in einem weiteren Tab jemand anderes an, laden sich die übrigen Tabs neu; Anfragen aus einem noch offenen alten Tab lehnt das
+Gateway ab. Lokale Daten aus der Zeit vor dieser Trennung bekommt, wer sich als Erstes anmeldet. An solchen Rechnern deshalb vor dem
+Update die Browserdaten der App löschen (betrifft Sitzungen und Sicherungskopien, nicht die Dateien in den Ordnern).
+
 Prüfen: Anmelden und `https://ki.firma.example/api/me` aufrufen. Dort stehen Name, Abteilung und Rollen.
 
 ## 5. Modelle anbinden

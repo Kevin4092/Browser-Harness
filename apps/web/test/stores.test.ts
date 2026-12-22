@@ -366,6 +366,7 @@ describe('Speicher je Nutzer', () => {
 
   it('öffnet in der Oberfläche erst nach der Anmeldung, und zwar die Datenbanken dieses Nutzers', async () => {
     vi.stubGlobal('location', { search: '', hash: '', pathname: '/' });
+    vi.stubGlobal('document', new EventTarget());
     try {
       opened.length = 0;
       const app = new AppController();
@@ -379,6 +380,40 @@ describe('Speicher je Nutzer', () => {
       // Ohne IndexedDB lässt sich nichts beanspruchen: nie die alten Namen
       const tag = await userTag('ben');
       expect([...opened].sort()).toEqual([DB.folders, DB.schedules, DB.settings].map((n) => `${n}-${tag}`).sort());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('lädt den Tab neu, wenn sich im selben Browser jemand anderes angemeldet hat, sonst nicht', async () => {
+    const reload = vi.fn();
+    const page = new EventTarget();
+    vi.stubGlobal('location', { search: '', hash: '', pathname: '/', reload });
+    vi.stubGlobal('document', page);
+    try {
+      const app = new AppController();
+      const anna = { id: 'anna', name: 'Anna', roles: [] };
+      const me = vi.spyOn(app.gateway, 'me').mockResolvedValue(anna);
+      vi.spyOn(app.gateway, 'config').mockResolvedValue({ user: anna } as never);
+      vi.spyOn(app.gateway, 'getUserData').mockResolvedValue({ value: null });
+      await app.boot().catch(() => undefined);
+      const look = async () => {
+        const n = me.mock.calls.length;
+        page.dispatchEvent(new Event('visibilitychange'));
+        await vi.waitFor(() => expect(me.mock.calls.length).toBeGreaterThan(n));
+        await new Promise((r) => setTimeout(r, 0));
+      };
+      await look();
+      // Abgemeldet oder Server weg: Offenes nicht verlieren
+      me.mockResolvedValue(null);
+      await look();
+      me.mockRejectedValue(new Error('offline'));
+      await look();
+      expect(reload).not.toHaveBeenCalled();
+      me.mockResolvedValue({ id: 'bernd', name: 'Bernd', roles: [] });
+      await look();
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(app.state.phase).toBe('booting');
     } finally {
       vi.unstubAllGlobals();
     }

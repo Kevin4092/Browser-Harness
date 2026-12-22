@@ -28,7 +28,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
   const res = await fetch(path, {
     method,
     credentials: 'include',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...app.gateway.authHeaders() },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();

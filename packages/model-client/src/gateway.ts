@@ -363,14 +363,35 @@ export interface GatewayClientOptions {
 }
 
 export class GatewayClient {
+  private userId = '';
+  /** Das Gateway hat eine Anfrage abgelehnt, weil inzwischen jemand anderes angemeldet ist */
+  onUserChanged?: () => void;
+
   constructor(private opts: GatewayClientOptions = {}) {}
 
   get baseUrl(): string {
     return (this.opts.baseUrl ?? '').replace(/\/$/, '');
   }
 
+  /**
+   * Nutzer, zu dem diese Seite gehört. Alle Tabs eines Browsers teilen sich das Anmelde-Cookie: Meldet sich in einem
+   * anderen Tab jemand anderes an, lehnt das Gateway Anfragen dieser Seite ab, statt sie dem falschen Konto zuzuordnen.
+   */
+  setUser(id: string): void {
+    this.userId = id;
+  }
+
+  /** Kopfzeilen für jede Anfrage an das Gateway */
   authHeaders(): Record<string, string> {
-    return this.opts.token ? { Authorization: `Bearer ${this.opts.token}` } : {};
+    return {
+      ...(this.opts.token ? { Authorization: `Bearer ${this.opts.token}` } : {}),
+      ...(this.userId ? { 'X-BH-User': encodeURIComponent(this.userId) } : {}),
+    };
+  }
+
+  private failure(message: string, status: number, data: unknown): GatewayError {
+    if (status === 409 && (data as any)?.error?.type === 'user_changed') this.onUserChanged?.();
+    return new GatewayError(message, status);
   }
 
   private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
@@ -389,7 +410,7 @@ export class GatewayClient {
     } catch {
       data = text;
     }
-    if (!res.ok) throw new GatewayError(data?.error?.message ?? data?.error ?? (text.slice(0, 300) || res.statusText), res.status);
+    if (!res.ok) throw this.failure(data?.error?.message ?? data?.error ?? (text.slice(0, 300) || res.statusText), res.status, data);
     return data as T;
   }
 
@@ -469,7 +490,10 @@ export class GatewayClient {
       credentials: 'include',
       signal,
     });
-    if (!res.ok) throw new GatewayError(((await res.json().catch(() => null)) as any)?.error?.message ?? res.statusText, res.status);
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as any;
+      throw this.failure(data?.error?.message ?? res.statusText, res.status, data);
+    }
     return res;
   }
 
@@ -504,7 +528,10 @@ export class GatewayClient {
   private async officeRequest(method: string, path: string, body?: Uint8Array, signal?: AbortSignal): Promise<Response> {
     const f = this.opts.fetchImpl ?? fetch;
     const res = await f(`${this.baseUrl}/api/office-editor${path}`, { method, headers: this.authHeaders(), body: body as BodyInit | undefined, credentials: 'include', signal });
-    if (!res.ok) throw new GatewayError(((await res.json().catch(() => null)) as any)?.error?.message ?? res.statusText, res.status);
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as any;
+      throw this.failure(data?.error?.message ?? res.statusText, res.status, data);
+    }
     return res;
   }
 

@@ -1,5 +1,5 @@
 /** Erzeugt die Hono-App (ohne Port), damit sie in Tests mit app.request(...) benutzt werden kann. */
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
@@ -123,7 +123,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
 
   // CORS standardmäßig aus
   if (config.cors.origins.length) {
-    const corsMw = cors({ origin: config.cors.origins, credentials: true, allowHeaders: ['Content-Type', 'Authorization', 'X-BH-Priority'] });
+    const corsMw = cors({ origin: config.cors.origins, credentials: true, allowHeaders: ['Content-Type', 'Authorization', 'X-BH-Priority', 'X-BH-User'] });
     app.use('/api/*', corsMw);
     app.use('/v1/*', corsMw);
   }
@@ -180,6 +180,17 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     if (!c.get('user')) return c.json(errorBody('Nicht angemeldet.', 'authentication_error'), 401);
     await next();
   });
+  // Die Web-App nennt den Nutzer, für den sie geöffnet wurde. Hat sich im selben Browser inzwischen jemand anderes
+  // angemeldet, gehört die Anfrage nicht zu seinem Konto. /api/me bleibt offen, damit die Seite den Wechsel erkennt.
+  const sameUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+    const page = c.req.header('x-bh-user');
+    if (page && page !== encodeURIComponent(c.get('user')?.id ?? '') && new URL(c.req.url).pathname !== '/api/me') {
+      return c.json(errorBody('In diesem Browser ist inzwischen jemand anderes angemeldet. Bitte die Seite neu laden.', 'user_changed'), 409);
+    }
+    await next();
+  };
+  app.use('/api/*', sameUser);
+  app.use('/v1/*', sameUser);
 
   // ---- Öffentlich
   app.get('/healthz', (c) => {
