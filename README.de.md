@@ -80,8 +80,8 @@ npm run evals -- --base-url http://gpu:8000 --model qwen4   # Modell messen
 - Dateien und Webseiten können Text enthalten, der den Agenten manipulieren soll (Prompt-Injection). Rückfragen
   senken das Risiko, beseitigen es aber nicht.
 - Das Office-Add-in ist gegen eine Office-Attrappe getestet, nicht in echtem Office.
-- Docker-Image, Pyodide-Offline-Download und LibreOffice-Konvertierung sind geschrieben,
-  aber noch nicht real durchgespielt.
+- Das Docker-Image des Gateways ist gebaut und getestet (samt Pyodide und LibreOffice). Das vollständige
+  Compose-Setup mit Anmeldung, TLS und echtem Modell ist noch wenig erprobt: vor dem Einsatz selbst testen.
 
 ## Mitmachen
 

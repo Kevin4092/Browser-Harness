@@ -98,6 +98,8 @@ troubleshooting.
 - The agent cannot start real programs (no git, npm or system commands). Python and the shell are sandboxed in the browser.
 - Scheduled tasks only run while the tab is open.
 - The Office add-in has been tested against a simulated Office, not against real Office.
+- The gateway's Docker image has been built and tested, including Pyodide and LibreOffice. The full Compose setup with
+  sign-in, TLS and a real model has seen little use so far, so test it yourself before a rollout.
 - Results depend on the model. Measure yours with the [evaluations](evals/README.md) first.
 - Files and web pages can contain text that tries to manipulate the agent (prompt injection). Approvals reduce the risk
   but do not remove it.

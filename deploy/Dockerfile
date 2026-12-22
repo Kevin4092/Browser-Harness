@@ -5,12 +5,16 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 
-COPY package.json package-lock.json tsconfig.json tsconfig.base.json vitest.config.ts ./
+# bzip2: zum Entpacken der Pyodide-Distribution (fehlt im schlanken Image)
+RUN apt-get update && apt-get install -y --no-install-recommends bzip2 ca-certificates && rm -rf /var/lib/apt/lists/*
+
+COPY package.json package-lock.json tsconfig.json tsconfig.base.json vitest.config.ts LICENSE NOTICE THIRD-PARTY-NOTICES.md ./
 COPY vendor ./vendor
 COPY packages ./packages
 COPY apps ./apps
 COPY evals ./evals
-RUN npm ci
+# Ohne Installationsskripte: Das von esbuild scheitert beim Bauen im Container gelegentlich (ETXTBSY), gebraucht wird keines.
+RUN npm ci --ignore-scripts
 
 # Web-App (apps/web/dist) und Office-Add-in (apps/office-addin/dist)
 RUN npm run build
