@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { profileFor, type Announcement, type HookDef, type ModelProfile, type PermissionRuleSet, type PolicyRule } from '@bh/model-client';
 
+import { resolveProviders, type AuthProvider } from './auth-config.js';
 import { validateHooks, validatePermissions } from './extensions.js';
 import { validateAnnouncements } from './announcements.js';
 
@@ -59,13 +60,8 @@ export interface ResolvedConfig {
   sessionHours: number;
   auth: {
     mode: 'dev' | 'oidc';
-    issuer: string;
-    clientId: string;
-    clientSecret?: string;
-    scopes: string[];
-    groupsClaim: string;
-    departmentClaim: string;
-    adminGroup?: string;
+    /** Leer im Entwicklungsmodus; bei mehreren zeigt /auth/login eine Auswahl */
+    providers: AuthProvider[];
   };
   serviceTokens: ServiceToken[];
   models: ModelEntry[];
@@ -219,13 +215,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     sessionHours: num(authRaw.sessionHours, 8),
     auth: {
       mode,
-      issuer: (env.BH_OIDC_ISSUER || str(authRaw.issuer) || '').replace(/\/$/, ''),
-      clientId: env.BH_OIDC_CLIENT_ID || str(authRaw.clientId) || '',
-      clientSecret: env.BH_OIDC_CLIENT_SECRET || str(authRaw.clientSecret),
-      scopes: strList(authRaw.scopes).length ? strList(authRaw.scopes) : ['openid', 'profile', 'email'],
-      groupsClaim: str(authRaw.groupsClaim) ?? 'groups',
-      departmentClaim: str(authRaw.departmentClaim) ?? 'department',
-      adminGroup: str(authRaw.adminGroup),
+      providers: mode === 'oidc' ? resolveProviders(authRaw, env) : [],
     },
     serviceTokens: (Array.isArray(raw.serviceTokens) ? (raw.serviceTokens as Raw[]) : [])
       .filter((t) => str(t.token) && str(t.token)!.length >= 16)
@@ -304,9 +294,6 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     testModel: { enabled: testEnabled, chunkDelayMs: num(raw.testModel?.chunkDelayMs, 25) },
     upstreamTimeoutMs: num(raw.upstreamTimeoutMs, 120_000),
   };
-  if (cfg.auth.mode === 'oidc' && (!cfg.auth.issuer || !cfg.auth.clientId)) {
-    throw new Error('OIDC ist aktiv, aber "auth.issuer" oder "auth.clientId" fehlt in der Konfiguration.');
-  }
   return cfg;
 }
 

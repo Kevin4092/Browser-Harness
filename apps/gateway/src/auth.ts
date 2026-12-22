@@ -1,12 +1,14 @@
 /**
- * Anmeldung: OIDC (Authorization Code Flow mit PKCE), signiertes Sitzungscookie,
- * Bearer-Service-Tokens und der Entwicklungsmodus.
+ * Anmeldung: OIDC und OAuth 2.0 (Authorization Code Flow mit PKCE) mit einem oder mehreren Anbietern,
+ * signiertes Sitzungscookie, Bearer-Service-Tokens und der Entwicklungsmodus.
  */
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose';
 import type { GatewayUser } from '@bh/model-client';
+import { ZITADEL_METADATA, type AuthProvider } from './auth-config.js';
+import { accessDeniedPage, chooserPage } from './auth-pages.js';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
 
@@ -56,31 +58,46 @@ export function safeReturnTo(v: string | undefined | null): string {
   return v;
 }
 
-interface OidcMeta {
+interface ProviderMeta {
   issuer: string;
   authorization_endpoint: string;
   token_endpoint: string;
   jwks_uri: string;
   userinfo_endpoint?: string;
   end_session_endpoint?: string;
+  token_endpoint_auth_methods_supported?: string[];
 }
 
-class OidcClient {
-  private meta?: { at: number; value: OidcMeta };
+type Claims = Record<string, any>;
+
+/** Kodierung nach RFC 6749 (Abschnitt 2.3.1) für client_secret_basic */
+const formEncode = (v: string) => new URLSearchParams([['', v]]).toString().slice(1);
+
+class ProviderClient {
+  private meta?: { at: number; value: ProviderMeta };
   private jwks?: { at: number; keys: JSONWebKeySet };
 
-  constructor(private ctx: Ctx) {}
+  constructor(
+    private ctx: Ctx,
+    readonly cfg: AuthProvider,
+  ) {}
 
-  private get cfg() {
-    return this.ctx.config.auth;
+  /** Liefert der Anbieter ein ID-Token? Sonst zählt allein der Userinfo-Endpunkt. */
+  get isOidc(): boolean {
+    return this.cfg.type === 'oidc' || this.cfg.type === 'zitadel';
   }
 
-  async discover(): Promise<OidcMeta> {
+  async discover(): Promise<ProviderMeta> {
     if (this.meta && Date.now() - this.meta.at < 3_600_000) return this.meta.value;
-    const res = await this.ctx.fetch(`${this.cfg.issuer}/.well-known/openid-configuration`);
-    if (!res.ok) throw new Error(`OIDC-Discovery fehlgeschlagen (${res.status})`);
-    const value = (await res.json()) as OidcMeta;
-    if (!value.authorization_endpoint || !value.token_endpoint || !value.jwks_uri) throw new Error('OIDC-Discovery unvollständig');
+    let value: ProviderMeta;
+    if (this.isOidc) {
+      const res = await this.ctx.fetch(`${this.cfg.issuer}/.well-known/openid-configuration`);
+      if (!res.ok) throw new Error(`OIDC-Discovery fehlgeschlagen (${res.status})`);
+      value = (await res.json()) as ProviderMeta;
+      if (!value.authorization_endpoint || !value.token_endpoint || !value.jwks_uri) throw new Error('OIDC-Discovery unvollständig');
+    } else {
+      value = { issuer: '', authorization_endpoint: this.cfg.authorizationEndpoint!, token_endpoint: this.cfg.tokenEndpoint!, jwks_uri: '', userinfo_endpoint: this.cfg.userinfoEndpoint };
+    }
     this.meta = { at: Date.now(), value };
     return value;
   }
@@ -95,7 +112,7 @@ class OidcClient {
     return keys;
   }
 
-  async verifyIdToken(idToken: string, nonce: string): Promise<Record<string, any>> {
+  private async verifyIdToken(idToken: string, nonce: string): Promise<Claims> {
     const meta = await this.discover();
     const opts = { issuer: meta.issuer, audience: this.cfg.clientId, clockTolerance: 60 };
     let payload;
@@ -107,55 +124,132 @@ class OidcClient {
       ({ payload } = await jwtVerify(idToken, createLocalJWKSet(await this.keys(true)), opts));
     }
     if (payload.nonce !== nonce) throw new Error('Nonce stimmt nicht überein');
-    return payload as Record<string, any>;
+    return payload as Claims;
   }
 
-  async exchange(code: string, verifier: string, redirectUri: string): Promise<{ id_token: string; access_token?: string }> {
-    const meta = await this.discover();
-    const form = new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: redirectUri,
-      client_id: this.cfg.clientId,
-      code_verifier: verifier,
-    });
-    if (this.cfg.clientSecret) form.set('client_secret', this.cfg.clientSecret);
-    const res = await this.ctx.fetch(meta.token_endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: form,
-    });
-    const data: any = await res.json().catch(() => ({}));
-    if (!res.ok || !data.id_token) throw new Error(`Token-Austausch fehlgeschlagen (${res.status}${data.error ? ': ' + data.error : ''})`);
-    return data;
+  /** Reihenfolge, in der die Client-Authentifizierung versucht wird */
+  private authMethods(meta: ProviderMeta): ('basic' | 'post' | 'none')[] {
+    if (!this.cfg.clientSecret || this.cfg.clientAuth === 'none') return ['none'];
+    if (this.cfg.clientAuth !== 'auto') return [this.cfg.clientAuth];
+    const supported = meta.token_endpoint_auth_methods_supported;
+    if (!supported) return ['post', 'basic'];
+    const both = (['post', 'basic'] as const).filter((m) => supported.includes(`client_secret_${m}`));
+    return both.length ? both : ['post', 'basic'];
   }
 
-  async userinfo(accessToken: string): Promise<Record<string, any>> {
+  private async exchange(code: string, verifier: string, redirectUri: string): Promise<{ id_token?: string; access_token?: string }> {
     const meta = await this.discover();
-    if (!meta.userinfo_endpoint) return {};
-    const res = await this.ctx.fetch(meta.userinfo_endpoint, { headers: { Authorization: `Bearer ${accessToken}` } });
-    return res.ok ? ((await res.json().catch(() => ({}))) as Record<string, any>) : {};
+    const { clientId, clientSecret } = this.cfg;
+    let failure = '';
+    for (const method of this.authMethods(meta)) {
+      const form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier });
+      const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
+      if (method === 'basic') headers.Authorization = `Basic ${Buffer.from(`${formEncode(clientId)}:${formEncode(clientSecret!)}`).toString('base64')}`;
+      else form.set('client_id', clientId);
+      if (method === 'post') form.set('client_secret', clientSecret!);
+      const res = await this.ctx.fetch(meta.token_endpoint, { method: 'POST', headers, body: form });
+      const data: any = await res.json().catch(() => ({}));
+      if (res.ok && !data.error && (this.isOidc ? data.id_token : data.access_token)) return data;
+      failure = `Token-Austausch fehlgeschlagen (${res.status}${data.error ? ': ' + data.error : ''}, Client-Authentifizierung "${method}")`;
+      // Nur bei abgelehnter Client-Authentifizierung die andere Variante versuchen
+      if (data.error !== 'invalid_client' && res.status !== 401) break;
+    }
+    throw new Error(failure);
   }
+
+  private async getJson(url: string, accessToken: string): Promise<any> {
+    const res = await this.ctx.fetch(url, { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json', 'User-Agent': 'browser-harness-gateway' } });
+    return res.ok ? await res.json().catch(() => null) : null;
+  }
+
+  private async userinfo(accessToken: string): Promise<Claims> {
+    const { userinfo_endpoint: url } = await this.discover();
+    if (!url) return {};
+    const info = await this.getJson(url, accessToken);
+    if (!info || typeof info !== 'object' || Array.isArray(info)) return {};
+    if (this.cfg.type !== 'github') return info;
+    // GitHub: bestätigte Adresse und Organisationen stehen an eigenen Endpunkten
+    const [emails, orgs] = await Promise.all([this.getJson(`${url}/emails`, accessToken), this.getJson(`${url}/orgs`, accessToken)]);
+    const mail = Array.isArray(emails) ? emails.find((m) => m?.primary && m?.verified) : undefined;
+    return {
+      ...info,
+      email: mail?.email,
+      email_verified: !!mail,
+      groups: Array.isArray(orgs) ? orgs.map((o) => String(o?.login)) : [],
+    };
+  }
+
+  /** Tauscht den Code ein und liefert die geprüften Angaben zum Nutzer. */
+  async claims(code: string, verifier: string, nonce: string, redirectUri: string): Promise<Claims> {
+    const tokens = await this.exchange(code, verifier, redirectUri);
+    if (!this.isOidc) return this.userinfo(tokens.access_token!);
+    let claims = await this.verifyIdToken(tokens.id_token!, nonce);
+    // Viele Anbieter lassen Name, E-Mail, Gruppen oder Abteilung im ID-Token weg
+    const incomplete = ['name', 'email', this.cfg.groupsClaim, this.cfg.departmentClaim].some((n) => readClaim(claims, n) === undefined);
+    if (tokens.access_token && incomplete) {
+      const info = await this.userinfo(tokens.access_token);
+      // OIDC Core 5.3.2: Angaben zu einem anderen Nutzer dürfen nicht verwendet werden
+      if (info.sub === claims.sub) claims = { ...info, ...claims };
+    }
+    return this.cfg.type === 'zitadel' ? decodeZitadelMetadata(claims) : claims;
+  }
+}
+
+/** Zitadel liefert Metadaten Base64-kodiert. */
+function decodeZitadelMetadata(claims: Claims): Claims {
+  const raw = claims[ZITADEL_METADATA];
+  if (!raw || typeof raw !== 'object') return claims;
+  const entries = (Array.isArray(raw) ? raw : [raw]).flatMap((o) => Object.entries(o ?? {}));
+  return { ...claims, [ZITADEL_METADATA]: Object.fromEntries(entries.map(([k, v]) => [k, Buffer.from(String(v), 'base64').toString('utf8')])) };
+}
+
+/** Liest einen Claim. Zuerst zählt der wörtliche Name, sonst der Punkt als Pfad (z. B. "realm_access.roles"). */
+export function readClaim(claims: Claims, name: string): unknown {
+  if (!claims || typeof claims !== 'object') return undefined;
+  if (Object.hasOwn(claims, name)) return claims[name] ?? undefined;
+  for (let i = name.lastIndexOf('.'); i > 0; i = name.lastIndexOf('.', i - 1)) {
+    const head = name.slice(0, i);
+    if (Object.hasOwn(claims, head)) return readClaim(claims[head], name.slice(i + 1));
+  }
+  return undefined;
 }
 
 function claimList(v: unknown): string[] {
   if (Array.isArray(v)) return v.map(String);
   if (typeof v === 'string') return v.split(/[,\s]+/).filter(Boolean);
+  // Zitadel: { "rolle": { "<Organisation>": "<Domain>" } }
+  if (v && typeof v === 'object') return Object.keys(v);
   return [];
 }
 
-export function userFromClaims(claims: Record<string, any>, cfg: Ctx['config']['auth']): GatewayUser {
-  const groups = claimList(claims[cfg.groupsClaim]);
-  const dept = claims[cfg.departmentClaim];
+export function userFromClaims(claims: Claims, cfg: AuthProvider): GatewayUser {
+  const id = readClaim(claims, cfg.type === 'oauth2' || cfg.type === 'github' ? cfg.idClaim : 'sub');
+  if ((typeof id !== 'string' && typeof id !== 'number') || id === '') throw new Error('Der Anbieter liefert keine Nutzerkennung');
+  const groups = claimList(readClaim(claims, cfg.groupsClaim));
+  const dept = readClaim(claims, cfg.departmentClaim);
   const roles: string[] = [];
   if (cfg.adminGroup && groups.includes(cfg.adminGroup)) roles.push('admin');
   return {
-    id: String(claims.sub),
-    name: String(claims.name ?? claims.preferred_username ?? claims.email ?? claims.sub),
+    id: cfg.prefixed ? `${cfg.id}:${id}` : String(id),
+    name: String(claims.name ?? claims.preferred_username ?? claims.login ?? claims.email ?? id),
     email: typeof claims.email === 'string' ? claims.email : undefined,
     department: Array.isArray(dept) ? String(dept[0] ?? '') || undefined : typeof dept === 'string' && dept ? dept : undefined,
     roles,
   };
+}
+
+/** Darf sich der Nutzer anmelden? Ohne Listen gilt: jeder, den der Anbieter kennt. */
+export function isAllowed(claims: Claims, cfg: AuthProvider): boolean {
+  if (!cfg.allowedGroups.length && !cfg.allowedDomains.length && !cfg.allowedUsers.length) return true;
+  if (claimList(readClaim(claims, cfg.groupsClaim)).some((g) => cfg.allowedGroups.includes(g))) return true;
+  const id = readClaim(claims, cfg.type === 'oauth2' || cfg.type === 'github' ? cfg.idClaim : 'sub');
+  if (id !== undefined && cfg.allowedUsers.includes(String(id).toLowerCase())) return true;
+  // Unbestätigte Adressen kann sich jeder ausdenken. Fehlt die Angabe, vertrauen wir nur dem firmeneigenen Anbieter.
+  const v = claims.email_verified;
+  const verified = v === true || v === 'true' || (v === undefined && !cfg.isPublic);
+  if (!verified || typeof claims.email !== 'string') return false;
+  const email = claims.email.toLowerCase();
+  return cfg.allowedUsers.includes(email) || cfg.allowedDomains.includes(email.slice(email.lastIndexOf('@') + 1));
 }
 
 /** Ermittelt den Nutzer einer Anfrage (Bearer-Token, Cookie oder Entwicklungsmodus). */
@@ -180,14 +274,18 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const cfg = ctx.config;
   const secure = cfg.publicUrl.startsWith('https://');
-  const oidc = cfg.auth.mode === 'oidc' ? new OidcClient(ctx) : null;
+  const clients = new Map(cfg.auth.providers.map((p) => [p.id, new ProviderClient(ctx, p)]));
+  const only = clients.size === 1 ? [...clients.values()][0] : undefined;
   const redirectUri = `${cfg.publicUrl}/auth/callback`;
 
   r.get('/login', async (c) => {
     const returnTo = safeReturnTo(c.req.query('returnTo'));
-    if (!oidc) return c.redirect(returnTo);
+    if (!clients.size) return c.redirect(returnTo);
+    const wanted = c.req.query('provider');
+    const client = wanted ? clients.get(wanted) : only;
+    if (!client) return c.html(chooserPage(cfg.auth.providers, returnTo));
     try {
-      const meta = await oidc.discover();
+      const meta = await client.discover();
       const verifier = b64url(crypto.randomBytes(48));
       const state = b64url(crypto.randomBytes(24));
       const nonce = b64url(crypto.randomBytes(24));
@@ -195,17 +293,17 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       const url = new URL(meta.authorization_endpoint);
       for (const [k, v] of Object.entries({
         response_type: 'code',
-        client_id: cfg.auth.clientId,
+        client_id: client.cfg.clientId,
         redirect_uri: redirectUri,
-        scope: cfg.auth.scopes.join(' '),
+        ...(client.cfg.scopes.length ? { scope: client.cfg.scopes.join(' ') } : {}),
         state,
-        nonce,
+        ...(client.isOidc ? { nonce } : {}),
         code_challenge: challenge,
         code_challenge_method: 'S256',
       })) {
         url.searchParams.set(k, v);
       }
-      setCookie(c, FLOW_COOKIE, sealToken(cfg.sessionSecret, { state, nonce, verifier, returnTo, exp: Date.now() + 10 * 60_000 }), {
+      setCookie(c, FLOW_COOKIE, sealToken(cfg.sessionSecret, { provider: client.cfg.id, state, nonce, verifier, returnTo, exp: Date.now() + 10 * 60_000 }), {
         httpOnly: true,
         secure,
         sameSite: 'Lax',
@@ -214,32 +312,35 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       });
       return c.redirect(url.toString());
     } catch (e) {
-      console.error('OIDC-Anmeldung nicht möglich:', (e as Error).message);
+      console.error(`Anmeldung über ${client.cfg.id} nicht möglich:`, (e as Error).message);
       return c.json(errorBody('Der Anmeldedienst ist nicht erreichbar.'), 502);
     }
   });
 
   r.get('/callback', async (c) => {
-    if (!oidc) return c.redirect('/');
-    const flow = openToken<{ state: string; nonce: string; verifier: string; returnTo: string }>(cfg.sessionSecret, getCookie(c, FLOW_COOKIE));
+    if (!clients.size) return c.redirect('/');
+    const flow = openToken<{ provider: string; state: string; nonce: string; verifier: string; returnTo: string }>(cfg.sessionSecret, getCookie(c, FLOW_COOKIE));
     deleteCookie(c, FLOW_COOKIE, { path: '/auth' });
     const err = c.req.query('error');
     if (err) return c.json(errorBody(`Anmeldung abgelehnt: ${err}`), 400);
     const code = c.req.query('code');
     const state = c.req.query('state');
-    if (!flow || !code || !state || !safeEqual(flow.state, state)) {
+    const client = flow && clients.get(flow.provider);
+    if (!flow || !client || !code || !state || !safeEqual(flow.state, state)) {
       return c.json(errorBody('Ungültiger oder abgelaufener Anmeldevorgang. Bitte erneut anmelden.'), 400);
     }
     try {
-      const tokens = await oidc.exchange(code, flow.verifier, redirectUri);
-      let claims = await oidc.verifyIdToken(tokens.id_token, flow.nonce);
-      // Fehlen Gruppen/Abteilung im ID-Token, aus dem Userinfo-Endpunkt ergänzen
-      if (tokens.access_token && (claims[cfg.auth.groupsClaim] === undefined || claims[cfg.auth.departmentClaim] === undefined)) {
-        claims = { ...(await oidc.userinfo(tokens.access_token)), ...claims };
+      // RFC 9207: Die Antwort muss vom gewählten Anbieter stammen
+      const iss = c.req.query('iss');
+      if (iss && client.isOidc && iss !== (await client.discover()).issuer) throw new Error('Antwort stammt von einem anderen Anbieter');
+      const claims = await client.claims(code, flow.verifier, flow.nonce, redirectUri);
+      const user = userFromClaims(claims, client.cfg);
+      if (!isAllowed(claims, client.cfg)) {
+        console.warn(`Anmeldung über ${client.cfg.id} abgewiesen: Konto ist nicht freigegeben.`);
+        return c.html(accessDeniedPage(client.cfg.label), 403);
       }
-      const user = userFromClaims(claims, cfg.auth);
       const exp = Date.now() + cfg.sessionHours * 3_600_000;
-      setCookie(c, SESSION_COOKIE, sealToken(cfg.sessionSecret, { user, exp }), {
+      setCookie(c, SESSION_COOKIE, sealToken(cfg.sessionSecret, { user, exp, provider: client.cfg.id }), {
         httpOnly: true,
         secure,
         sameSite: 'Lax',
@@ -248,19 +349,21 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       });
       return c.redirect(safeReturnTo(flow.returnTo));
     } catch (e) {
-      console.error('OIDC-Rückruf fehlgeschlagen:', (e as Error).message);
+      console.error(`Rückruf von ${client.cfg.id} fehlgeschlagen:`, (e as Error).message);
       return c.json(errorBody('Die Anmeldung konnte nicht abgeschlossen werden.'), 401);
     }
   });
 
   r.get('/logout', async (c) => {
+    const sess = openToken<{ provider?: string }>(cfg.sessionSecret, getCookie(c, SESSION_COOKIE));
     deleteCookie(c, SESSION_COOKIE, { path: '/', secure });
-    if (oidc) {
+    const client = (sess?.provider && clients.get(sess.provider)) || only;
+    if (client) {
       try {
-        const meta = await oidc.discover();
+        const meta = await client.discover();
         if (meta.end_session_endpoint) {
           const u = new URL(meta.end_session_endpoint);
-          u.searchParams.set('client_id', cfg.auth.clientId);
+          u.searchParams.set('client_id', client.cfg.clientId);
           u.searchParams.set('post_logout_redirect_uri', cfg.publicUrl + '/');
           return c.redirect(u.toString());
         }

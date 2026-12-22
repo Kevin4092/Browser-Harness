@@ -61,8 +61,12 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `port`, `host`, `publicUrl` | Port (8787), Bindeadresse (Entwicklung `127.0.0.1`, OIDC `0.0.0.0`), öffentliche Adresse. Bei `https://` werden Cookies als `Secure` gesetzt und HSTS gesendet |
 | `dataDir` | Ordner der SQLite-Datei (`BH_DATA_DIR`) |
 | `auth.mode` | `dev` oder `oidc` |
-| `auth.issuer`, `clientId`, `clientSecret`, `scopes` | OIDC-Anbieter (siehe Abschnitt 4) |
-| `auth.groupsClaim`, `departmentClaim`, `adminGroup` | Namen der Claims für Gruppen und Abteilung; Mitglieder der `adminGroup` erhalten die Rolle `admin` |
+| `auth.type` | Art des Anbieters: `oidc` (Standard), `zitadel`, `github` oder `oauth2` (siehe Abschnitt 4) |
+| `auth.issuer`, `clientId`, `clientSecret`, `scopes` | Zugangsdaten beim Anbieter |
+| `auth.clientAuth` | Ausweis am Token-Endpunkt: `auto` (Standard, probiert Post und Basic), `basic`, `post`, `none` (nur PKCE) |
+| `auth.groupsClaim`, `departmentClaim`, `adminGroup` | Namen der Claims für Gruppen und Abteilung, auch als Pfad (`realm_access.roles`); Mitglieder der `adminGroup` erhalten die Rolle `admin` |
+| `auth.allowedGroups`, `allowedDomains`, `allowedUsers` | Zugang einschränken: Es genügt, wenn eine Liste passt. `allowedUsers` enthält bestätigte E-Mail-Adressen oder Nutzerkennungen. Alle leer: jeder, den der Anbieter anmeldet |
+| `auth.label`, `auth.providers` | Beschriftung und weitere Anbieter; bei mehreren zeigt die Anmeldung eine Auswahl |
 | `auth.sessionHours` | Lebensdauer der Sitzung (Standard 8) |
 | `serviceTokens` | Bearer-Tokens für Evals und Überwachung: `{ name, token (mind. 16 Zeichen), roles, department }`. Rolle `metrics` erlaubt `/metrics`, `admin` die Verwaltung |
 | `models` | Liste `{ id, label, baseUrl, apiKey, model, headers, profile }`; `profile` entspricht `ModelProfile` (`contextWindow`, `maxOutputTokens`, `vision`, `temperature`, `topP`, `thinking`, `textToolCalls`) |
@@ -86,7 +90,7 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `feedback` | `casesEnabled`: Nutzer dürfen Fälle (Frage und Antwort) einreichen (Standard `false`; erst nach Freigabe durch Betriebsrat und Datenschutz einschalten, siehe Abschnitt 7). Das anonyme Zählen ist davon unabhängig immer an. `caseRetentionDays`: Tage, nach denen eingereichte Rückmeldefälle gelöscht werden (Standard 180, mindestens 1) |
 
 Umgebungsvariablen: `BH_CONFIG`, `BH_PORT`, `BH_HOST`, `BH_PUBLIC_URL`, `BH_DATA_DIR`, `BH_AUTH_MODE`, `BH_SESSION_SECRET`,
-`BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_LIBREOFFICE`, `BH_PYODIDE_DIR`.
+`BH_OIDC_TYPE`, `BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_LIBREOFFICE`, `BH_PYODIDE_DIR`.
 
 Änderungen an der Konfigurationsdatei werden nach einem Neustart wirksam (`docker compose restart gateway`). Anweisungsdateien und
 Skills werden bei jeder Anfrage neu gelesen.
@@ -149,14 +153,39 @@ Sobald ein echtes Modell konfiguriert ist, gibt es keine Attrappen mehr und nich
 `<iframe sandbox="allow-scripts">` (ohne `allow-same-origin`) ein. Nur diese Route hat eine eigene CSP (`default-src 'none'`, Inline-Skripte und -Styles
 erlaubt, `connect-src 'none'`, `form-action 'none'`, `frame-ancestors 'self'`). Die normale App-CSP erlaubt zusätzlich `style-src 'unsafe-inline'`, Skripte bleiben auf `'self'` beschränkt.
 
-## 4. Anmeldung mit OIDC
+## 4. Anmeldung (OIDC und OAuth 2.0)
 
 Das Gateway nutzt den Authorization-Code-Flow mit PKCE (S256) und prüft das ID-Token gegen die Schlüssel des Anbieters. Die Sitzung
 liegt in einem signierten Cookie (`HttpOnly`, `Secure`, `SameSite=Lax`); es gibt keine serverseitige Sitzungstabelle. Rückleitung
 (Redirect-URI): `https://<hostname>/auth/callback`. Abmeldung: `/auth/logout`.
 
-Das Gateway liest `name`, `email`, die Abteilung (`departmentClaim`) und die Gruppen (`groupsClaim`). Fehlen Gruppen oder Abteilung
+Das Gateway liest `name`, `email`, die Abteilung (`departmentClaim`) und die Gruppen (`groupsClaim`). Fehlt eine dieser Angaben
 im ID-Token, wird zusätzlich der Userinfo-Endpunkt gefragt.
+
+### Zitadel
+
+1. Im Projekt eine Anwendung vom Typ **Web** anlegen, Umleitungs-URI `https://ki.firma.example/auth/callback`, Post-Logout-URI
+   `https://ki.firma.example/`. Als Authentifizierung passen „Basic“, „Post“ und „PKCE“ (dann `clientSecret` weglassen).
+2. Im Projekt Rollen anlegen (z. B. `ki-admin`, `ki-nutzer`) und den Nutzern zuweisen.
+3. Konfiguration:
+
+   ```json
+   "auth": {
+     "mode": "oidc",
+     "type": "zitadel",
+     "issuer": "https://<instanz>.zitadel.cloud",
+     "clientId": "<CLIENT-ID>",
+     "clientSecret": "${BH_OIDC_CLIENT_SECRET}",
+     "adminGroup": "ki-admin",
+     "allowedGroups": ["ki-admin", "ki-nutzer"]
+   }
+   ```
+
+   Ohne `allowedGroups` darf sich jeder Nutzer der Instanz anmelden.
+4. Abteilung: am Nutzer den Metadaten-Eintrag `department` setzen. Das Gateway fordert die Metadaten an und dekodiert sie.
+
+`type: "zitadel"` setzt `groupsClaim`, `departmentClaim` und die nötigen Scopes selbst. Eigene Angaben für diese Schlüssel haben Vorrang;
+wer von einer bestehenden OIDC-Konfiguration umstellt, entfernt sie deshalb.
 
 ### Microsoft Entra ID
 
@@ -178,6 +207,43 @@ im ID-Token, wird zusätzlich der Userinfo-Endpunkt gefragt.
 4. Mapper im Client-Scope: **Group Membership** (Claim `groups`, „Full group path“ aus, „Add to ID token“ an) und ein
    **User Attribute**-Mapper `department` → Claim `department`, „Add to ID token“ an.
 5. `adminGroup` auf den Gruppennamen setzen (z. B. `ki-admins`).
+
+### GitHub
+
+GitHub bietet kein OIDC für Anmeldungen, deshalb gibt es einen eigenen Typ. OAuth-App mit der Callback-URL
+`https://ki.firma.example/auth/callback` anlegen und eintragen:
+
+```json
+{ "id": "github", "type": "github", "clientId": "…", "clientSecret": "${GITHUB_SECRET}", "allowedGroups": ["<Organisation>"] }
+```
+
+Die Organisationen des Nutzers gelten als Gruppen. Verlangt die Organisation eine Freigabe für OAuth-Apps, muss sie die App erst zulassen.
+In `allowedUsers` steht die numerische Nutzer-ID oder die bestätigte Hauptadresse, nicht der Anmeldename (der lässt sich ändern).
+
+### Andere Anbieter
+
+- **OIDC** (Authentik, Authelia, GitLab, Google, Auth0, Okta …): `type` weglassen, `issuer` und `clientId` genügen meist.
+- **OAuth 2.0 ohne OIDC:** `type: "oauth2"` mit `authorizationEndpoint`, `tokenEndpoint`, `userinfoEndpoint` und, falls abweichend von `sub`,
+  `idClaim` (muss unveränderlich sein). Gehört der Anbieter der Firma, `"public": false` setzen.
+- **Öffentliche Anbieter:** Bei GitHub, Google, gitlab.com und `oauth2` kann sich in der Regel jeder ein Konto anlegen. Das Gateway startet
+  dann nur, wenn `allowedGroups`, `allowedDomains` oder `allowedUsers` gesetzt ist. E-Mail-Adressen zählen nur, wenn der Anbieter sie als
+  bestätigt meldet.
+
+### Mehrere Anbieter
+
+Der Anbieter direkt unter `auth` ist der Hauptanbieter. Weitere stehen in `auth.providers`, jeweils mit eigener `id` (Kleinbuchstaben, Ziffern,
+Bindestrich) und optional `label`. Die Umleitungs-URI ist für alle gleich.
+
+```json
+"auth": {
+  "mode": "oidc", "type": "zitadel", "label": "Firmenkonto", "issuer": "…", "clientId": "…",
+  "providers": [{ "id": "partner", "label": "Partnerfirma", "issuer": "…", "clientId": "…", "clientSecret": "${PARTNER_SECRET}" }]
+}
+```
+
+Nutzerkennungen weiterer Anbieter erhalten die `id` als Präfix (`partner:4711`), damit sich Konten nicht überschneiden. Dieselbe Person hat
+über zwei Anbieter also zwei getrennte Konten. Die `id` nicht nachträglich ändern, sonst fehlen den Nutzern ihre gespeicherten Daten.
+`adminGroup` und die Listen gelten je Anbieter und werden nicht vererbt.
 
 Prüfen: Anmelden und `https://ki.firma.example/api/me` aufrufen. Dort stehen Name, Abteilung und Rollen.
 
@@ -324,7 +390,8 @@ Sie über MCP-Server an, nicht über den Webabruf.
 |---|---|
 | Anmeldung läuft in einer Schleife | `publicUrl` stimmt nicht mit der Adresse im Browser überein, oder der Proxy leitet `Host`/`X-Forwarded-*` falsch weiter. Cookie `bh_session` im Browser prüfen (muss gesetzt werden) |
 | „Ungültiger oder abgelaufener Anmeldevorgang“ | Mehr als 10 Minuten zwischen Anmeldeseite und Rückkehr, oder Cookies blockiert. Erneut anmelden |
-| Rückruf scheitert (401) | Clientgeheimnis falsch, Umleitungs-URI nicht exakt eingetragen, Uhrzeit des Servers weicht ab (Toleranz 60 s), `issuer` ohne `/v2.0` bei Entra |
+| „Kein Zugang“ (403) nach der Anmeldung | Konto passt auf keine der Listen `allowedGroups`, `allowedDomains`, `allowedUsers`, oder der Anbieter liefert Rolle bzw. bestätigte E-Mail nicht mit |
+| Rückruf scheitert (401) | Grund steht im Protokoll des Gateways. Häufig: Clientgeheimnis falsch, `clientAuth` passt nicht zur Anwendung, Umleitungs-URI nicht exakt eingetragen, Uhrzeit des Servers weicht ab (Toleranz 60 s), `issuer` ohne `/v2.0` bei Entra |
 | Nutzer ist kein Administrator | Gruppenanspruch fehlt im ID-Token oder `adminGroup` stimmt nicht exakt mit dem Wert im Token überein; Claim-Namen und Werte im ID-Token prüfen |
 | Antworten erscheinen erst am Ende | Ein Proxy puffert Server-Sent-Events. Im Caddyfile `flush_interval -1`; bei anderen Proxys Pufferung für `/v1/` abschalten |
 | 502 „Modellserver nicht erreichbar“ | `baseUrl` und Netz prüfen: `docker compose exec gateway curl -s http://vllm:8000/v1/models` |

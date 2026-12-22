@@ -12,6 +12,8 @@
     "groupsClaim": "groups",
     "departmentClaim": "department",
     "adminGroup": "<GRUPPEN-ID-ODER-NAME-DER-ADMINS>",
+    "allowedGroups": [],
+    "providers": [],
     "sessionHours": 8
   },
 

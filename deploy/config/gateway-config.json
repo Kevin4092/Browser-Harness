@@ -1,10 +1,8 @@
 {
   "auth": {
     "mode": "oidc",
-    "scopes": ["openid", "profile", "email"],
-    "groupsClaim": "groups",
-    "departmentClaim": "department",
     "adminGroup": "",
+    "allowedGroups": [],
     "sessionHours": 8
   },
 
