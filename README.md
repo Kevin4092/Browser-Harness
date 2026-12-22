@@ -6,7 +6,7 @@ geben einen Ordner auf ihrem Rechner frei und arbeiten mit dem firmeneigenen Mod
 Wissenssammlungen und ein Office-Add-in für Word, Excel, PowerPoint und Outlook.
 
 Konzept: [PLAN.md](PLAN.md) · Gestaltung: [DESIGN.md](DESIGN.md) (Designschema Kreide) · Betrieb: [deploy/BETRIEB.md](deploy/BETRIEB.md) ·
-Abgleich mit Claude Code: [docs/ABGLEICH-CLAUDE-CODE.md](docs/ABGLEICH-CLAUDE-CODE.md)
+Abgleich mit Claude Code: [docs/ABGLEICH-CLAUDE-CODE.md](docs/ABGLEICH-CLAUDE-CODE.md) · Ideen für später: [docs/IDEEN.md](docs/IDEEN.md)
 
 ## Schnellstart (Entwicklung, ohne GPU)
 
