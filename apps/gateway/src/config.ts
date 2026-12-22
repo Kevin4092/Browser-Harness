@@ -97,7 +97,6 @@ export interface ResolvedConfig {
   stt?: { baseUrl: string; apiKey?: string; model: string; headers: Record<string, string> };
   tts?: { baseUrl: string; apiKey?: string; model: string; voice: string; headers: Record<string, string> };
   announcements: Announcement[];
-  libreOfficePath: string;
   /**
    * Office-Editor (Euro-Office Document Server): url aus Sicht des Browsers, internalUrl aus Sicht des Gateways,
    * gatewayUrl = Adresse des Gateways aus Sicht des Editors
@@ -112,6 +111,8 @@ export interface ResolvedConfig {
     maxConcurrent: number;
     maxConcurrentPerUser: number;
     maxQueue: number;
+    /** Höchstens so viele wartende Anfragen je Nutzer */
+    maxQueuePerUser: number;
     maxWaitMs: number;
     /** Höchstens so viele Plätze für Hintergrundanfragen aller Nutzer zusammen */
     maxConcurrentBackground: number;
@@ -120,7 +121,7 @@ export interface ResolvedConfig {
   webSearch: { cacheMinutes: number; minIntervalMs: number };
   /** Tiefe Recherche: gleichzeitige Modellanfragen je Lauf (1 oder 2) */
   research: { parallel: number };
-  limits: { chatBodyBytes: number; jsonBodyBytes: number; fileBodyBytes: number; userDataBytes: number };
+  limits: { chatBodyBytes: number; jsonBodyBytes: number; fileBodyBytes: number; userDataBytes: number; /** Office-Editor: Dokumente im Arbeitsspeicher, alle zusammen */ officeHeldBytes: number };
   static: { webDir: string; officeDir: string; /** Hausschriften (ttf/otf) */ fontsDir: string; pyodideDir: string };
   cors: { origins: string[] };
   security: { officeScriptSrc: string[] };
@@ -177,7 +178,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
   const port = Number(env.BH_PORT) || num(raw.port, 8787);
   const publicUrl = (env.BH_PUBLIC_URL || str(raw.publicUrl) || `http://localhost:${port}`).replace(/\/$/, '');
   const authRaw: Raw = raw.auth ?? {};
-  const mode: 'dev' | 'oidc' = (env.BH_AUTH_MODE || str(authRaw.mode)) === 'oidc' ? 'oidc' : 'dev';
+  const mode = authMode(env.BH_AUTH_MODE || authRaw.mode);
 
   const sessionSecret = env.BH_SESSION_SECRET || str(raw.sessionSecret) || '';
   if (mode === 'oidc' && sessionSecret.length < 32) {
@@ -277,7 +278,6 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     announcements: validateAnnouncements(raw.announcements) ?? [],
     officeEditor: resolveOfficeEditor(raw.officeEditor, publicUrl, env),
     serverBrowser: resolveServerBrowser(raw.serverBrowser, env),
-    libreOfficePath: env.BH_LIBREOFFICE || str(raw.libreOfficePath) || 'soffice',
     webFetch: {
       allowlist: strList(wf.allowlist),
       blocklist: strList(wf.blocklist),
@@ -290,6 +290,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
       maxConcurrent: Math.max(1, num(q.maxConcurrent, 8)),
       maxConcurrentPerUser: Math.max(1, num(q.maxConcurrentPerUser, 4)),
       maxQueue: Math.max(0, num(q.maxQueue, 200)),
+      maxQueuePerUser: Math.max(1, num(q.maxQueuePerUser, 20)),
       maxWaitMs: num(q.maxWaitMs, 10 * 60_000),
       maxConcurrentBackground: Math.min(Math.max(1, num(q.maxConcurrent, 8)), Math.max(1, Math.floor(num(q.maxConcurrentBackground, Math.max(1, num(q.maxConcurrent, 8)) / 2)))),
     },
@@ -300,6 +301,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
       jsonBodyBytes: num(l.jsonBodyBytes, 2 * 1024 * 1024),
       fileBodyBytes: num(l.fileBodyBytes, 40 * 1024 * 1024),
       userDataBytes: num(l.userDataBytes, 1024 * 1024),
+      officeHeldBytes: num(l.officeHeldBytes, 512 * 1024 * 1024),
     },
     static: {
       webDir: resolvePath(baseDir, st.webDir, path.join(REPO_DIR, 'apps', 'web', 'dist')),
@@ -314,7 +316,26 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     testModel: { enabled: testEnabled, chunkDelayMs: num(raw.testModel?.chunkDelayMs, 25) },
     upstreamTimeoutMs: num(raw.upstreamTimeoutMs, 120_000),
   };
+  // Im Entwicklungsmodus ist jeder Administrator: außerhalb des eigenen Rechners nur ausdrücklich
+  if (mode === 'dev' && !isLoopbackHost(cfg.host) && env.BH_DEV_OFFEN !== '1') {
+    throw new Error(
+      `Der Entwicklungsmodus meldet jeden ohne Passwort als Administrator an und startet deshalb nicht auf "${cfg.host}". Richte die Anmeldung ein (BH_AUTH_MODE=oidc) oder nutze 127.0.0.1. Nur wenn wirklich jeder im Netz Zugriff haben darf: BH_DEV_OFFEN=1.`,
+    );
+  }
   return cfg;
+}
+
+/** Nur "dev" oder "oidc"; ein Tippfehler darf nie still die Anmeldung abschalten. */
+function authMode(v: unknown): 'dev' | 'oidc' {
+  if (v === undefined || v === null || v === '') return 'dev';
+  const s = typeof v === 'string' ? v.trim().toLowerCase() : v;
+  if (s === 'dev' || s === 'oidc') return s;
+  throw new Error(`Unbekannter Anmeldemodus ${JSON.stringify(v)}: BH_AUTH_MODE bzw. "auth.mode" muss "dev" oder "oidc" sein.`);
+}
+
+export function isLoopbackHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h);
 }
 
 function resolveOfficeEditor(raw: Raw | undefined, publicUrl: string, env: NodeJS.ProcessEnv): ResolvedConfig['officeEditor'] {

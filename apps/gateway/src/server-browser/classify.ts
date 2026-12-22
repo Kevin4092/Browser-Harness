@@ -21,6 +21,8 @@ export interface ElementInfo {
   readOnly: boolean;
   dialog: string | null;
   foreign?: boolean;
+  /** Nur bei focusInfo: Kennzeichen genau dieses Knotens */
+  focus?: string;
 }
 
 const words = (list: string) => new RegExp(`(?<![\\p{L}])(?:${list})(?![\\p{L}])`, 'iu');
@@ -75,7 +77,9 @@ export function criticalLabel(labels: string[]): string | null {
 const describeRole: Record<string, string> = { button: 'Knopf', link: 'Verweis', checkbox: 'Kästchen', radio: 'Auswahlpunkt', tab: 'Reiter', menuitem: 'Menüpunkt', option: 'Eintrag', textbox: 'Feld', searchbox: 'Suchfeld', editor: 'Editor', auswahl: 'Auswahlfeld', combobox: 'Auswahlfeld' };
 
 export function elementLabel(i: ElementInfo): string {
-  return `${describeRole[i.role] ?? 'Element'}${i.name ? ` „${i.name.slice(0, 80)}“` : ' ohne Beschriftung'}`;
+  // Die Beschriftung bestimmt die Seite, und sie steht in Meldungen außerhalb des Rahmens: keine Rahmen-Marken
+  const name = i.name?.replace(/[\s<>]+/g, ' ').trim().slice(0, 80);
+  return `${describeRole[i.role] ?? 'Element'}${name ? ` „${name}“` : ' ohne Beschriftung'}`;
 }
 
 /** Grund für die Rückfrage oder null */

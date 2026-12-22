@@ -64,7 +64,7 @@ describe('Entwicklungsmodus und Konfiguration', () => {
     expect(res.status).toBe(200); // kein Cookie nötig
     expect(res.headers.get('content-type')).toContain('text/html');
     const csp = res.headers.get('content-security-policy')!;
-    expect(csp).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
+    expect(csp).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors 'self'");
     expect(csp).not.toMatch(/unsafe-eval|https:|'self'; /);
     expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
     const html = await res.text();
@@ -173,8 +173,7 @@ describe('Administration', () => {
     expect(s.totals.requests).toBe(1);
     expect(s.totals.activeUsers).toBe(1);
     expect(s.byTool).toEqual([{ tool: 'Read', count: 2, errors: 1, avgMs: 30 }]);
-    expect(s.byDepartment).toHaveLength(1);
-    expect(s.byDepartment[0].department).toMatch(/^Weitere/); // Gruppe unter 5 Personen wird nicht einzeln gezeigt
+    expect(s.byDepartment).toEqual([]); // eine Person: weder als Abteilung noch als Sammelgruppe zeigen
     const text = JSON.stringify(s);
     expect(text).not.toMatch(/Entwickler|userId|"dev"/);
   });

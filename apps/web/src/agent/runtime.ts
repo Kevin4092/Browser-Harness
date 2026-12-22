@@ -30,6 +30,9 @@ import {
   type ThinkingMode,
   WORKSPACE_SETTINGS_FILE,
   workspaceExtensionSource,
+  WorkspaceTrust,
+  MemoryTextCache,
+  type TextCache,
   newSessionState,
   type PermissionMode,
   type PythonService,
@@ -199,6 +202,8 @@ export class AgentRuntime {
   private mcpToolNames = new Map<string, string[]>();
   /** Temporärer Chat: nichts speichern, kein Gedächtnis */
   private temporary = false;
+  /** Gilt über Sitzungen hinweg; ein Nein nur bis zum Neuladen der Seite */
+  private trust?: WorkspaceTrust;
   office?: OfficeLink;
   private jobs = new JobManager((jobs) => {
     this.emit({ type: 'agent', event: { type: 'jobs', jobs } });
@@ -223,13 +228,14 @@ export class AgentRuntime {
     }
     this.services = {
       liveOffice: this.office,
+      officePdf: f.officeEditor ? (bytes, name, signal) => this.deps.gateway.officePdf(bytes, name, signal) : undefined,
       browser: f.serverBrowser ? browserService(this.deps.gateway) : undefined,
       research: { background: true, parallel: this.config.research?.parallel ?? 1 },
       documents: this.deps.documents,
       python: this.deps.python,
       shell: this.deps.shell,
       gateway: this.deps.gateway,
-      textCache: new IdbTextCache(this.deps.textCacheKV, { scope: () => this.workspaceKey() }),
+      textCache: this.sessionTextCache(new IdbTextCache(this.deps.textCacheKV, { scope: () => this.workspaceKey() })),
       vectors: f.embeddings ? new IdbVectorStore(this.deps.vectorsKV, () => this.workspaceKey()) : undefined,
     };
     this.personal.skills = this.settings.personalSkills;
@@ -276,6 +282,23 @@ export class AgentRuntime {
       skills: this.skills.list(),
       extensions: this.extensionsInfo(),
       warnings,
+    };
+  }
+
+  /** Im temporären Chat gelesene Dokumente werden nur im Arbeitsspeicher zwischengespeichert */
+  private sessionTextCache(kept: TextCache): TextCache {
+    let memory = new MemoryTextCache();
+    let owner = '';
+    const current = () => {
+      if (owner !== this.agent.state.id) {
+        owner = this.agent.state.id;
+        memory = new MemoryTextCache();
+      }
+      return memory;
+    };
+    return {
+      get: async (key) => (this.temporary && (await current().get(key))) || kept.get(key),
+      set: (key, doc) => (this.temporary ? current() : kept).set(key, doc),
     };
   }
 
@@ -391,6 +414,7 @@ export class AgentRuntime {
       resolveModel: this.resolveModel,
       extensions: this.extensions,
       jobs: this.jobs,
+      trust: (this.trust ??= new WorkspaceTrust(this.settings.trustedFolders)),
       thinking: this.settings.thinking ?? 'auto',
       deferMcpAbove: 12,
       context: {},
@@ -418,6 +442,7 @@ export class AgentRuntime {
       },
       askUser: (questions, sig) => h.askUser(questions, sig),
       approvePlan: (plan, sig) => h.approvePlan(plan, sig),
+      ...(h.trustWorkspace ? { trustWorkspace: (req, sig) => h.trustWorkspace!(req, sig) } : {}),
       ...(h.approveResearch ? { approveResearch: (req, sig) => h.approveResearch!(req, sig) } : {}),
     };
   }
@@ -699,7 +724,7 @@ export class AgentRuntime {
     const def = this.extensions.command(name);
     if (def) {
       const text = expandCommand(def, args);
-      await this.send(text, { display, allowTools: def.allowedTools, model: def.model ? this.resolveModel(def.model) : undefined });
+      await this.send(text, { display, allowTools: def.allowedTools, fromWorkspace: def.source === 'workspace', model: def.model ? this.resolveModel(def.model) : undefined });
       return;
     }
     const mcp = this.mcpPrompts.find((p) => p.name.toLowerCase() === name.toLowerCase());
@@ -774,6 +799,7 @@ export class AgentRuntime {
       ],
       rules: { company: p.getRules('company'), user: p.getRules('user'), workspace: p.getRules('workspace'), session: p.getRules('session') },
       workspaceRulesFile: this.rulesFile(),
+      untrustedFolders: this.agent.untrustedFolders(),
       mcp: this.config.mcpServers.map((sv) => ({
         name: sv.name,
         description: sv.description,
@@ -802,20 +828,21 @@ export class AgentRuntime {
     } else {
       const file = this.rulesFile();
       if (!file) throw new Error('Für Ordnerregeln muss ein Ordner freigegeben sein.');
-      let data: any = {};
-      const text = await this.mount.readText(file).catch(() => null);
-      if (text) {
-        try {
-          data = JSON.parse(text);
-        } catch {
-          throw new Error(`${file} enthält kein gültiges JSON und wird nicht überschrieben.`);
+      await this.agent.changeWorkspaceSettings(async () => {
+        let data: any = {};
+        const text = await this.mount.readText(file).catch(() => null);
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch {
+            throw new Error(`${file} enthält kein gültiges JSON und wird nicht überschrieben.`);
+          }
         }
-      }
-      data.permissions ??= {};
-      const list: string[] = data.permissions[kind] ?? [];
-      data.permissions[kind] = remove ? list.filter((x) => x !== r) : [...new Set([...list, r])];
-      await this.mount.writeFile(file, JSON.stringify(data, null, 2) + '\n');
-      await this.agent.reloadWorkspaceSettings();
+        data.permissions ??= {};
+        const list: string[] = data.permissions[kind] ?? [];
+        data.permissions[kind] = remove ? list.filter((x) => x !== r) : [...new Set([...list, r])];
+        await this.mount.writeFile(file, JSON.stringify(data, null, 2) + '\n');
+      });
       this.emit({ type: 'files_changed', paths: [file] });
     }
     return this.overview();
@@ -871,8 +898,14 @@ export class AgentRuntime {
     this.indexing?.abort();
   }
 
+  /** Von einem temporären Chat bleiben auch keine Sicherungskopien geänderter Dateien zurück */
+  private async leaveTemporary(): Promise<void> {
+    if (this.temporary && this.agent) await this.deps.checkpoints(this.agent.state.id).destroy?.().catch(() => undefined);
+  }
+
   async newSession(mode?: PermissionMode, temporary = false, assistantId?: string): Promise<SessionSnapshot> {
     this.ensureIdle();
+    await this.leaveTemporary();
     this.toolMap = {};
     this.temporary = temporary;
     const st = newSessionState(this.modelIdOrDefault(), mode ?? this.settings.defaultMode);
@@ -887,6 +920,7 @@ export class AgentRuntime {
     this.ensureIdle();
     const rec = await this.deps.sessions.get(id);
     if (!rec) throw new Error('Diese Sitzung gibt es nicht mehr.');
+    await this.leaveTemporary();
     this.temporary = false;
     this.toolMap = rec.tools ?? {};
     this.createAgent(rec.state);
@@ -1093,6 +1127,11 @@ export class AgentRuntime {
     return this.mount.readFile(path);
   }
 
+  /** Office-Datei als PDF zum Herunterladen; im Ordner ändert sich nichts */
+  async exportPdf(path: string): Promise<Uint8Array> {
+    return this.deps.gateway.officePdf(await this.mount.readFile(path), path.split('/').pop()!);
+  }
+
   // ─────────────── Anhängen, Speichern, Weitergeben (Logik in ./features) ───────────────
 
   extractUpload(arg: { name: string; data: ArrayBuffer }): Promise<UploadResult> {
@@ -1124,6 +1163,7 @@ export class AgentRuntime {
     });
     const sessions = await this.deps.sessions.save(record);
     this.emit({ type: 'sessions', sessions });
+    await this.leaveTemporary();
     this.temporary = false;
     this.toolMap = record.tools ?? {};
     this.createAgent(record.state);

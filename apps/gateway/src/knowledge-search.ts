@@ -26,8 +26,18 @@ export function stem(t: string): string {
   return t;
 }
 
+// Die Suche läuft auf dem Hauptthread: Aufwand = Wörter × Textlänge. Deshalb Anfrage und Wortzahl begrenzen.
+export const MAX_QUERY_CHARS = 500;
+const MAX_QUERY_WORDS = 20;
+
+export const clipQuery = (q: string): string => q.slice(0, MAX_QUERY_CHARS);
+
+function queryWords(q: string): string[] {
+  return [...new Set(clipQuery(q).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1))].slice(0, MAX_QUERY_WORDS);
+}
+
 export function searchTerms(q: string): string[] {
-  return [...new Set(fold(q).split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1).map(stem))];
+  return [...new Set(fold(clipQuery(q)).split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1).map(stem))].slice(0, MAX_QUERY_WORDS);
 }
 
 // ---------------------------------------------------------------- FTS
@@ -80,7 +90,7 @@ const simple = (s: string) => s.toLowerCase().replace(/ä/g, 'a').replace(/ö/g,
 /** Position der besten Fundstelle im Originaltext (längenerhaltende Faltung), sonst -1. */
 export function findHit(content: string, query: string): number {
   const text = simple(content);
-  for (const word of query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1)) {
+  for (const word of queryWords(query)) {
     const w = simple(word);
     const expanded = stem(fold(word));
     const variants = [w, stem(w), expanded, expanded.replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u')];
@@ -215,7 +225,7 @@ export interface VectorHit {
 
 export async function vectorSearch(ctx: Ctx, query: string, baseIds: string[], limit = 50): Promise<VectorHit[]> {
   if (!ctx.config.embedding || !baseIds.length) return [];
-  const q = await embedTexts(ctx, [query]);
+  const q = await embedTexts(ctx, [clipQuery(query)]);
   if (!q) return [];
   const marks = baseIds.map(() => '?').join(',');
   const rows = ctx.db.prepare(`SELECT entry_id, base_id, start, vec FROM kb_chunks WHERE base_id IN (${marks})`).all(...baseIds) as { entry_id: string; base_id: string; start: number; vec: Uint8Array }[];

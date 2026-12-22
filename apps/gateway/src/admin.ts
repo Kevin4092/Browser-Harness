@@ -56,6 +56,8 @@ export function validatePolicies(v: unknown): PolicyRule[] | string {
   return out;
 }
 
+const OTHERS = (min: number) => `Weitere (Gruppen unter ${min} Personen)`;
+
 export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   r.use('*', async (c, next) => {
@@ -92,13 +94,16 @@ export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
     const merged = new Map<string, { department: string; requests: number; tokens: number; activeUsers: number }>();
     for (const d of dept) {
       const small = d.users < min;
-      const label = small ? `Weitere (Gruppen unter ${min} Personen)` : d.d || 'Ohne Abteilung';
+      const label = small ? OTHERS(min) : d.d || 'Ohne Abteilung';
       const e = merged.get(label) ?? { department: label, requests: 0, tokens: 0, activeUsers: 0 };
       e.requests += d.requests;
       e.tokens += d.p + d.c;
       e.activeUsers += d.users;
       merged.set(label, e);
     }
+    // Auch die Sammelgruppe nur zeigen, wenn sie groß genug ist, sonst wäre sie einzelnen Personen zuzuordnen
+    const rest = merged.get(OTHERS(min));
+    if (rest && rest.activeUsers < min) merged.delete(OTHERS(min));
     const byDepartment = [...merged.values()].sort((a, b) => b.tokens - a.tokens);
 
     const byTool = q("SELECT tool, SUM(count) AS n, SUM(errors) AS e, SUM(total_ms) AS ms FROM events_daily WHERE day BETWEEN ? AND ? AND tool <> '' GROUP BY tool ORDER BY n DESC").map((t) => ({

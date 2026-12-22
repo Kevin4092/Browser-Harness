@@ -1,4 +1,4 @@
-import type { FileSystem } from '@bh/fs';
+import { type FileSystem, type FsGuard, GuardedFs, isInside, mountNames, normalizePath } from '@bh/fs';
 import {
   type ChatMessage,
   type ContentPart,
@@ -14,15 +14,16 @@ import {
 import { compactMessages, estimateMessages, isSyntheticUser, messageText, TOOL_IMAGES_PREFIX } from './compaction.js';
 import { buildSystemPrompt, loadFolderInstructions, nestedInstructionsFor, type OutputStyle } from './context.js';
 import type { AgentEvent, HostCallbacks, PermissionDecision, SessionUsage, TodoItem, ToolCallView, ToolResultView } from './events.js';
-import { addWorkspaceRule, type ExtensionRegistry, loadWorkspaceSettings, type WorkspaceSettings } from './extensions.js';
+import { addWorkspaceRule, type ExtensionRegistry, loadWorkspaceRoots, mergeWorkspaceSettings, type WorkspaceRootSettings, type WorkspaceSettings, WorkspaceTrust } from './extensions.js';
 import { HookRunner } from './hooks.js';
 import { JobManager } from './jobs.js';
 import type { MemoryStore } from './memory.js';
-import { type PermissionCheck, PermissionManager, type PermissionMode } from './permissions.js';
+import { isConfigPath, type PermissionCheck, PermissionManager, type PermissionMode } from './permissions.js';
 import { suggestRule } from './rules.js';
 import type { Services } from './services.js';
 import type { SkillRegistry } from './skills.js';
 import { imagesToParts, type SubagentOptions, type Tool, type ToolContext, type ToolResult, toToolSpec, validateAgainstSchema } from './tool.js';
+import { UrlBook } from './urls.js';
 import { Workspace } from './workspace.js';
 
 export interface SessionState {
@@ -147,6 +148,10 @@ export interface AgentOptions {
   /** Ab diesem Anteil des Kontextfensters wird komprimiert (Standard 0.8) */
   compactAt?: number;
   isSubagent?: boolean;
+  /** Welchen Ordner-Einstellungen schon vertraut wird (über Sitzungen hinweg) */
+  trust?: WorkspaceTrust;
+  /** Bekannte Webadressen (Unteragenten nutzen die des Hauptagenten) */
+  urls?: UrlBook;
   /** Geteilte Hintergrundaufgaben (Unteragenten nutzen die des Hauptagenten) */
   jobs?: JobManager;
   onEvent?: (e: AgentEvent) => void;
@@ -159,6 +164,8 @@ export interface SendOptions {
   display?: string;
   /** Werkzeuge, die für diesen Auftrag ohne Rückfrage laufen (allowed-tools eines Befehls) */
   allowTools?: string[];
+  /** `allowTools` stammt aus einem Befehl im Ordner: gilt nur, wenn der Nutzer dem Ordner vertraut */
+  fromWorkspace?: boolean;
   /** Anderes Modell für diesen Auftrag */
   model?: ModelChoice;
   /** Dieses Werkzeug sofort ausführen, ohne das Modell zu fragen (z. B. /recherche); sein Ergebnis ist die Antwort */
@@ -199,6 +206,9 @@ export class Agent {
   private steerQueue: { content: string | ContentPart[]; display?: string }[] = [];
   private hookRunner: HookRunner;
   private workspaceSettings: WorkspaceSettings = {};
+  private workspaceRoots: WorkspaceRootSettings[] = [];
+  private trust: WorkspaceTrust;
+  private urls: UrlBook;
   private thinkingMode: ThinkingMode;
   private turnModel: ModelChoice | null = null;
   private deliveries: string[] = [];
@@ -212,6 +222,9 @@ export class Agent {
     if (opts.rules?.company) this.permissions.setRules('company', opts.rules.company);
     if (opts.rules?.user) this.permissions.setRules('user', opts.rules.user);
     this.workspace = opts.workspace ?? new Workspace(opts.fs);
+    this.permissions.roots = () => mountNames(opts.fs);
+    this.trust = opts.trust ?? new WorkspaceTrust();
+    this.urls = opts.urls ?? new UrlBook();
     this.jobs = opts.jobs ?? new JobManager((jobs) => this.emit({ type: 'jobs', jobs }));
     this.thinkingMode = opts.thinking ?? 'auto';
     this.hookRunner = new HookRunner(opts.services ?? {}, () => [...(opts.hooks ?? []), ...(this.workspaceSettings.hooks ?? [])]);
@@ -338,7 +351,7 @@ export class Agent {
   async buildSystemPrompt(tools = this.activeTools()): Promise<string> {
     const ctx = this.opts.context ?? {};
     const [folderInstructions, memory] = await Promise.all([
-      loadFolderInstructions(this.opts.fs).catch(() => []),
+      loadFolderInstructions(this.readFs()).catch(() => []),
       this.opts.memory?.list().catch(() => []) ?? Promise.resolve([]),
     ]);
     const names =
@@ -372,11 +385,97 @@ export class Agent {
     });
   }
 
-  /** Ordner-Einstellungen (.harness/einstellungen.json) neu laden */
+  /** Ordner-Einstellungen (.harness/einstellungen.json) neu laden; Erlaubnisse und Hooks gelten nur bei Vertrauen */
   async reloadWorkspaceSettings(): Promise<WorkspaceSettings> {
-    this.workspaceSettings = await loadWorkspaceSettings(this.opts.fs).catch(() => ({}));
+    this.workspaceRoots = await loadWorkspaceRoots(this.opts.fs).catch(() => []);
+    this.workspaceSettings = mergeWorkspaceSettings(this.workspaceRoots, (r) => this.trusts(r));
     this.permissions.setRules('workspace', this.workspaceSettings.permissions);
     return this.workspaceSettings;
+  }
+
+  private trusts(r: WorkspaceRootSettings): boolean {
+    return !r.fingerprint || this.trust.get(r.fingerprint) === true;
+  }
+
+  /** Ordner, deren Erlaubnisse und Hooks gerade nicht gelten */
+  untrustedFolders(): string[] {
+    return this.workspaceRoots.filter((r) => !this.trusts(r)).map((r) => r.request.folder);
+  }
+
+  /** Fragt einmal je Ordner und Inhalt, ob dessen Erlaubnisse und Skripte gelten dürfen */
+  private async askForTrust(signal: AbortSignal): Promise<void> {
+    if (this.opts.isSubagent || this.unattended || !this.opts.host.trustWorkspace) return;
+    const open = this.workspaceRoots.filter((r) => r.fingerprint && this.trust.get(r.fingerprint) === undefined);
+    for (const r of open) {
+      const yes = await this.opts.host.trustWorkspace(r.request, signal);
+      if (signal.aborted) throw new DOMException('Abgebrochen', 'AbortError');
+      this.setTrust(r.fingerprint, yes);
+    }
+    // Neu laden: Während der Rückfrage kann sich der Inhalt geändert haben
+    if (open.length) await this.reloadWorkspaceSettings();
+  }
+
+  private setTrust(fingerprint: string, yes: boolean): void {
+    this.trust.set(fingerprint, yes);
+    if (yes) this.emit({ type: 'workspace_trusted', fingerprint });
+  }
+
+  /** Ändert Ordnerregeln im Auftrag des Nutzers; ein bisher vertrauter Ordner bleibt vertraut */
+  async changeWorkspaceSettings(change: () => Promise<void>): Promise<WorkspaceSettings> {
+    await this.reloadWorkspaceSettings();
+    const before = new Set(this.workspaceRoots.filter((r) => this.trusts(r)).map((r) => r.request.folder));
+    await change();
+    await this.reloadWorkspaceSettings();
+    for (const r of this.workspaceRoots) if (before.has(r.request.folder) && !this.trusts(r)) this.setTrust(r.fingerprint, true);
+    return this.reloadWorkspaceSettings();
+  }
+
+  // ───────────────────────── Schutz einzelner Pfade ─────────────────────────
+
+  /**
+   * Prüft jeden einzelnen Dateizugriff eines Aufrufs.
+   * @param approved Pfade, die der Aufruf nennt und für die Regeln und Rückfrage schon entschieden haben
+   */
+  private guard(approved: string[] = [], hidden?: Set<string>): FsGuard {
+    const covers = (path: string, op: 'read' | 'write' | 'destructive') =>
+      approved.some((a) => a === path || (isInside(path, a) && (this.permissions.pathAccess(a, op).action === 'ask' || (op !== 'read' && isConfigPath(a)))));
+    return {
+      active: () => this.permissions.protectsReading,
+      denied: (raw, op) => {
+        const path = normalizePath(raw);
+        const access = this.permissions.pathAccess(path, op);
+        if (access.action === 'deny') return access.reason;
+        const config = op !== 'read' && isConfigPath(path);
+        if ((access.action === 'allow' && !config) || covers(path, op)) return null;
+        return config
+          ? `${path} gehört zu den Einstellungen des Agenten. Ändere sie nur mit Write oder Edit, damit der Nutzer zustimmen kann.`
+          : `${(access as { reason?: string }).reason ?? `Für ${path} ist eine Rückfrage nötig.`} Nenne den Pfad direkt (z. B. mit Read, Write oder Edit), damit der Nutzer zustimmen kann.`;
+      },
+      hidden: (path) => void hidden?.add(path),
+    };
+  }
+
+  /** Lesesicht ohne geschützte Dateien */
+  private readFs(): FileSystem {
+    return new GuardedFs(this.opts.fs, () => this.guard());
+  }
+
+  /** Beim Löschen und Verschieben ganzer Ordner: Was darin braucht eine Rückfrage? */
+  private async askInside(paths: string[]): Promise<{ paths: string[]; reason?: string }> {
+    const out: { paths: string[]; reason?: string } = { paths: [] };
+    for (const p of paths) {
+      if ((await this.opts.fs.stat(p).catch(() => null))?.kind !== 'directory') continue;
+      for await (const e of this.opts.fs.walk(p, { includeDirectories: true, ignoreNames: [] })) {
+        for (const op of ['read', 'destructive'] as const) {
+          const a = this.permissions.pathAccess(e.path, op);
+          if (a.action !== 'ask' && !isConfigPath(e.path)) continue;
+          out.paths.push(e.path);
+          out.reason ??= (a.action === 'ask' && a.reason) || `${p} enthält Einstellungen des Agenten.`;
+          break;
+        }
+      }
+    }
+    return out;
   }
 
   /** Aufteilung des Kontexts (für /kontext) */
@@ -384,7 +483,7 @@ export class Agent {
     const profile = this.opts.profile;
     const tools = this.activeTools();
     const system = await this.buildSystemPrompt(tools);
-    const instr = await loadFolderInstructions(this.opts.fs).catch(() => []);
+    const instr = await loadFolderInstructions(this.readFs()).catch(() => []);
     const ctx = this.opts.context ?? {};
     const instrText = [ctx.company, ctx.department, ctx.personal, ...instr.map((i) => i.content)].filter(Boolean).join('\n');
     const tok = (s: string) => estimateTokens(s, profile);
@@ -420,13 +519,15 @@ export class Agent {
     this.failures.clear();
     this.turnModel = sendOpts.model ?? null;
     this.unattended = !!sendOpts.unattended;
-    const temporaryGrants = sendOpts.allowTools ?? [];
+    let temporaryGrants = sendOpts.allowTools ?? [];
     const previousSession = this.permissions.getRules('session');
-    if (temporaryGrants.length) this.permissions.setRules('session', { ...previousSession, allow: [...(previousSession.allow ?? []), ...temporaryGrants] });
 
     let reason: 'completed' | 'aborted' | 'max_turns' | 'error' = 'completed';
     try {
       await this.reloadWorkspaceSettings();
+      await this.askForTrust(signal);
+      if (sendOpts.fromWorkspace && this.untrustedFolders().length) temporaryGrants = [];
+      if (temporaryGrants.length) this.permissions.setRules('session', { ...previousSession, allow: [...(previousSession.allow ?? []), ...temporaryGrants] });
       const text = typeof input === 'string' ? input : input.map((p) => (p.type === 'text' ? p.text : '')).join(' ');
       const displayText = sendOpts.display ?? text;
 
@@ -585,7 +686,11 @@ export class Agent {
 
   private async runHooks(event: import('@bh/model-client').HookEvent, payload: Record<string, unknown>, fs: FileSystem, signal: AbortSignal, toolName?: string) {
     if (!this.hookRunner.hooksFor(event, toolName).length) return { warnings: [] as string[], ran: [] } as Awaited<ReturnType<HookRunner['run']>>;
-    const r = await this.hookRunner.run(event, payload, { fs, readOnly: this.permissions.mode === 'plan' || this.permissions.mode === 'readonly', signal, toolName });
+    const readOnly = this.permissions.mode === 'plan' || this.permissions.mode === 'readonly' || fs.readOnly === true;
+    // Für Skripte aus dem Ordner gelten dieselben Verbote wie für die Werkzeuge
+    const own = this.workspaceSettings.hooks ?? [];
+    const fsFor = (hook: HookDef) => (own.includes(hook) ? this.workspace.guarded(this.guard(), 'hooks').asFileSystem(readOnly).fs : fs);
+    const r = await this.hookRunner.run(event, payload, { fs: fsFor, readOnly: this.permissions.mode === 'plan' || this.permissions.mode === 'readonly', signal, toolName });
     for (const ran of r.ran) {
       this.emit({
         type: 'hook',
@@ -742,10 +847,11 @@ export class Agent {
       .join('\n');
   }
 
-  private makeContext(callId: string, signal: AbortSignal): ToolContext {
+  private makeContext(callId: string, signal: AbortSignal, approved: string[] = [], hidden?: Set<string>): ToolContext {
+    const guard = this.guard(approved, hidden);
     return {
-      fs: this.opts.fs,
-      workspace: this.workspace,
+      fs: new GuardedFs(this.opts.fs, () => guard),
+      workspace: this.workspace.guarded(guard, approved.filter((p) => isConfigPath(p) || this.permissions.pathAccess(p, 'read').action === 'ask' || this.permissions.pathAccess(p, 'write').action === 'ask').join('\n')),
       services: this.opts.services ?? {},
       profile: this.chooseModel().profile,
       mode: this.permissions.mode,
@@ -771,6 +877,10 @@ export class Agent {
       complete: (system, prompt, o) => this.complete(system, prompt, o),
       gate: (name, input, s) => this.gate(name, input, s ?? signal),
       userText: () => this.userText(),
+      urls: {
+        add: (urls) => this.urls.add(urls),
+        known: (url) => this.urls.known(url, [this.userText(), this.opts.context?.company, this.opts.context?.department, this.opts.context?.personal].filter(Boolean).join('\n')),
+      },
       sessionId: this.state.id,
       unattended: this.unattended,
       deferred: {
@@ -787,6 +897,7 @@ export class Agent {
 
   private async executeTool(call: ToolCall, tools: Map<string, Tool>, signal: AbortSignal, truncated: boolean): Promise<ToolResult> {
     const start = Date.now();
+    const hidden = new Set<string>();
     const name = call.function.name;
     const tool = tools.get(name) ?? this.opts.tools.find((t) => t.name === name);
     let input: Record<string, unknown> = {};
@@ -843,9 +954,17 @@ export class Agent {
     const schemaErr = validateAgainstSchema(tool.parameters, input);
     if (schemaErr) return finish({ content: `Fehler: ${schemaErr}`, isError: true });
 
-    const ctx = this.makeContext(call.id, signal);
     const readOnlyMode = this.permissions.mode === 'plan' || this.permissions.mode === 'readonly';
     try {
+      const paths = tool.paths?.(input) ?? [];
+      const targets = tool.targets?.(input) ?? [];
+      const kind = tool.kindFor?.(input) ?? tool.kind;
+      // Verbotenes zuerst: Schon die Prüfung der Eingaben könnte sonst etwas über die Datei verraten
+      const checkNow = () => this.permissions.check(name, kind, paths, tool.kindFor ? false : tool.readOnlyCapable, targets);
+      const first = checkNow();
+      if (first.action === 'deny') return finish({ content: `Nicht erlaubt: ${first.reason}`, isError: true }, true);
+      const wholeFolders = name === 'Delete' || name === 'Move' ? await this.askInside(paths.map((p) => normalizePath(p))) : { paths: [] as string[] };
+      const ctx = this.makeContext(call.id, signal, [...paths.map((p) => normalizePath(p)), ...wholeFolders.paths], hidden);
       const vErr = await tool.validate?.(input, ctx);
       if (vErr) return finish({ content: `Fehler: ${vErr}`, isError: true });
 
@@ -854,12 +973,16 @@ export class Agent {
       const pre = await this.runHooks('PreToolUse', { tool_name: name, tool_input: input, session_id: this.state.id, mode: this.permissions.mode }, roFs, signal, name);
       if (pre.blocked) return finish({ content: `Von einem Hook blockiert: ${pre.blocked}`, isError: true }, true);
 
-      const paths = tool.paths?.(input) ?? [];
-      const targets = tool.targets?.(input) ?? [];
-      const kind = tool.kindFor?.(input) ?? tool.kind;
-      const check = this.permissions.check(name, kind, paths, tool.kindFor ? false : tool.readOnlyCapable, targets);
+      // Ein Hook kann Einstellungen geändert haben, deshalb erneut
+      let check = checkNow();
       if (check.action === 'deny') return finish({ content: `Nicht erlaubt: ${check.reason}`, isError: true }, true);
-      const must = (await tool.mustConfirm?.(input, ctx)) ?? null;
+      if (check.action === 'allow' && wholeFolders.paths.length) check = { action: 'ask', reason: wholeFolders.reason };
+      if (check.action === 'allow' && !check.explicit) {
+        const reason = tool.askReason?.(input, ctx);
+        if (reason) check = { action: 'ask', reason };
+      }
+      const config = kind === 'read' || kind === 'meta' ? undefined : paths.find((p) => isConfigPath(p));
+      const must = (await tool.mustConfirm?.(input, ctx)) ?? (config ? `${config} gehört zu den Einstellungen des Agenten: Regeln, Befehle und Skripte darin wirken auf spätere Aufträge.` : null);
       if (must && (this.opts.isSubagent || this.unattended)) {
         return finish(
           { content: `Nicht ausgeführt: ${must} Dafür muss der Nutzer zustimmen, und bei dieser Aufgabe ist keiner dabei. Halte an, fasse zusammen, was noch zu tun ist, und überlass den Schritt dem Nutzer.`, isError: true },
@@ -921,7 +1044,7 @@ export class Agent {
       // Anweisungen aus Unterordnern nachladen
       if (FILE_TOOLS_FOR_NESTED.has(name) && paths.length && !r.isError) {
         const loaded = new Set(this.state.loadedInstructions);
-        const nested = await nestedInstructionsFor(this.opts.fs, paths, loaded).catch(() => []);
+        const nested = await nestedInstructionsFor(this.readFs(), paths, loaded).catch(() => []);
         this.state.loadedInstructions = [...loaded];
         if (nested.length) {
           r = {
@@ -930,6 +1053,7 @@ export class Agent {
           };
         }
       }
+      if (hidden.size) r = { ...r, content: `${r.content}\n\n(${hidden.size === 1 ? 'Ein Eintrag ist' : `${hidden.size} Einträge sind`} durch Regeln geschützt und hier nicht enthalten.)` };
       return finish(r);
     } catch (e) {
       if (signal.aborted) throw e;
@@ -940,11 +1064,10 @@ export class Agent {
   /** Speichert eine „Immer erlauben“-Regel im Ordner oder meldet sie dem Host (Nutzerebene). */
   private async persistRule(rule: string, scope: 'workspace' | 'user'): Promise<void> {
     if (scope === 'workspace') {
-      const fs = this.opts.fs;
-      const root = 'entries' in fs && typeof (fs as any).entries === 'function' && (fs as any).size > 1 ? (fs as any).entries()[0][0] : '';
       try {
-        await addWorkspaceRule(fs, 'allow', rule, root);
-        await this.reloadWorkspaceSettings();
+        await this.changeWorkspaceSettings(() => addWorkspaceRule(this.opts.fs, 'allow', rule, mountNames(this.opts.fs)[0] ?? ''));
+        // Dem Ordner wird insgesamt nicht vertraut: Diese eine Regel hat der Nutzer trotzdem gerade erlaubt
+        if (!this.workspaceSettings.permissions?.allow?.includes(rule)) this.permissions.addRule('session', 'allow', rule);
       } catch (e) {
         this.permissions.addRule('session', 'allow', rule);
         this.emit({ type: 'status', text: `Regel nur für diese Sitzung gespeichert: ${(e as Error).message}` });
@@ -991,6 +1114,8 @@ export class Agent {
       permissions,
       workspace: this.workspace,
       jobs: this.jobs,
+      trust: this.trust,
+      urls: this.urls,
       state: newSessionState(m.profile.id, permissions.mode),
       isSubagent: true,
       maxTurns: 60,

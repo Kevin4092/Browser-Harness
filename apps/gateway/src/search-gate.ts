@@ -9,6 +9,10 @@ import { HttpError } from './netguard.js';
 const INTERACTIVE_INTERVAL_MS = 250;
 /** Länger wartet keine Hintergrundsuche; dann ist der Dienst ausgelastet */
 const MAX_WAIT_MS = 90_000;
+/** Interaktiv wartet niemand lange, und ein Nutzer belegt nicht die ganze Schlange */
+const MAX_INTERACTIVE_WAIT_MS = 15_000;
+const MAX_INTERACTIVE_PER_USER = 5;
+const BUSY = 'Gerade laufen sehr viele Websuchen. Bitte gleich erneut versuchen.';
 const MAX_ENTRIES = 200;
 
 export interface SearchGateOptions {
@@ -24,6 +28,7 @@ export class SearchGate<T> {
   private running = new Map<string, Promise<T>>();
   private nextBackground = 0;
   private nextInteractive = 0;
+  private pending = new Map<string, number>();
 
   constructor(private opts: SearchGateOptions) {}
 
@@ -37,10 +42,11 @@ export class SearchGate<T> {
     let at: number;
     if (background) {
       at = Math.max(now, this.nextBackground);
-      if (at - now > MAX_WAIT_MS) throw new HttpError(429, 'Gerade laufen sehr viele Websuchen. Bitte gleich erneut versuchen.');
+      if (at - now > MAX_WAIT_MS) throw new HttpError(429, BUSY);
       this.nextBackground = at + interval;
     } else {
       at = Math.max(now, this.nextInteractive);
+      if (at - now > MAX_INTERACTIVE_WAIT_MS) throw new HttpError(429, BUSY);
       this.nextInteractive = at + Math.min(interval, INTERACTIVE_INTERVAL_MS);
       this.nextBackground = Math.max(this.nextBackground, at + interval);
     }
@@ -48,12 +54,26 @@ export class SearchGate<T> {
   }
 
   /** load läuft höchstens einmal je Schlüssel gleichzeitig; cache: false hält das Ergebnis nicht fest */
-  async run(key: string, background: boolean, signal: AbortSignal | undefined, load: () => Promise<{ value: T; cache: boolean }>): Promise<T> {
+  async run(key: string, background: boolean, signal: AbortSignal | undefined, load: () => Promise<{ value: T; cache: boolean }>, userId?: string): Promise<T> {
     const hit = this.cache.get(key);
     if (hit && this.now() - hit.at < this.opts.cacheMs) return hit.value;
     if (hit) this.cache.delete(key);
     const same = this.running.get(key);
     if (same) return same;
+    if (background || userId === undefined) return this.fetch(key, background, signal, load);
+    const n = this.pending.get(userId) ?? 0;
+    if (n >= MAX_INTERACTIVE_PER_USER) throw new HttpError(429, 'Du hast schon mehrere Websuchen laufen. Bitte warte kurz.');
+    this.pending.set(userId, n + 1);
+    try {
+      return await this.fetch(key, background, signal, load);
+    } finally {
+      const left = this.pending.get(userId)! - 1;
+      if (left) this.pending.set(userId, left);
+      else this.pending.delete(userId);
+    }
+  }
+
+  private async fetch(key: string, background: boolean, signal: AbortSignal | undefined, load: () => Promise<{ value: T; cache: boolean }>): Promise<T> {
     await this.slot(background, signal);
     const again = this.running.get(key);
     if (again) return again;

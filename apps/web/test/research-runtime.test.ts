@@ -14,7 +14,7 @@ const config: GatewayConfig = {
   policies: [],
   skills: [],
   mcpServers: [],
-  features: { webSearch: true, webFetch: true, ocr: false, embeddings: false, convert: false, mcp: false, knowledge: false },
+  features: { webSearch: true, webFetch: true, ocr: false, embeddings: false, mcp: false, knowledge: false },
   research: { parallel: 1 },
 };
 

@@ -19,6 +19,7 @@ import {
   type PlanApproval,
   type ResearchPlanDecision,
   type ResearchPlanRequest,
+  type WorkspaceTrustRequest,
   type Question,
   skillInvocationPrompt,
 } from '@bh/agent-core';
@@ -31,7 +32,7 @@ import { type BrowserViewState, EMPTY_BROWSER, ServerBrowserView } from './serve
 import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
-import { DB, openKV } from '../agent/stores/kv';
+import { DB, lazyKV, openKV, type UserStorage, userStorage } from '../agent/stores/kv';
 import { isMissed, nextRunAfter, ScheduleStore, type ScheduledTask, newScheduleId } from '../agent/stores/schedules';
 import { DEFAULT_SETTINGS, type Settings, SettingsStore } from '../agent/stores/settings';
 import { buildConversation, IDLE, type LiveState, type Notice, reduceAgentEvent, sessionFromSnapshot, type SessionView, textOf } from './conversation';
@@ -53,6 +54,7 @@ export type PendingRequest =
   | { id: string; type: 'permission'; req: PermissionRequest; resolve(d: PermissionDecision): void }
   | { id: string; type: 'ask'; questions: Question[]; resolve(a: string[][]): void }
   | { id: string; type: 'plan'; plan: string; resolve(a: PlanApproval): void }
+  | { id: string; type: 'trust'; req: WorkspaceTrustRequest; resolve(yes: boolean): void }
   | { id: string; type: 'research'; req: ResearchPlanRequest; resolve(d: ResearchPlanDecision): void };
 
 export type Dialog =
@@ -190,9 +192,13 @@ export class AppController {
   readonly gateway = new GatewayClient();
   private peer: RpcPeer<HostApi, WorkerApi, never, WorkerEvent> | null = null;
   private worker: Worker | null = null;
-  private folderStore = new RecentFolderStore(openKV(DB.folders));
-  private settingsStore = new SettingsStore(openKV(DB.settings), this.gateway);
-  private scheduleStore = new ScheduleStore(openKV(DB.schedules));
+  /** Lokale Datenbanken gibt es je Nutzer; geöffnet wird erst, wenn er feststeht (boot) */
+  private openStorage!: (s: UserStorage) => void;
+  private storage = new Promise<UserStorage>((resolve) => (this.openStorage = resolve));
+  private userKV = (db: string) => lazyKV(this.storage.then((s) => openKV(s.db(db))));
+  private folderStore = new RecentFolderStore(this.userKV(DB.folders));
+  private settingsStore = new SettingsStore(this.userKV(DB.settings), this.gateway);
+  private scheduleStore = new ScheduleStore(this.userKV(DB.schedules));
   /** Warteschlange fälliger Aufgaben (id, nachgeholt?, von Hand gestartet?) */
   private scheduleQueue: { id: string; manual?: boolean }[] = [];
   private scheduleStarting = false;
@@ -305,6 +311,12 @@ export class AppController {
       this.set({ phase: 'error', bootMessage: `Die Einstellungen des Servers konnten nicht geladen werden: ${(e as Error).message}` });
       return;
     }
+    try {
+      this.openStorage(await userStorage(config.user.id));
+    } catch (e) {
+      this.set({ phase: 'error', bootMessage: `Der lokale Speicher konnte nicht geöffnet werden: ${(e as Error).message}` });
+      return;
+    }
     const { settings, remoteOk } = await this.settingsStore.load();
     this.set({ user, config, settings, settingsRemoteOk: remoteOk, side: { open: settings.sidePanelOpen, tab: 'todos' }, assistants: config.assistants ?? [] });
     this.applyTheme();
@@ -350,6 +362,7 @@ export class AppController {
       askUser: (a, ctx) => this.enqueue<string[][]>((resolve, id) => ({ id, type: 'ask', questions: a.questions, resolve }), ctx.signal),
       approvePlan: (a, ctx) => this.enqueue<PlanApproval>((resolve, id) => ({ id, type: 'plan', plan: a.plan, resolve }), ctx.signal),
       approveResearch: (req, ctx) => this.enqueue<ResearchPlanDecision>((resolve, id) => ({ id, type: 'research', req, resolve }), ctx.signal),
+      trustWorkspace: (req, ctx) => this.enqueue<boolean>((resolve, id) => ({ id, type: 'trust', req, resolve }), ctx.signal),
       officeFlush: (a) => this.officeEditors.flush(a.close),
       officeRun: (a) => this.officeEditors.run(a.path, a.code, a.open && this.state.settings.liveView),
     });
@@ -412,6 +425,7 @@ export class AppController {
       personalAgents: s.personalAgents,
       personalStyles: s.personalStyles,
       userRules: s.userRules,
+      trustedFolders: s.trustedFolders,
       assistants: this.state.assistants,
       knowledgeBases: this.state.knowledge.bases.map(({ id, name, description, myRole }) => ({ id, name, description, myRole })),
     };
@@ -444,6 +458,7 @@ export class AppController {
           }
           this.toast(`Regel gespeichert: ${ev.rule} – ${ev.scope === 'user' ? 'gilt für dich überall' : 'gilt in diesem Ordner'}.`);
         }
+        if (ev.type === 'workspace_trusted') void this.updateSettings({ trustedFolders: [...new Set([...this.state.settings.trustedFolders, ev.fingerprint])].slice(-200) }, false);
         if (ev.type === 'tools_activated') this.notice(`Werkzeuge geladen: ${ev.names.join(', ')}`, 'hook');
         if (ev.type === 'done') {
           if (ev.reason === 'aborted') this.notice('Abgebrochen.', 'info');
@@ -762,11 +777,26 @@ export class AppController {
   }
 
   async downloadFile(path: string): Promise<void> {
-    const buf = await this.call('readFile', { path });
+    this.offerDownload(await this.call('readFile', { path }), path.split('/').pop() ?? 'datei');
+  }
+
+  /** Office-Datei als PDF herunterladen */
+  async downloadPdf(path: string): Promise<void> {
+    this.toast('Das PDF wird erstellt …');
+    try {
+      // Was im Editor noch nicht gespeichert ist, gehört mit ins PDF
+      await this.officeEditors.flush(false);
+      this.offerDownload(await this.call('exportPdf', { path }), (path.split('/').pop() ?? 'datei').replace(/\.[^.]+$/, '.pdf'));
+    } catch (e) {
+      this.toast(`Das PDF konnte nicht erstellt werden: ${(e as Error).message}`);
+    }
+  }
+
+  private offerDownload(buf: ArrayBuffer, name: string): void {
     const url = URL.createObjectURL(new Blob([buf]));
     const a = document.createElement('a');
     a.href = url;
-    a.download = path.split('/').pop() ?? 'datei';
+    a.download = name;
     document.body.append(a);
     a.click();
     a.remove();

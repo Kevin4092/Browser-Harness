@@ -38,6 +38,7 @@ export function permissionHeading(req: PermissionRequest): { node: ReactNode; da
       if (req.toolName === 'MailMerge') return { node: <>Darf ich diese Dokumente aus {b(req.title)} erstellen?</>, danger };
       if (req.toolName === 'Batch') return { node: <>Darf ich diese Dateien nacheinander bearbeiten?</>, danger };
       if (req.toolName === 'PdfOcr') return { node: <>Darf ich diese Scans durchsuchbar machen?</>, danger };
+      if (req.toolName === 'PdfExport') return { node: <>Darf ich {b(req.title)} als PDF speichern?</>, danger };
       if (req.toolName === 'Unpack') return { node: <>Darf ich {b(req.title)} entpacken?</>, danger };
       if (req.toolName === 'Copy') return { node: <>Darf ich {b(req.title)} kopieren?</>, danger };
       return { node: <>Darf ich „{req.toolLabel}“ ausführen{req.title ? <>: {b(req.title)}</> : null}?</>, danger };
@@ -96,11 +97,63 @@ export function PromptPanel({ request, queued }: { request: PendingRequest; queu
       {request.type === 'permission' && <PermissionPrompt key={request.id} request={request} />}
       {request.type === 'ask' && <AskPrompt key={request.id} request={request} />}
       {request.type === 'plan' && <PlanPrompt key={request.id} request={request} />}
+      {request.type === 'trust' && <TrustPrompt key={request.id} request={request} />}
       {request.type === 'research' && <ResearchPrompt key={request.id} request={request} />}
       {queued > 0 && <p className="prompt-queued">Danach {queued === 1 ? 'wartet noch eine weitere Rückfrage' : `warten noch ${queued} weitere Rückfragen`}.</p>}
     </section>
   );
 }
+
+/** Ein Ordner bringt eigene Erlaubnisse oder Skripte mit: erst zeigen, dann gelten lassen */
+function TrustPrompt({ request }: { request: Extract<PendingRequest, { type: 'trust' }> }) {
+  const { folder, allow, hooks, commands } = request.req;
+  return (
+    <div className="prompt-inner">
+      <h2 className="prompt-title">Vertraust du dem Ordner „{folder}“?</h2>
+      <p className="prompt-reason">
+        Darin liegen Einstellungen, die Rückfragen abschalten oder von selbst Skripte starten. Sag nur ja, wenn du weißt, woher sie kommen. Bei Nein arbeite ich ganz normal weiter, nur ohne sie.
+      </p>
+      <div className="prompt-preview">
+        {allow.length > 0 && (
+          <>
+            <p className="prompt-text">Ohne Rückfrage erlaubt:</p>
+            <pre>{allow.join('\n')}</pre>
+          </>
+        )}
+        {hooks.map((h, i) => (
+          <div key={i}>
+            <p className="prompt-text">
+              Läuft von selbst ({HOOK_LABELS[h.event] ?? h.event}, {h.language === 'python' ? 'Python' : 'Shell'}):
+            </p>
+            <pre>{h.script}</pre>
+          </div>
+        ))}
+        {commands.length > 0 && (
+          <>
+            <p className="prompt-text">Befehle, die Werkzeuge ohne Rückfrage benutzen:</p>
+            <pre>{commands.map((c) => `/${c.name}: ${c.allowedTools.join(', ')}`).join('\n')}</pre>
+          </>
+        )}
+      </div>
+      <div className="prompt-actions">
+        <button type="button" className="btn btn-primary" onClick={() => request.resolve(false)}>
+          Nein, ohne sie arbeiten
+        </button>
+        <button type="button" className="btn" onClick={() => request.resolve(true)}>
+          Ja, ich vertraue dem Ordner
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const HOOK_LABELS: Record<string, string> = {
+  SessionStart: 'beim Start einer Sitzung',
+  UserPromptSubmit: 'bei jeder Nachricht von dir',
+  PreToolUse: 'vor jedem Werkzeug',
+  PostToolUse: 'nach jedem Werkzeug',
+  Stop: 'am Ende jeder Antwort',
+};
 
 function PermissionPrompt({ request }: { request: Extract<PendingRequest, { type: 'permission' }> }) {
   const req = request.req;

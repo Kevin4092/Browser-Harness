@@ -1,6 +1,6 @@
 /** Stand einer Recherche in .harness/recherche: nach jedem Schritt gesichert, damit nichts doppelt gelesen wird. */
 import type { ToolContext } from '@bh/agent-core';
-import { joinPath, MountFs } from '@bh/fs';
+import { hasFolder as anyFolder, joinPath, mountNames } from '@bh/fs';
 import { depthOf, SOURCE_KINDS } from './types.js';
 import type { ResearchState } from './types.js';
 
@@ -8,12 +8,12 @@ import type { ResearchState } from './types.js';
 const memory = new WeakMap<object, Map<string, string>>();
 
 export function hasFolder(ctx: ToolContext): boolean {
-  return !(ctx.fs instanceof MountFs) || ctx.fs.size > 0;
+  return anyFolder(ctx.fs);
 }
 
 /** Bei mehreren Ordnern liegt alles im ersten */
 export function rootPrefix(ctx: ToolContext): string {
-  return ctx.fs instanceof MountFs && ctx.fs.size > 1 ? ctx.fs.entries()[0]![0] : '';
+  return mountNames(ctx.fs)[0] ?? '';
 }
 
 const dirOf = (ctx: ToolContext) => joinPath(rootPrefix(ctx), '.harness/recherche');

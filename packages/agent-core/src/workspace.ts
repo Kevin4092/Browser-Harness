@@ -1,4 +1,4 @@
-import { basename, dirname, type FileStat, type FileSystem, FsError, InterceptFs, joinPath, MountFs, normalizePath, ReadOnlyFs, splitPath } from '@bh/fs';
+import { basename, dirname, type FileStat, type FileSystem, FsError, type FsGuard, type FsOp, GuardedFs, InterceptFs, joinPath, MountFs, normalizePath, ReadOnlyFs, splitPath } from '@bh/fs';
 
 export type CheckpointEntry =
   | { id: string; turn: number; time: number; kind: 'content'; path: string; existed: boolean; backedUp: boolean }
@@ -58,6 +58,8 @@ export class Workspace {
   private readOnlyView?: FileSystem;
   private interceptView?: FileSystem;
   private currentChanges: { path: string; change: 'created' | 'modified' | 'deleted' }[] = [];
+  private guard?: FsGuard;
+  private views = new Map<string, Workspace>();
 
   constructor(
     public readonly fs: FileSystem,
@@ -66,6 +68,43 @@ export class Workspace {
   ) {
     this.trashDir = opts.trashDir ?? '.papierkorb';
     this.maxBackupBytes = opts.maxBackupBytes ?? 100 * 1024 * 1024;
+  }
+
+  /**
+   * Sicht mit Richtlinien und Regeln für die Werkzeuge; Sicherungen und Lesestatus bleiben gemeinsam.
+   * Gleicher `key` = dieselbe Sicht, damit die Python-Sandbox nicht jedes Mal alles neu spiegelt.
+   */
+  guarded(guard: FsGuard, key = ''): Workspace {
+    const known = this.views.get(key);
+    if (known) {
+      known.guard = guard;
+      return known;
+    }
+    if (this.views.size > 20) this.views.clear();
+    const view = Object.create(this) as Workspace;
+    view.readOnlyView = view.interceptView = undefined;
+    view.currentChanges = [];
+    view.guard = guard;
+    this.views.set(key, view);
+    return view;
+  }
+
+  private allow(path: string, op: FsOp): void {
+    const reason = this.guard?.denied(normalizePath(path), op);
+    if (reason) throw new FsError('EACCES', reason);
+  }
+
+  /** Verschieben und Löschen betrifft alles darunter; danach griffe der Schutz am alten Ort nicht mehr */
+  private async allowTree(path: string): Promise<void> {
+    if (!this.guard) return;
+    for (const op of ['read', 'destructive'] as const) this.allow(path, op);
+    if ((await this.fs.stat(path))?.kind !== 'directory') return;
+    for await (const e of this.fs.walk(path, { includeDirectories: true, ignoreNames: [] })) {
+      for (const op of ['read', 'destructive'] as const) {
+        const reason = this.guard.denied(e.path, op);
+        if (reason) throw new FsError('EACCES', `${path} enthält geschützte Dateien. ${reason}`);
+      }
+    }
   }
 
   setTurn(turn: number): void {
@@ -117,6 +156,7 @@ export class Workspace {
   /** @param known false, wenn das Modell den Inhalt nicht kennt (Kopie, entpackte Datei): vor dem Ändern ist dann Read nötig */
   async write(path: string, data: Uint8Array | string, known = true): Promise<void> {
     const p = normalizePath(path);
+    this.allow(p, 'write');
     await this.backup(p);
     await this.fs.writeFile(p, data);
     const st = await this.fs.stat(p);
@@ -133,6 +173,7 @@ export class Workspace {
   }
 
   async mkdir(path: string): Promise<void> {
+    this.allow(path, 'write');
     await this.fs.mkdir(path);
     this.opts.onChange?.([normalizePath(path)]);
   }
@@ -140,6 +181,12 @@ export class Workspace {
   async move(from: string, to: string): Promise<void> {
     const f = normalizePath(from);
     const t = normalizePath(to);
+    this.allow(t, 'write');
+    await this.allowTree(f);
+    await this.moveUnchecked(f, t);
+  }
+
+  private async moveUnchecked(f: string, t: string): Promise<void> {
     await this.fs.move(f, t);
     await this.store.put({ id: newId(), turn: this.turn, time: Date.now(), kind: 'move', from: f, to: t }, null);
     // Nach einem Verschieben muss ein erneutes Schreiben wieder gesichert werden
@@ -171,11 +218,12 @@ export class Workspace {
       if (!(await this.fs.stat(p))) throw new FsError('ENOENT', `Nicht gefunden: ${p}`);
       const root = this.trashRoot(p);
       if (p === root || p.startsWith(root + '/')) throw new FsError('EINVAL', 'Dateien im Papierkorb können nur vom Nutzer endgültig gelöscht werden.');
+      await this.allowTree(p);
       const rel = this.fs instanceof MountFs && this.fs.size > 1 ? splitPath(p).slice(1).join('/') : p;
       let target = joinPath(root, stamp, rel);
       let i = 2;
       while (await this.fs.stat(target)) target = joinPath(root, stamp, `${dirname(rel)}/${i++}_${basename(rel)}`);
-      await this.move(p, target);
+      await this.moveUnchecked(p, target);
       out.push({ from: p, to: target });
     }
     return out;
@@ -189,8 +237,9 @@ export class Workspace {
     // Dieselbe Hülle wiederverwenden: die Python-Sandbox spiegelt pro Dateisystem-Objekt inkrementell.
     const changes: { path: string; change: 'created' | 'modified' | 'deleted' }[] = [];
     this.currentChanges = changes;
-    if (readOnly) return { fs: (this.readOnlyView ??= new ReadOnlyFs(this.fs)), changes };
-    this.interceptView ??= new InterceptFs(this.fs, {
+    const base = () => (this.guard ? new GuardedFs(this.fs, () => this.guard!) : this.fs);
+    if (readOnly) return { fs: (this.readOnlyView ??= new ReadOnlyFs(base())), changes };
+    this.interceptView ??= new InterceptFs(base(), {
       writeFile: async (path, data) => {
         const existed = !!(await this.fs.stat(path));
         await this.write(path, data);

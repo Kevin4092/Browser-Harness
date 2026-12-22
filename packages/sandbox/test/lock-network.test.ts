@@ -20,4 +20,18 @@ describe('Python ohne Netz', () => {
     expect(Object.getPrototypeOf(scope).XMLHttpRequest).toBeUndefined();
     expect(seen).toEqual(['http://app/pyodide/a.wasm']);
   });
+
+  it('sperrt die Speicher des Browsers, auch über Prototypen', () => {
+    const idb = Object.create({ get indexedDB() { return 'alles'; }, get caches() { return 'alles'; } });
+    const nav = Object.create({ get storage() { return 'opfs'; }, get serviceWorker() { return 'sw'; } });
+    const scope = Object.assign(Object.create(idb), { navigator: nav, BroadcastChannel: class {} });
+    lockNetwork(scope, 'http://app/pyodide/');
+    for (const n of ['indexedDB', 'caches', 'BroadcastChannel']) {
+      expect(scope[n], n).toBeUndefined();
+      for (let o = Object.getPrototypeOf(scope); o; o = Object.getPrototypeOf(o)) expect(Object.getOwnPropertyDescriptor(o, n)?.get, n).toBeUndefined();
+    }
+    expect(nav.storage).toBeUndefined();
+    expect(Object.getPrototypeOf(nav).storage).toBeUndefined();
+    expect(nav.serviceWorker).toBeUndefined();
+  });
 });

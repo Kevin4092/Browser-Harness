@@ -63,7 +63,13 @@ export class Cdp {
       }, timeoutMs);
       timer.unref?.();
       this.pending.set(id, { resolve, reject, timer, sessionId });
-      this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      try {
+        this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      } catch {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new CdpError('Die Verbindung zum Browser ist getrennt.'));
+      }
     });
   }
 
@@ -97,7 +103,7 @@ export class Cdp {
       if (m.error) p.reject(new CdpError(String(m.error.message ?? 'Fehler im Browser')));
       else p.resolve(m.result);
     } else if (m.method) {
-      for (const l of this.listeners) l(m.method, m.params ?? {}, m.sessionId);
+      for (const l of this.listeners) this.safely(() => l(m.method, m.params ?? {}, m.sessionId));
     }
   }
 
@@ -109,6 +115,15 @@ export class Cdp {
       p.reject(new CdpError('Die Verbindung zum Browser ist getrennt.'));
     }
     this.pending.clear();
-    for (const l of this.closeListeners) l();
+    for (const l of this.closeListeners) this.safely(l);
+  }
+
+  /** Ein Fehler beim Verarbeiten eines Ereignisses würde sonst das ganze Gateway beenden */
+  private safely(fn: () => void): void {
+    try {
+      fn();
+    } catch (e) {
+      console.error('Browser auf dem Server:', (e as Error).name);
+    }
   }
 }

@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { AssistantDef, GatewayUser } from '@bh/model-client';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
+import { hasCompanyAccess } from './auth.js';
 import { activeExtensions, loadExtensions } from './extensions.js';
 import { readableBases } from './knowledge.js';
 
@@ -35,7 +36,7 @@ function toDef(r: Row, u: GatewayUser): AssistantDef {
 export function listAssistants(ctx: Ctx, u: GatewayUser): AssistantDef[] {
   const out: AssistantDef[] = [];
   const bases = readableBases(ctx.db, u);
-  for (const x of activeExtensions(loadExtensions(ctx.config.extensionsDir), u.department)) {
+  for (const x of activeExtensions(loadExtensions(ctx.config.extensionsDir), u.department, hasCompanyAccess(u))) {
     for (const a of x.assistants) {
       const kb = a.knowledge.map((ref) => bases.find((b) => b.id === ref || b.name === ref)?.id).filter((id): id is string => !!id);
       out.push({
@@ -55,7 +56,7 @@ export function listAssistants(ctx: Ctx, u: GatewayUser): AssistantDef[] {
   }
   const all = ctx.db.prepare('SELECT * FROM assistants ORDER BY updated DESC').all() as unknown as Row[];
   for (const r of all) {
-    const visible = r.owner_id === u.id || r.visibility === 'company' || (r.visibility === 'department' && !!r.department && r.department === u.department);
+    const visible = r.owner_id === u.id || (r.visibility === 'company' && hasCompanyAccess(u)) || (r.visibility === 'department' && !!r.department && r.department === u.department);
     if (visible) out.push(toDef(r, u));
   }
   return out;
@@ -80,7 +81,7 @@ function clean(b: any, u: GatewayUser): { data: Record<string, unknown>; visibil
   if (b.outputStyle !== undefined && (typeof b.outputStyle !== 'string' || b.outputStyle.length > 64)) return '"outputStyle" ist zu lang.';
   const visibility = b.visibility ?? 'private';
   if (!['private', 'department', 'company'].includes(visibility)) return '"visibility" muss private, department oder company sein.';
-  if (visibility === 'company' && !isAdmin(u)) return 'Firmenassistenten dürfen nur Administratoren anlegen.';
+  if (visibility === 'company' && (!isAdmin(u) || !hasCompanyAccess(u))) return 'Firmenassistenten dürfen nur Administratoren anlegen.';
   if (visibility === 'department' && !u.department) return 'Für einen Abteilungsassistenten braucht dein Konto eine Abteilung.';
   return {
     visibility,

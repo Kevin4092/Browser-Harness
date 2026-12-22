@@ -171,9 +171,9 @@ export function loadExtensions(dir: string): Extension[] {
   return out;
 }
 
-/** Erweiterungen, die für die Abteilung gelten (ohne Abteilungsliste = für alle). */
-export function activeExtensions(all: Extension[], department: string | undefined): Extension[] {
-  return all.filter((x) => !x.departments.length || (!!department && x.departments.includes(department)));
+/** Erweiterungen, die für die Abteilung gelten (ohne Abteilungsliste = für alle mit Firmenzugriff). */
+export function activeExtensions(all: Extension[], department: string | undefined, companyAccess = true): Extension[] {
+  return all.filter((x) => (x.departments.length ? !!department && x.departments.includes(department) : companyAccess));
 }
 
 /** Erstes Vorkommen gewinnt (alphabetische Reihenfolge der Erweiterungen). */

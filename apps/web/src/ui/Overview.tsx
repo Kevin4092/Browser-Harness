@@ -220,6 +220,11 @@ export function Rules() {
           <RuleList set={data.rules.user} onRemove={(k, r) => void edit('user', k, r, true)} />
           <h3 className="sub-title">In diesem Ordner {data.workspaceRulesFile ? <span className="quiet small">({data.workspaceRulesFile})</span> : null}</h3>
           {data.workspaceRulesFile ? <RuleList set={data.rules.workspace} onRemove={(k, r) => void edit('workspace', k, r, true)} /> : <p className="quiet small">Kein Ordner freigegeben.</p>}
+          {data.untrustedFolders.length > 0 && (
+            <p className="quiet small">
+              Erlaubnisse und Hooks aus {data.untrustedFolders.map((f) => `„${f}“`).join(', ')} gelten nicht, weil du dem Ordner nicht vertraust. Nach dem Neuladen der Seite frage ich erneut.
+            </p>
+          )}
           {(data.rules.session.allow?.length ?? 0) > 0 && (
             <>
               <h3 className="sub-title">Nur in dieser Sitzung</h3>

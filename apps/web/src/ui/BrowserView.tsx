@@ -135,13 +135,15 @@ export function BrowserView() {
     }
     const altGr = e.getModifierState('AltGraph');
     const mod = !altGr && (e.ctrlKey || e.metaKey);
-    const k = e.key.toLowerCase();
+    // Bei Tastaturen ohne lateinische Buchstaben (kyrillisch, griechisch) zählt der Tastencode
+    const k = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : String.fromCharCode(e.keyCode).toLowerCase();
+    const shiftOnly = e.shiftKey && !mod && !e.altKey;
     // Einfügen, Kopieren und Ausschneiden laufen über die Zwischenablage dieses Rechners
-    if (mod && (k === 'v' || k === 'c' || k === 'x') && !e.altKey) {
-      if (k !== 'v') {
-        e.preventDefault();
-        void copy(k === 'x');
-      }
+    if ((mod && !e.altKey && k === 'v') || (shiftOnly && e.key === 'Insert') || e.key === 'Paste') return;
+    const cut = (mod && !e.altKey && k === 'x') || (shiftOnly && e.key === 'Delete') || e.key === 'Cut';
+    if (cut || (mod && !e.altKey && (k === 'c' || e.key === 'Insert')) || e.key === 'Copy') {
+      e.preventDefault();
+      void copy(cut);
       return;
     }
     e.preventDefault();

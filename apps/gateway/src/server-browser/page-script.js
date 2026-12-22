@@ -473,11 +473,15 @@
     return el;
   }
 
+  const marks = new WeakMap();
+
   function focusInfo() {
     const el = deepActive();
     if (!el || el === document.body) return null;
-    if (el.localName === 'iframe') return { foreign: true };
-    return describe(el);
+    if (!marks.has(el)) marks.set(el, Math.random().toString(36).slice(2));
+    const focus = marks.get(el);
+    if (el.localName === 'iframe') return { foreign: true, focus };
+    return { ...describe(el), focus };
   }
 
   function focus(el) {
@@ -485,6 +489,14 @@
     view(el)?.focus();
     el.focus({ preventScroll: false });
     el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  }
+
+  /** Für Tasten: nur wenn genau dieses Element danach den Fokus hat, sonst träfe die Taste ein anderes */
+  function focusRef(ref) {
+    const el = resolve(ref);
+    if (!el) return 'stale';
+    focus(el);
+    return deepActive() === el ? 'ok' : 'nofocus';
   }
 
   /** Feld fokussieren und die Einfügestelle setzen; mode: replace | append | cursor */
@@ -496,6 +508,8 @@
     if (info.disabled || info.readOnly) return { error: 'disabled' };
     if (!info.editable) return { error: 'noteditable' };
     focus(el);
+    const active = deepActive();
+    if (active !== el && !(info.editable === 'rich' && active?.isContentEditable && active.contains(el))) return { error: 'focus' };
     if (info.editable === 'rich') {
       const doc = el.ownerDocument;
       const sel = doc.getSelection();
@@ -580,31 +594,43 @@
     };
   }
 
-  function select(ref, wanted) {
+  /** Eine Suche für Prüfung und Auswahl: Beschriftung, dann Wert, dann ein eindeutiger Teil der Beschriftung */
+  function findOption(el, wanted) {
+    const w = norm(wanted).toLowerCase();
+    const opts = [...el.options];
+    const label = (o) => norm(o.label).toLowerCase();
+    const partial = w ? opts.filter((o) => label(o).includes(w)) : [];
+    return opts.find((o) => label(o) === w) ?? opts.find((o) => o.value.toLowerCase() === w) ?? (partial.length === 1 ? partial[0] : null);
+  }
+
+  const optionInfo = (o) => ({ label: norm(o.label), value: o.value, index: o.index });
+  const optionNames = (el) => [...el.options].map((o) => norm(o.label)).slice(0, 60);
+
+  function option(ref, wanted) {
+    const el = resolve(ref);
+    if (!el || tagOf(el) !== 'select') return { found: null, options: [] };
+    const found = findOption(el, wanted);
+    return { found: found ? optionInfo(found) : null, options: optionNames(el) };
+  }
+
+  function select(ref, wanted, expected) {
     const el = resolve(ref);
     if (!el) return { error: 'stale' };
     if (tagOf(el) !== 'select') return { error: 'noselect' };
     if (el.disabled) return { error: 'disabled' };
-    const w = norm(wanted).toLowerCase();
-    const opts = [...el.options];
-    const found =
-      opts.find((o) => norm(o.label).toLowerCase() === w) ??
-      opts.find((o) => o.value.toLowerCase() === w) ??
-      (opts.filter((o) => norm(o.label).toLowerCase().includes(w)).length === 1 ? opts.find((o) => norm(o.label).toLowerCase().includes(w)) : null);
-    if (!found) return { error: 'nooption', options: opts.map((o) => norm(o.label)).slice(0, 60) };
+    const same = (o) => !!o && !!expected && JSON.stringify(optionInfo(o)) === JSON.stringify(expected);
+    let found = findOption(el, wanted);
+    if (!found) return { error: 'nooption', options: optionNames(el) };
+    if (!same(found)) return { error: 'changed' };
     focus(el);
-    if (el.multiple) found.selected = true;
-    else el.value = found.value;
+    // Ein Handler beim Fokussieren kann die Liste umbauen
+    found = findOption(el, wanted);
+    if (!same(found)) return { error: 'changed' };
+    // Über den Eintrag selbst, nicht über el.value: Werte können doppelt vorkommen
+    found.selected = true;
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return { value: norm(found.label) };
-  }
-
-  function optionLabel(ref, wanted) {
-    const el = resolve(ref);
-    if (!el || tagOf(el) !== 'select') return null;
-    const w = norm(wanted).toLowerCase();
-    return [...el.options].map((o) => norm(o.label)).find((l) => l.toLowerCase().includes(w)) ?? null;
   }
 
   /** Datums-, Zeit- und ähnliche Felder nehmen keine getippten Zeichen, sondern nur den Wert */
@@ -695,7 +721,7 @@
     const el = deepActive();
     if (el && (el.localName === 'input' || el.localName === 'textarea')) {
       if (secretKind(el)) return { text: '', html: '' };
-      return { text: el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0), html: '' };
+      return { text: el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0), html: '', editable: !el.readOnly && !el.disabled };
     }
     const doc = el?.ownerDocument ?? document;
     const sel = doc.getSelection();
@@ -703,8 +729,9 @@
     const box = doc.createElement('div');
     for (let i = 0; i < sel.rangeCount; i++) box.append(sel.getRangeAt(i).cloneContents());
     for (const x of box.querySelectorAll('script,style,input')) x.remove();
-    return { text: sel.toString(), html: box.innerHTML };
+    const anchor = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
+    return { text: sel.toString(), html: box.innerHTML, editable: !!anchor?.isContentEditable };
   }
 
-  globalThis.__bh = { sensitive, snapshot, locate, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef: (ref) => (resolve(ref) ? (focus(resolve(ref)), true) : false), focusInfo, prepare, paste, insertHtml, quiet, content, select, optionLabel, setValue, scroll, has, cursorAt, selection };
+  globalThis.__bh = { sensitive, snapshot, locate, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection };
 })();

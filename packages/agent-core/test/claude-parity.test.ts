@@ -5,7 +5,7 @@ import { createDefaultTools } from '@bh/tools';
 import { createShellService } from '@bh/sandbox';
 import {
   Agent, autoHost, type AgentEvent, type HostCallbacks, ExtensionRegistry, staticExtensionSource, workspaceExtensionSource,
-  expandCommand, parseRule, PermissionManager, exportMarkdown, forkState, parseQuickMemory, suggestRule, type Tool,
+  expandCommand, parseRule, PermissionManager, exportMarkdown, forkState, parseQuickMemory, suggestRule, type Tool, WorkspaceTrust,
 } from '../src/index.js';
 
 const profile = profileFor('testmodell');
@@ -16,7 +16,7 @@ describe('Berechtigungsregeln', () => {
   it('parst und prüft Regeln wie Claude Code', () => {
     const pm = new PermissionManager('ask');
     pm.setRules('workspace', { allow: ['Shell(ls *)', 'Write(Berichte/**)', 'WebFetch(domain:example.com)'], deny: ['Read(Personal/**)'] });
-    expect(pm.check('Shell', 'write', [], true, ['cmd:ls -la'])).toEqual({ action: 'allow' });
+    expect(pm.check('Shell', 'write', [], true, ['cmd:ls -la']).action).toBe('allow');
     expect(pm.check('Shell', 'write', [], true, ['cmd:rm -rf x']).action).toBe('ask');
     expect(pm.check('Write', 'write', ['Berichte/2026/q1.md']).action).toBe('allow');
     expect(pm.check('Write', 'write', ['Sonstiges/a.md']).action).toBe('ask');
@@ -32,7 +32,7 @@ describe('Berechtigungsregeln', () => {
     expect(pm.check('Write', 'write', ['Verträge/a.docx']).action).toBe('ask');
   });
   it('schlägt enge Regeln vor', () => {
-    expect(suggestRule('Shell', ['cmd:python3 auswertung.py --x'])).toBe('Shell(python3 *)');
+    expect(suggestRule('Shell', ['cmd:python3 auswertung.py --x'])).toBe('Shell(python3 auswertung.py *)');
     expect(suggestRule('Edit', ['Berichte/q1.md'])).toBe('Edit(Berichte/**)');
     expect(parseRule('mcp__crm__*')!.tool('mcp__crm__kunde')).toBe(true);
   });
@@ -41,6 +41,7 @@ describe('Berechtigungsregeln', () => {
 describe('Immer erlauben', () => {
   it('schreibt die Regel in .harness/einstellungen.json und fragt danach nicht mehr', async () => {
     let asked = 0;
+    const trust = new WorkspaceTrust();
     const host: HostCallbacks = { ...autoHost, async requestPermission(req) { asked++; return { decision: 'allow_always', rule: req.suggestedRule!, scope: 'workspace' }; } };
     const fs = new MemoryFs('P');
     const model = new ScriptedModel([
@@ -48,19 +49,22 @@ describe('Immer erlauben', () => {
       { tools: [{ name: 'Write', arguments: { path: 'Berichte/b.md', content: '2' } }] },
       'ok',
     ]);
-    const agent = new Agent({ model, profile, fs, tools: tools(), host });
+    const agent = new Agent({ model, profile, fs, tools: tools(), host, trust });
     agent.setMode('ask');
     await agent.send('schreib');
     expect(asked).toBe(1);
     expect(JSON.parse(await fs.readText('.harness/einstellungen.json'))).toEqual({ permissions: { allow: ['Write(Berichte/**)'] } });
     // neue Sitzung: Regel gilt weiter
-    const agent2 = new Agent({ model: new ScriptedModel([{ tools: [{ name: 'Write', arguments: { path: 'Berichte/c.md', content: '3' } }] }, 'ok']), profile, fs, tools: tools(), host });
+    const agent2 = new Agent({ model: new ScriptedModel([{ tools: [{ name: 'Write', arguments: { path: 'Berichte/c.md', content: '3' } }] }, 'ok']), profile, fs, tools: tools(), host, trust });
     agent2.setMode('ask');
     await agent2.send('noch eine');
     expect(asked).toBe(1);
     expect(await fs.readText('Berichte/c.md')).toBe('3');
   });
 });
+
+/** Host, bei dem der Nutzer dem Ordner vertraut */
+const trusting: HostCallbacks = { ...autoHost, trustWorkspace: async () => true };
 
 describe('Hooks', () => {
   it('PreToolUse blockiert, PostToolUse meldet, UserPromptSubmit ergänzt Kontext', async () => {
@@ -79,7 +83,7 @@ describe('Hooks', () => {
       'fertig',
     ]);
     const events: AgentEvent[] = [];
-    const agent = new Agent({ model, profile, fs, tools: tools(), host: autoHost, services: { shell: createShellService() }, onEvent: (e) => events.push(e) });
+    const agent = new Agent({ model, profile, fs, tools: tools(), host: trusting, services: { shell: createShellService() }, onEvent: (e) => events.push(e) });
     await agent.send('los');
     const r = toolResults(agent);
     expect(r[0]).toContain('Keine Geheimnisse schreiben');
@@ -94,7 +98,7 @@ describe('Hooks', () => {
       '.harness/einstellungen.json': JSON.stringify({ hooks: [{ event: 'UserPromptSubmit', language: 'shell', script: 'cat' }] }),
     });
     const model = new ScriptedModel(['ok', 'ok', 'ok']);
-    const agent = new Agent({ model, profile, fs, tools: tools(), host: autoHost, services: { shell: createShellService() } });
+    const agent = new Agent({ model, profile, fs, tools: tools(), host: trusting, services: { shell: createShellService() } });
     const lastUser = () => String(agent.state.messages.filter((m) => m.role === 'user').at(-1)!.content);
     const hookPart = () => lastUser().split('<hinweise>')[1] ?? '';
     // mit Anhang: Hook bekommt nur den getippten Text
@@ -114,7 +118,7 @@ describe('Hooks', () => {
       '.harness/einstellungen.json': JSON.stringify({ hooks: [{ event: 'Stop', language: 'shell', script: 'if ! ls fertig.txt >/dev/null 2>&1; then echo "fertig.txt fehlt noch" >&2; exit 2; fi' }] }),
     });
     const model = new ScriptedModel(['Erledigt.', { tools: [{ name: 'Write', arguments: { path: 'fertig.txt', content: 'ja' } }] }, 'Jetzt wirklich.']);
-    const agent = new Agent({ model, profile, fs, tools: tools(), host: autoHost, services: { shell: createShellService() } });
+    const agent = new Agent({ model, profile, fs, tools: tools(), host: trusting, services: { shell: createShellService() } });
     await agent.send('los');
     expect(await fs.readText('fertig.txt')).toBe('ja');
     expect(agent.state.messages.some((m) => m.role === 'user' && String(m.content).includes('fertig.txt fehlt noch'))).toBe(true);

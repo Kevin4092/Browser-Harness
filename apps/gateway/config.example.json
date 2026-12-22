@@ -76,8 +76,6 @@
     { "id": "wartung-1", "text": "Am Freitag ab 18 Uhr gibt es eine kurze Wartung.", "level": "info", "until": 1893456000000 }
   ],
 
-  "libreOfficePath": "soffice",
-
   "webFetch": {
     "allowlist": [],
     "blocklist": ["intern.firma.example"],

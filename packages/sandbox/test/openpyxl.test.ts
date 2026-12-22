@@ -7,7 +7,7 @@ const online = await fetch('https://pypi.org/simple/openpyxl/', { method: 'HEAD'
 
 describe.skipIf(!online)('openpyxl in der Sandbox', () => {
   it('schreibt und liest Excel über openpyxl und pandas.read_excel', async () => {
-    const py = createNodePythonService();
+    const py = createNodePythonService({ network: true });
     const fs = new MemoryFs('P');
     try {
       const r1 = await py.run("import openpyxl\nwb = openpyxl.Workbook()\nws = wb.active\nws.append(['Betrag'])\nfor v in (480, 299, 512.5):\n    ws.append([v])\nwb.save('t.xlsx')\nprint('ok')", { fs, timeoutMs: 120_000 });

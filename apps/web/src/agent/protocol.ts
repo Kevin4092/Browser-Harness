@@ -14,6 +14,7 @@ import type {
   Question,
   ResearchPlanDecision,
   ResearchPlanRequest,
+  WorkspaceTrustRequest,
   SessionState,
   ToolCallView,
   ToolResultView,
@@ -109,6 +110,8 @@ export interface RuntimeSettings {
   personalStyles: OutputStyleDef[];
   /** Persönliche Berechtigungsregeln */
   userRules: PermissionRuleSet;
+  /** Ordner-Einstellungen, denen der Nutzer vertraut */
+  trustedFolders?: string[];
   knowledgeBases: Pick<KnowledgeBase, 'id' | 'name' | 'description' | 'myRole'>[];
   /** Verfügbare Assistenten (Firma, Abteilung, eigene) */
   assistants: AssistantDef[];
@@ -135,6 +138,8 @@ export interface Overview {
   rules: { company: PermissionRuleSet; user: PermissionRuleSet; workspace: PermissionRuleSet; session: PermissionRuleSet };
   /** Ordner, in den Ordnerregeln geschrieben werden */
   workspaceRulesFile: string | null;
+  /** Ordner, deren Erlaubnisse und Hooks mangels Vertrauen nicht gelten */
+  untrustedFolders: string[];
   mcp: { name: string; description: string; tools: { name: string; description: string; deferred: boolean }[]; resources: { uri: string; name: string }[]; prompts: { name: string; description: string }[] }[];
   jobs: JobView[];
   activeTools: number;
@@ -247,6 +252,7 @@ export interface WorkerApi {
   preview(arg: { path: string }): Promise<PreviewData>;
   extractText(arg: { path: string }): Promise<{ text: string; kind: string }>;
   readFile(arg: { path: string }): Promise<ArrayBuffer>;
+  exportPdf(arg: { path: string }): Promise<ArrayBuffer>;
   buildIndex(arg: Record<string, never>): Promise<{ indexed: number; pending: number; removed: number }>;
   memoryList(arg: Record<string, never>): Promise<MemoryEntry[]>;
   memorySave(arg: { name: string; description: string; content: string }): Promise<MemoryEntry[]>;
@@ -273,6 +279,7 @@ export interface HostApi {
   askUser(arg: { questions: Question[] }): Promise<string[][]>;
   approvePlan(arg: { plan: string }): Promise<PlanApproval>;
   approveResearch(arg: ResearchPlanRequest): Promise<ResearchPlanDecision>;
+  trustWorkspace(arg: WorkspaceTrustRequest): Promise<boolean>;
   /** Ungesicherte Eingaben aus dem Office-Editor sichern; close = danach alle Dokumente schließen */
   officeFlush(arg: { close?: boolean }): Promise<void>;
   /** Skript im offenen Dokument ausführen; null = nicht offen bzw. Editor nicht nutzbar */

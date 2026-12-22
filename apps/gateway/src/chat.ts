@@ -112,6 +112,14 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     ctx.metrics.inc('bh_chat_tokens_total', 'Verbrauchte Token', { model: model.id, type: 'completion' }, completion);
   }
 
+  const overQuota = (user: GatewayUser): boolean => {
+    const limit = cfg.quotas.tokensPerDayPerUser;
+    if (limit <= 0 || user.roles.includes('service') || tokensUsedToday(ctx.db, user.id) < limit) return false;
+    ctx.metrics.inc('bh_quota_rejections_total', 'Wegen Tageskontingent abgelehnte Anfragen');
+    return true;
+  };
+  const QUOTA_MESSAGE = 'Das Tageskontingent ist aufgebraucht. Morgen steht wieder neues Kontingent zur Verfügung.';
+
   /** Führt die Anfrage aus. Gibt den Platz in der Warteschlange spätestens am Ende des Stroms wieder frei. */
   async function execute(model: ModelEntry, body: any, user: GatewayUser, lease: Lease, signal: AbortSignal, wantStream: boolean): Promise<Exec> {
     ctx.metrics.observe('bh_chat_queue_wait_seconds', 'Wartezeit in der Warteschlange', lease.waitedMs / 1000);
@@ -120,6 +128,12 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
       ctx.metrics.inc('bh_chat_requests_total', 'Chat-Anfragen nach Modell und Ausgang', { model: model.id, outcome: `error_${status}` });
       return { kind: 'error', status, message, type, code };
     };
+
+    // Während des Wartens kann das Kontingent durch frühere Anfragen aufgebraucht worden sein
+    if (overQuota(user)) {
+      lease.release();
+      return { kind: 'error', status: 403, message: QUOTA_MESSAGE, type: 'quota_exceeded', code: 'quota_exceeded' };
+    }
 
     // --- Testmodell
     if (model.isTest) {
@@ -227,11 +241,7 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     const priority: Priority = c.req.header('x-bh-priority') === 'background' ? 'background' : 'interactive';
     const wantStream = body.stream === true;
 
-    const limit = cfg.quotas.tokensPerDayPerUser;
-    if (limit > 0 && !user.roles.includes('service') && tokensUsedToday(ctx.db, user.id) >= limit) {
-      ctx.metrics.inc('bh_quota_rejections_total', 'Wegen Tageskontingent abgelehnte Anfragen');
-      return c.json(errorBody('Das Tageskontingent ist aufgebraucht. Morgen steht wieder neues Kontingent zur Verfügung.', 'quota_exceeded', 'quota_exceeded'), 403);
-    }
+    if (overQuota(user)) return c.json(errorBody(QUOTA_MESSAGE, 'quota_exceeded', 'quota_exceeded'), 403);
 
     const toResponse = (e: Exec): Response => {
       if (e.kind === 'error') return c.json(errorBody(e.message, e.type, e.code), e.status as 400);

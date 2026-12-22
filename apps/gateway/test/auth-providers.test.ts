@@ -150,7 +150,7 @@ describe('Mehrere Anbieter und GitHub', () => {
     const r = await login(app, { provider: 'github' });
     expect(r.loc.origin).toBe('https://github.com');
     expect(r.loc.searchParams.has('nonce')).toBe(false);
-    expect(await r.me()).toEqual({ id: 'github:77', name: 'erika', email: 'erika@privat.test', roles: [] });
+    expect(await r.me()).toEqual({ id: 'github:77', name: 'erika', email: 'erika@privat.test', roles: ['extern'] }); // Zusatzanbieter ohne companyAccess
     expect((await app.request(`${BASE}/auth/logout`, { headers: { Cookie: cookie(r.res, 'bh_session') } })).headers.get('location')).toBe('/');
   });
 

@@ -17,7 +17,7 @@ const config: GatewayConfig = {
   policies: [],
   skills: [],
   mcpServers: [],
-  features: { webSearch: false, webFetch: false, ocr: false, embeddings: false, convert: false, mcp: false, knowledge: false },
+  features: { webSearch: false, webFetch: false, ocr: false, embeddings: false, mcp: false, knowledge: false },
 };
 
 function setup(steps: ScriptStep[], answer: (r: PermissionRequest) => 'allow' | 'deny' = () => 'allow') {

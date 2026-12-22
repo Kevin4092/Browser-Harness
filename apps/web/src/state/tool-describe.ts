@@ -76,6 +76,8 @@ export function describeTool(entry: ToolEntry): ToolDescription {
       return { icon: 'document', verb: 'Schreibt E-Rechnungen in', object: base(i.output_path) };
     case 'PdfOcr':
       return { icon: 'read', verb: 'Macht Scans durchsuchbar:', object: Array.isArray(i.paths) ? (i.paths.length === 1 ? base(i.paths[0]) : plural(i.paths.length, 'PDF', 'PDFs')) : str(i.pattern) };
+    case 'PdfExport':
+      return { icon: 'document', verb: 'Speichert als PDF:', object: Array.isArray(i.paths) ? (i.paths.length === 1 ? base(i.paths[0]) : plural(i.paths.length, 'Datei', 'Dateien')) : str(i.pattern) };
     case 'Calendar':
       return { icon: 'document', verb: 'Erstellt Termine in', object: base(i.output_path) };
     case 'PdfFormFields':

@@ -178,7 +178,6 @@ export interface GatewayConfig {
     webFetch: boolean;
     ocr: boolean;
     embeddings: boolean;
-    convert: boolean;
     mcp: boolean;
     knowledge: boolean;
     /** Bildgenerierung angebunden */
@@ -237,12 +236,6 @@ export interface EmbedResult {
   embeddings: number[][];
   model: string;
   dimensions: number;
-}
-
-export interface ConvertResult {
-  data: string; // base64
-  filename: string;
-  mimeType: string;
 }
 
 // ───────────── Wissenssammlungen (geteiltes Wissen) ─────────────
@@ -455,6 +448,12 @@ export class GatewayClient {
     return res.status === 204 ? null : new Uint8Array(await res.arrayBuffer());
   }
 
+  /** Word, Excel oder PowerPoint in PDF umwandeln */
+  async officePdf(bytes: Uint8Array, name: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const res = await this.officeRequest('POST', `/pdf?name=${encodeURIComponent(name)}`, bytes, signal);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   async officeClose(id: string): Promise<void> {
     await this.officeRequest('DELETE', `/${id}`);
   }
@@ -502,15 +501,11 @@ export class GatewayClient {
     return (await this.browserFetch('POST', `/agent/${op}`, body, signal)).json() as Promise<T>;
   }
 
-  private async officeRequest(method: string, path: string, body?: Uint8Array): Promise<Response> {
+  private async officeRequest(method: string, path: string, body?: Uint8Array, signal?: AbortSignal): Promise<Response> {
     const f = this.opts.fetchImpl ?? fetch;
-    const res = await f(`${this.baseUrl}/api/office-editor${path}`, { method, headers: this.authHeaders(), body: body as BodyInit | undefined, credentials: 'include' });
+    const res = await f(`${this.baseUrl}/api/office-editor${path}`, { method, headers: this.authHeaders(), body: body as BodyInit | undefined, credentials: 'include', signal });
     if (!res.ok) throw new GatewayError(((await res.json().catch(() => null)) as any)?.error?.message ?? res.statusText, res.status);
     return res;
-  }
-
-  convert(data: string, filename: string, to: string, signal?: AbortSignal): Promise<ConvertResult> {
-    return this.request('POST', '/api/tools/convert', { data, filename, to }, signal);
   }
 
   mcpTools(server: string, signal?: AbortSignal): Promise<{ tools: McpToolInfo[] }> {

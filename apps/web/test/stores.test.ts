@@ -1,12 +1,20 @@
 import { newSessionState } from '@bh/agent-core';
-import { describe, expect, it } from 'vitest';
-import { type DirLike, type FileLike, OpfsCheckpointStore } from '../src/agent/stores/checkpoints';
+import { describe, expect, it, vi } from 'vitest';
+import { type DirLike, type FileLike, OpfsCheckpointStore, userRoot } from '../src/agent/stores/checkpoints';
 import { RecentFolderStore, relativeTime } from '../src/agent/stores/folders';
-import { MemoryKV } from '../src/agent/stores/kv';
+import { DB, lazyKV, MemoryKV, userStorage, userTag } from '../src/agent/stores/kv';
 import { filterSessions, SessionStore, slimToolEntry } from '../src/agent/stores/sessions';
 import { DEFAULT_SETTINGS, sanitizeSettings, SettingsStore, skillName } from '../src/agent/stores/settings';
 import { IdbTextCache } from '../src/agent/stores/text-cache';
 import { IdbVectorStore } from '../src/agent/stores/vector-store';
+import { AppController } from '../src/state/app';
+
+/** Namen der geöffneten Datenbanken mitschreiben */
+const opened = vi.hoisted(() => [] as string[]);
+vi.mock('../src/agent/stores/kv', async (load) => {
+  const kv = await load<typeof import('../src/agent/stores/kv')>();
+  return { ...kv, openKV: (db: string) => (opened.push(db), new kv.MemoryKV()) };
+});
 
 /** OPFS im Arbeitsspeicher nachgebildet */
 class FakeDir implements DirLike {
@@ -310,5 +318,69 @@ describe('Zuletzt genutzte Ordner', () => {
     expect(relativeTime(now - 5 * 60_000, now)).toBe('vor 5 Minuten');
     expect(relativeTime(now - 2 * 86_400_000, now)).toBe('vor 2 Tagen');
     expect(relativeTime(now - 86_400_000, now)).toBe('gestern');
+  });
+});
+
+describe('Speicher je Nutzer', () => {
+  /** Wie die Datenbank: Wer zuerst kommt, dem gehört der Altbestand */
+  const claims = () => {
+    let owner: string | undefined;
+    return async (tag: string) => (owner ??= tag);
+  };
+
+  it('gibt den Altbestand genau dem ersten Nutzer, alle anderen bekommen eigene Namen', async () => {
+    const claim = claims();
+    const [a, b] = await Promise.all([userStorage('anna', claim), userStorage('ben', claim)]);
+    expect([a.db(DB.sessions), a.folder]).toEqual([DB.sessions, '']);
+    expect(b.db(DB.sessions)).toBe(`${DB.sessions}-${await userTag('ben')}`);
+    expect(b.folder).toBe(`nutzer-${await userTag('ben')}`);
+    // Beim nächsten Start bleibt es dabei
+    expect((await userStorage('anna', claim)).db(DB.folders)).toBe(DB.folders);
+    expect((await userStorage('ben', claim)).db(DB.folders)).not.toBe(DB.folders);
+    expect(await userTag('anna')).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it('trennt die Sicherungen im OPFS', async () => {
+    const root = new FakeDir();
+    const claim = claims();
+    for (const id of ['anna', 'ben']) {
+      const { folder } = await userStorage(id, claim);
+      const store = new OpfsCheckpointStore(userRoot(async () => root, folder), 's1');
+      await store.put({ id: 'c1', turn: 0, path: `${id}.txt`, action: 'create', time: 1 } as never, null);
+    }
+    const paths = async (folder: string) => (await new OpfsCheckpointStore(userRoot(async () => root, folder), 's1').list()).map((e) => ('path' in e ? e.path : ''));
+    expect(await paths('')).toEqual(['anna.txt']);
+    expect(await paths(`nutzer-${await userTag('ben')}`)).toEqual(['ben.txt']);
+  });
+
+  it('hält Zugriffe zurück, bis die Datenbank feststeht', async () => {
+    const kv = new MemoryKV();
+    let ready!: (v: MemoryKV) => void;
+    const lazy = lazyKV(new Promise((r) => (ready = r)));
+    const write = lazy.set('k', 1);
+    expect(kv.map.size).toBe(0);
+    ready(kv);
+    await write;
+    expect(await lazy.get('k')).toBe(1);
+  });
+
+  it('öffnet in der Oberfläche erst nach der Anmeldung, und zwar die Datenbanken dieses Nutzers', async () => {
+    vi.stubGlobal('location', { search: '', hash: '', pathname: '/' });
+    try {
+      opened.length = 0;
+      const app = new AppController();
+      expect(opened).toEqual([]);
+      const user = { id: 'ben', name: 'Ben', roles: [] };
+      vi.spyOn(app.gateway, 'me').mockResolvedValue(user);
+      vi.spyOn(app.gateway, 'config').mockResolvedValue({ user } as never);
+      vi.spyOn(app.gateway, 'getUserData').mockResolvedValue({ value: null });
+      // Ohne Worker endet der Start danach mit einem Fehler; die Datenbanken sind dann schon offen
+      await app.boot().catch(() => undefined);
+      // Ohne IndexedDB lässt sich nichts beanspruchen: nie die alten Namen
+      const tag = await userTag('ben');
+      expect([...opened].sort()).toEqual([DB.folders, DB.schedules, DB.settings].map((n) => `${n}-${tag}`).sort());
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

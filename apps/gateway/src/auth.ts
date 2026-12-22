@@ -53,10 +53,23 @@ export function openToken<T>(secret: string, token: string | undefined): T | nul
 }
 
 /** Nur relative Pfade innerhalb dieses Ursprungs als Rücksprungziel zulassen. */
-export function safeReturnTo(v: string | undefined | null): string {
-  if (!v || !v.startsWith('/') || v.startsWith('//') || v.startsWith('/\\') || /[\r\n]/.test(v)) return '/';
-  return v;
+export function safeReturnTo(v: string | undefined | null, origin = 'http://localhost'): string {
+  // Browser werfen Tabs und Zeilenumbrüche still weg und lesen "\" als "/": "/<Tab>/fremd" wäre sonst ein fremder Rechner
+  if (!v || !v.startsWith('/') || v.startsWith('//') || /[\u0000-\u001f\u007f\\]/.test(v)) return '/';
+  try {
+    const base = new URL(origin).origin;
+    return new URL(v, base).origin === base ? v : '/';
+  } catch {
+    return '/';
+  }
 }
+
+/** Rolle für Nutzer von Zusatzanbietern ohne "companyAccess": keine firmenweiten Inhalte */
+export const EXTERN_ROLE = 'extern';
+export const hasCompanyAccess = (u: GatewayUser): boolean => !u.roles.includes(EXTERN_ROLE);
+
+/** Abteilungen von Zusatzanbietern bekommen ein Präfix, damit sie nie mit Firmenabteilungen zusammenfallen. */
+const providerDepartment = (cfg: AuthProvider, dept: string): string => (cfg.prefixed && !dept.startsWith(`${cfg.id}:`) ? `${cfg.id}:${dept}` : dept);
 
 interface ProviderMeta {
   issuer: string;
@@ -229,11 +242,12 @@ export function userFromClaims(claims: Claims, cfg: AuthProvider): GatewayUser {
   const dept = readClaim(claims, cfg.departmentClaim);
   const roles: string[] = [];
   if (cfg.adminGroup && groups.includes(cfg.adminGroup)) roles.push('admin');
+  const department = Array.isArray(dept) ? String(dept[0] ?? '') : typeof dept === 'string' ? dept : '';
   return {
     id: cfg.prefixed ? `${cfg.id}:${id}` : String(id),
     name: String(claims.name ?? claims.preferred_username ?? claims.login ?? claims.email ?? id),
     email: typeof claims.email === 'string' ? claims.email : undefined,
-    department: Array.isArray(dept) ? String(dept[0] ?? '') || undefined : typeof dept === 'string' && dept ? dept : undefined,
+    department: department ? providerDepartment(cfg, department) : undefined,
     roles,
   };
 }
@@ -264,8 +278,19 @@ export function resolveUser(ctx: Ctx, c: { req: { header(n: string): string | un
     }
     return null;
   }
-  const sess = openToken<{ user: GatewayUser; exp: number }>(ctx.config.sessionSecret, cookie);
-  if (sess?.user) return sess.user;
+  const sess = openToken<{ user: GatewayUser; exp: number; provider?: string }>(ctx.config.sessionSecret, cookie);
+  if (sess?.user) {
+    if (ctx.config.auth.mode === 'dev' || !sess.provider) return sess.user;
+    // Rechte nach der aktuellen Konfiguration; entfernte Anbieter verlieren den Zugang sofort
+    const p = ctx.config.auth.providers.find((x) => x.id === sess.provider);
+    if (!p) return null;
+    const u = sess.user;
+    return {
+      ...u,
+      ...(u.department ? { department: providerDepartment(p, u.department) } : {}),
+      roles: p.companyAccess ? u.roles : [...u.roles, EXTERN_ROLE],
+    };
+  }
   if (ctx.config.auth.mode === 'dev') return DEV_USER;
   return null;
 }
@@ -279,7 +304,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   const redirectUri = `${cfg.publicUrl}/auth/callback`;
 
   r.get('/login', async (c) => {
-    const returnTo = safeReturnTo(c.req.query('returnTo'));
+    const returnTo = safeReturnTo(c.req.query('returnTo'), cfg.publicUrl);
     if (!clients.size) return c.redirect(returnTo);
     const wanted = c.req.query('provider');
     const client = wanted ? clients.get(wanted) : only;
@@ -347,7 +372,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
         path: '/',
         maxAge: cfg.sessionHours * 3600,
       });
-      return c.redirect(safeReturnTo(flow.returnTo));
+      return c.redirect(safeReturnTo(flow.returnTo, cfg.publicUrl));
     } catch (e) {
       console.error(`Rückruf von ${client.cfg.id} fehlgeschlagen:`, (e as Error).message);
       return c.json(errorBody('Die Anmeldung konnte nicht abgeschlossen werden.'), 401);

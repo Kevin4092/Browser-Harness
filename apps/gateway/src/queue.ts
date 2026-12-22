@@ -7,8 +7,8 @@
 export type Priority = 'interactive' | 'background';
 
 export class QueueFullError extends Error {
-  constructor() {
-    super('Die Warteschlange ist voll. Bitte in einigen Sekunden erneut versuchen.');
+  constructor(message = 'Die Warteschlange ist voll. Bitte in einigen Sekunden erneut versuchen.') {
+    super(message);
     this.name = 'QueueFullError';
   }
 }
@@ -41,6 +41,8 @@ export interface LimiterOptions {
   max: number;
   maxPerUser: number;
   maxQueue: number;
+  /** Wartende Anfragen je Nutzer (ohne Angabe: keine eigene Grenze) */
+  maxQueuePerUser?: number;
   maxWaitMs: number;
   /** Plätze, die Hintergrundanfragen zusammen belegen dürfen (ohne Angabe: keine eigene Grenze) */
   maxBackground?: number;
@@ -99,6 +101,9 @@ export class PriorityLimiter {
   acquire(userId: string, priority: Priority, o: { signal?: AbortSignal; onPosition?: (position: number) => void } = {}): Promise<Lease> {
     if (o.signal?.aborted) return Promise.reject(new DOMException('Abgebrochen', 'AbortError'));
     if (this.waiters.length >= this.opts.maxQueue) return Promise.reject(new QueueFullError());
+    if (this.waiters.filter((w) => w.userId === userId).length >= (this.opts.maxQueuePerUser ?? Infinity)) {
+      return Promise.reject(new QueueFullError('Du hast schon sehr viele Anfragen in der Warteschlange. Bitte warte, bis einige davon fertig sind.'));
+    }
     return new Promise<Lease>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const cleanup = () => {

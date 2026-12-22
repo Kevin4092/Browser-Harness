@@ -12,6 +12,7 @@ import { InvoiceExportTool, InvoiceReadTool } from './invoices.js';
 import { KnowledgeReadTool, KnowledgeSaveTool, KnowledgeSearchTool } from './knowledge.js';
 import { AskTool, ExitPlanModeTool, MemoryTool, SkillTool, TaskTool, TodoTool, ToolSearchTool } from './meta.js';
 import { MailMergeTool } from './mailmerge.js';
+import { PdfExportTool } from './pdf-export.js';
 import { PdfOcrTool } from './pdf-ocr.js';
 import { PdfPagesTool } from './pdf-pages.js';
 import { JobOutputTool, JobStopTool, PythonTool, ShellTool } from './code.js';
@@ -37,6 +38,7 @@ export * from './browser.js';
 export * from './calendar.js';
 export * from './compare.js';
 export * from './invoices.js';
+export * from './pdf-export.js';
 export * from './pdf-ocr.js';
 export * from './mailmerge.js';
 export * from './pdf-pages.js';
@@ -81,6 +83,7 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
     PdfFormFillTool,
     PdfPagesTool,
     PdfOcrTool,
+    PdfExportTool,
     MailMergeTool,
     InvoiceReadTool,
     InvoiceExportTool,

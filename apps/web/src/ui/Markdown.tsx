@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify';
 import 'katex/dist/katex.min.css';
-import { Marked, type TokenizerAndRendererExtension } from 'marked';
+import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 import markedKatex from 'marked-katex-extension';
 import { memo, type MouseEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 
@@ -29,28 +29,98 @@ const citeExtension: TokenizerAndRendererExtension = {
   },
 };
 
-const md = new Marked({ gfm: true, breaks: false });
-md.use(markedKatex({ throwOnError: false, nonStandard: true, output: 'htmlAndMathml' }));
-md.use({ extensions: [citeExtension] });
+/**
+ * Selbst erzeugtes HTML (Formeln, Zitate, Code) geht nicht durch den strengen Filter für Modelltext:
+ * An seiner Stelle steht ein Platzhalter mit zufälligem, je Aufruf neuem Kennzeichen, den rohes HTML
+ * aus der Antwort nicht erraten kann. So braucht Modell-HTML nie class, style, id oder data-*.
+ */
+let held: { token: string; parts: string[] } = { token: '', parts: [] };
+const hold = (html: string) => `\uE000${held.token}:${held.parts.push(html) - 1}\uE001`;
 
-let hooked = false;
-function ensureHooks() {
-  if (hooked) return;
-  hooked = true;
-  // Links immer in neuem Tab, ohne Zugriff auf diese Seite
-  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-    if (node.tagName === 'A') {
-      const href = node.getAttribute('href') ?? '';
-      if (/^https?:/i.test(href)) {
+function holdOutput(ext: TokenizerAndRendererExtension): TokenizerAndRendererExtension {
+  if (!('renderer' in ext) || !ext.renderer) return ext;
+  const render = ext.renderer;
+  return {
+    ...ext,
+    renderer(token) {
+      const out = render.call(this, token);
+      return typeof out === 'string' ? hold(out) : out;
+    },
+  };
+}
+
+const md = new Marked({ gfm: true, breaks: false });
+// trust: false sperrt \href, \includegraphics und \htmlStyle; maxSize deckelt \rule und Abstände (em)
+const katex = markedKatex({ throwOnError: false, nonStandard: true, output: 'htmlAndMathml', trust: false, maxSize: 40 });
+md.use({ extensions: [...(katex.extensions as TokenizerAndRendererExtension[]), citeExtension].map(holdOutput) });
+md.use({
+  renderer: {
+    code(token: Tokens.Code) {
+      return hold(Renderer.prototype.code.call(this, token));
+    },
+  },
+});
+
+/** Für Modell-HTML verboten: alles, was bedienbar ist, nachlädt, überdeckt oder die Seite umstellt */
+const FORBID_TAGS = [
+  ...['style', 'link', 'meta', 'base', 'iframe', 'object', 'embed', 'dialog', 'marquee', 'map', 'area'],
+  ...['form', 'input', 'button', 'textarea', 'select', 'option', 'optgroup', 'datalist', 'label', 'fieldset'],
+  ...['video', 'audio', 'source', 'track', 'picture'],
+];
+const PROFILE = { USE_PROFILES: { html: true, mathMl: true }, FORBID_TAGS };
+const FORBID_ATTR = ['style', 'class', 'id', 'popover', 'popovertarget', 'background', 'srcset'];
+
+/** Erlaubt sind http(s) und //… (extern), mailto und interne #-Sprünge; alles andere ist kein Link. */
+function linkKind(href: string): 'extern' | 'lokal' | null {
+  const u = href.trim();
+  if (/^(https?:|\/\/)/i.test(u)) return 'extern';
+  return /^(#|mailto:)/i.test(u) ? 'lokal' : null;
+}
+
+// Eigene Instanz: Mermaid nutzt das Standard-DOMPurify und soll von diesen Regeln nichts merken
+let purifier: typeof DOMPurify | null = null;
+function purify(): typeof DOMPurify {
+  if (purifier) return purifier;
+  purifier = DOMPurify(window);
+  purifier.addHook('afterSanitizeAttributes', (node) => {
+    for (const name of ['href', 'xlink:href']) {
+      const href = node.getAttribute(name);
+      if (href === null) continue;
+      const kind = node.tagName === 'A' ? linkKind(href) : null;
+      if (!kind) node.removeAttribute(name);
+      else if (kind === 'extern') {
+        // Links nach außen immer in neuem Tab, ohne Zugriff auf diese Seite
         node.setAttribute('target', '_blank');
         node.setAttribute('rel', 'noopener noreferrer');
       }
     }
+    // Bilder nur aus dem Text selbst: sonst ruft schon das Anzeigen Adressen auf (z. B. /auth/logout)
+    if (node.tagName === 'IMG' && !/^(data:image\/|blob:)/i.test(node.getAttribute('src') ?? '')) node.removeAttribute('src');
   });
-  // Inline-Stile nur für KaTeX-Formeln (Höhen, Abstände), sonst nie
-  DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
-    if (data.attrName === 'style') data.keepAttr = !!(node as Element).closest?.('.katex');
-  });
+  return purifier;
+}
+
+/** Modell-HTML streng säubern, dann die Platzhalter durch das eigene HTML ersetzen */
+function sanitizeAnswer(html: string): string {
+  const { token, parts } = held;
+  const box = purify().sanitize(html, { ...PROFILE, FORBID_ATTR, ALLOW_DATA_ATTR: false, RETURN_DOM_FRAGMENT: true })!;
+  const doc = box.ownerDocument!;
+  const slot = new RegExp(`\uE000${token}:(\\d+)\uE001`, 'g');
+  const walker = doc.createTreeWalker(box, 1 | 4 /* Elemente und Text */);
+  const texts: Text[] = [];
+  while (walker.nextNode()) {
+    const n = walker.currentNode;
+    if (n.nodeType === 3) texts.push(n as Text);
+    // Platzhalter in Attributen (z. B. Formel im Bildtext) ersatzlos streichen
+    else for (const a of [...(n as Element).attributes]) if (a.value.includes(token)) a.value = a.value.replace(slot, '');
+  }
+  for (const t of texts) {
+    const pieces = t.data.split(slot);
+    if (pieces.length > 1) t.replaceWith(...pieces.map((p, i) => (i % 2 ? purify().sanitize(parts[Number(p)]!, { ...PROFILE, RETURN_DOM_FRAGMENT: true })! : p)));
+  }
+  const out = doc.createElement('div');
+  out.append(box);
+  return out.innerHTML;
 }
 
 /**
@@ -73,18 +143,14 @@ export function normalizeMath(src: string): string {
 }
 
 export function renderMarkdown(src: string, cite?: CiteResolver): string {
-  ensureHooks();
   currentCite = cite ?? null;
-  let html: string;
+  held = { token: Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join(''), parts: [] };
   try {
-    html = md.parse(normalizeMath(src), { async: false }) as string;
+    return sanitizeAnswer(md.parse(normalizeMath(src), { async: false }) as string);
   } finally {
     currentCite = null;
+    held = { token: '', parts: [] };
   }
-  return DOMPurify.sanitize(html, {
-    USE_PROFILES: { html: true, mathMl: true },
-    FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe', 'object', 'embed'],
-  });
 }
 
 /** Text in Abschnitte zerlegen: normale Markdown-Teile und besondere Code-Blöcke */
@@ -151,6 +217,10 @@ async function loadMermaid() {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
+    // Diese Einstellungen darf ein Diagramm weder per %%{init}%% noch per Frontmatter ändern
+    secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'themeCSS', 'fontFamily', 'altFontFamily', 'dompurifyConfig'],
+    // Sonst bleibt bei Fehlern ein Fehlerbild unten in der Seite stehen
+    suppressErrorRendering: true,
     theme: 'base',
     fontFamily: "'Hanken Grotesk', system-ui, sans-serif",
     themeVariables: {
@@ -172,6 +242,35 @@ async function loadMermaid() {
   return mermaid;
 }
 
+/**
+ * Fertiges Diagramm vor dem Einsetzen entschärfen: Mermaids eigene Prüfung lässt in Beschriftungen
+ * Formulare, <style> und beliebige Links stehen. Überdecken kann das Diagramm nichts (contain: paint).
+ */
+export function sanitizeDiagram(svg: string): DocumentFragment {
+  const box = document.createElement('template');
+  box.innerHTML = svg;
+  const root = box.content;
+  // Das <style> direkt unter <svg> ist Mermaids eigenes, auf dieses Diagramm beschränktes
+  const own = root.querySelector('svg > style');
+  for (const el of root.querySelectorAll(FORBID_TAGS.join(','))) if (el !== own) el.remove();
+  for (const el of root.querySelectorAll('*')) {
+    for (const a of [...el.attributes]) {
+      if (a.localName === 'href' && el.localName === 'a') {
+        const kind = linkKind(a.value);
+        if (!kind) el.removeAttributeNode(a);
+        else if (kind === 'extern') {
+          el.setAttribute('target', '_blank');
+          el.setAttribute('rel', 'noopener noreferrer');
+        }
+      } else if ((a.localName === 'src' || (a.localName === 'href' && el.localName === 'image')) && !/^data:image\//i.test(a.value)) el.removeAttributeNode(a);
+      else if (a.name === 'data-cite') el.removeAttributeNode(a);
+    }
+    // Keine vorgetäuschten Quellenmarken
+    el.classList.remove('cite');
+  }
+  return root;
+}
+
 export function MermaidBlock({ code }: { code: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -183,7 +282,7 @@ export function MermaidBlock({ code }: { code: string }) {
     void loadMermaid()
       .then(async (mermaid) => {
         const { svg } = await mermaid.render(`mermaid-${++mermaidSeq}`, code);
-        if (alive && ref.current) ref.current.innerHTML = svg;
+        if (alive && ref.current) ref.current.replaceChildren(sanitizeDiagram(svg));
       })
       .catch((e) => alive && setError((e as Error)?.message ?? String(e)));
     return () => {

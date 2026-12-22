@@ -1234,6 +1234,26 @@ button.source-chip:hover {
 
 /* ───────── Diagramme, Formeln, HTML ───────── */
 
+/* Inhalte aus Antworten zeichnen nie über ihren Bereich hinaus (Formeln mit großen Abständen, Diagramme) */
+.md-part,
+.diagram-svg {
+  contain: paint;
+}
+
+/* Platz für Fokusringe am Rand */
+.md-part {
+  overflow-clip-margin: 4px;
+}
+
+/* contain verhindert das Zusammenfallen der Ränder; außen deshalb wie bisher ohne Abstand */
+.md > .md-part:first-child > :first-child {
+  margin-top: 0;
+}
+
+.md > .md-part:last-child > :last-child {
+  margin-bottom: 0;
+}
+
 .diagram,
 .html-block {
   margin: 0.4rem 0 0.8rem;

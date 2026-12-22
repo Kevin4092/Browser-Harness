@@ -27,6 +27,8 @@ export interface AuthProvider {
   prefixed: boolean;
   /** Bei diesem Anbieter kann sich jeder ein Konto anlegen */
   isPublic: boolean;
+  /** Zusatzanbieter: Dürfen seine Nutzer firmenweite Inhalte und das Kollegenverzeichnis sehen? */
+  companyAccess: boolean;
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
   userinfoEndpoint?: string;
@@ -90,6 +92,7 @@ function parseProvider(raw: Raw, base: { id: string; label: string; prefixed: bo
     allowedUsers: list(raw.allowedUsers).map((u) => u.toLowerCase()),
     prefixed: base.prefixed,
     isPublic: false,
+    companyAccess: !base.prefixed || raw.companyAccess === true,
     authorizationEndpoint: str(raw.authorizationEndpoint) ?? (github ? 'https://github.com/login/oauth/authorize' : undefined),
     tokenEndpoint: str(raw.tokenEndpoint) ?? (github ? 'https://github.com/login/oauth/access_token' : undefined),
     userinfoEndpoint: str(raw.userinfoEndpoint) ?? (github ? 'https://api.github.com/user' : undefined),

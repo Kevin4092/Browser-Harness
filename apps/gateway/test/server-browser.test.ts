@@ -1,4 +1,5 @@
 /** Browser auf dem Server ohne Chromium: Freigabeliste und Ausgangs-Proxy, Konfiguration, Einstufung, Endpunkte, Rahmen */
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,6 +9,7 @@ import { clickReason, criticalLabel, type ElementInfo, keyReason, urlReason } fr
 import { decide, isListed, makePolicy, parseAllow } from '../src/server-browser/policy.js';
 import { EgressProxy } from '../src/server-browser/proxy.js';
 import { parseInput } from '../src/server-browser/input.js';
+import { clipboardKey } from '../src/server-browser/keys.js';
 import { BASE, makeApp } from './helpers.js';
 
 describe('Freigabeliste', () => {
@@ -109,6 +111,106 @@ describe('Ausgangs-Proxy', () => {
     expect((await get(p, `http://127.0.0.1:${port}/`)).status).toBe(403);
     expect((await get(p, `http://localhost:${port}/`)).status).toBe(403);
     expect(await connect(p, `localhost:${port}`)).toBe(403);
+  });
+});
+
+describe('Ausgangs-Proxy gegen böswillige Server', () => {
+  let evil: net.Server;
+  let proxy: EgressProxy;
+  let authority = '';
+  let answer = '';
+  const open = new Set<net.Socket>();
+
+  beforeAll(async () => {
+    evil = net.createServer((s) => {
+      open.add(s);
+      s.on('error', () => undefined);
+      s.once('data', () => s.end(answer));
+    });
+    await new Promise<void>((r) => evil.listen(0, '127.0.0.1', r));
+    authority = `127.0.0.1:${(evil.address() as net.AddressInfo).port}`;
+    proxy = new EgressProxy({ policy: makePolicy([authority], false), host: '127.0.0.1', port: 0 });
+    await proxy.listen();
+  });
+  afterAll(async () => {
+    await proxy.close();
+    for (const s of open) s.destroy();
+    evil.close();
+  });
+
+  const get = () =>
+    new Promise<string>((resolve) => {
+      http
+        .get({ host: '127.0.0.1', port: proxy.port, path: `http://${authority}/`, agent: false }, (res) => {
+          res.resume();
+          res.on('error', () => undefined);
+          res.on('close', () => resolve(res.complete ? String(res.statusCode) : 'abgebrochen'));
+        })
+        .on('error', () => resolve('abgebrochen'));
+    });
+  const head = (status: string, extra = '') => `HTTP/1.1 ${status}\r\n${extra}Content-Length: 0\r\nConnection: close\r\n\r\n`;
+
+  it('antwortet auf unbrauchbare Antworten mit 502 und läuft weiter', async () => {
+    for (const bad of [
+      head('000 x'),
+      head('099 x'),
+      head('101 Switching Protocols'),
+      head('101 Switching Protocols', 'Upgrade: websocket\r\nConnection: Upgrade\r\n'),
+      head('600 x'),
+      head('999 x'),
+      head('200 OK', 'X-A: a\u0001b\r\n'),
+      head('200 OK', `X-Gross: ${'a'.repeat(100_000)}\r\n`),
+      'Unsinn\r\n\r\n',
+      '',
+    ]) {
+      answer = bad;
+      expect(await get(), JSON.stringify(bad.slice(0, 60))).toBe('502');
+    }
+    answer = head('200 OK');
+    expect(await get()).toBe('200');
+  });
+
+  it('bricht die Antwort ab, wenn der Server mittendrin aufhört', async () => {
+    answer = 'HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhalb';
+    expect(await get()).toBe('abgebrochen');
+    answer = head('200 OK');
+    expect(await get()).toBe('200');
+  });
+
+  it('übersteht Abbrüche mitten im CONNECT und lässt keine Verbindung zum Ziel offen', async () => {
+    for (let i = 0; i < 20; i++) {
+      const c = net.connect(proxy.port, '127.0.0.1');
+      c.on('error', () => undefined);
+      await new Promise<void>((r) => c.once('connect', () => r()));
+      c.write(`CONNECT ${authority} HTTP/1.1\r\n\r\nx`);
+      if (i % 2) c.resetAndDestroy();
+      else setImmediate(() => c.destroy());
+    }
+    answer = head('200 OK');
+    expect(await get()).toBe('200');
+  });
+});
+
+describe('Tasten der Zwischenablage', () => {
+  const op = (key: string, modifiers = 0, extra: { code?: string; keyCode?: number } = {}) => clipboardKey({ key, modifiers, ...extra });
+
+  it('erkennt jede Schreibweise, auch nur am Tastencode', () => {
+    for (const k of [op('v', 2), op('V', 10), op('v', 4), op('a', 2, { keyCode: 86 }), op('м', 2, { code: 'KeyV' }), op('Insert', 8), op('x', 8, { keyCode: 45 }), op('Paste'), op('Unidentified', 0, { code: 'Paste' })]) expect(k).toBe('paste');
+    for (const k of [op('c', 2), op('Insert', 2), op('Copy')]) expect(k).toBe('copy');
+    for (const k of [op('x', 2), op('Delete', 8), op('Cut')]) expect(k).toBe('cut');
+  });
+
+  it('lässt alles andere durch, auch AltGr-Zeichen und andere Belegungen', () => {
+    // AltGr kommt ohne Strg an; Dvorak: auf der Taste „KeyV“ liegt ein k
+    for (const k of [op('v'), op('@', 0, { code: 'KeyV' }), op('k', 2, { code: 'KeyV', keyCode: 75 }), op('a', 2), op('Delete'), op('Delete', 2), op('Insert'), op('Enter', 2)]) expect(k).toBeNull();
+  });
+});
+
+describe('Seccomp-Profil des Browser-Containers', () => {
+  it('sperrt AF_ALG und AF_VSOCK, andere Sockets nicht', () => {
+    const profile = JSON.parse(fs.readFileSync(new URL('../../../deploy/browser/seccomp.json', import.meta.url), 'utf8'));
+    const rules = profile.syscalls.filter((r: any) => r.names.includes('socket'));
+    expect(rules.map((r: any) => [r.action, r.args[0].index, r.args[0].op, r.args[0].value, r.args[0].valueTwo])).toEqual([38, 40].map((family) => ['SCMP_ACT_ERRNO', 0, 'SCMP_CMP_MASKED_EQ', 0xffffffff, family]));
   });
 });
 

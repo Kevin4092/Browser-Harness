@@ -6,7 +6,7 @@ import { getCookie } from 'hono/cookie';
 import type { GatewayConfig } from '@bh/model-client';
 import { activeExtensions, loadExtensions, mergePermissions, uniqueByName } from './extensions.js';
 import { activeAnnouncements, adminRoutes, effectiveInstructions, effectivePolicies } from './admin.js';
-import { authRoutes, resolveUser, SESSION_COOKIE } from './auth.js';
+import { authRoutes, hasCompanyAccess, resolveUser, SESSION_COOKIE } from './auth.js';
 import { chatRoutes } from './chat.js';
 import { loadConfig, type ResolvedConfig } from './config.js';
 import { errorBody, type AppEnv, type Ctx } from './context.js';
@@ -26,9 +26,13 @@ import { PriorityLimiter } from './queue.js';
 import { listSkills, loadSkill } from './skills.js';
 import { SANDBOX_CSP, SANDBOX_HTML } from './sandbox-page.js';
 import { serveFile } from './static.js';
-import { detectLibreOffice, toolRoutes } from './tools.js';
+import { toolRoutes } from './tools.js';
 
 export const VERSION = '0.1.0';
+
+/** Höchstzahl verschiedener Werkzeug- und Ereignisnamen; weitere zählen als "andere" */
+const MAX_EVENT_TOOLS = 200;
+const MAX_EVENT_TYPES = 50;
 
 export interface AppOptions {
   config?: ResolvedConfig;
@@ -63,6 +67,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     max: config.quotas.maxConcurrent,
     maxPerUser: config.quotas.maxConcurrentPerUser,
     maxQueue: config.quotas.maxQueue,
+    maxQueuePerUser: config.quotas.maxQueuePerUser,
     maxWaitMs: config.quotas.maxWaitMs,
     maxBackground: config.quotas.maxConcurrentBackground,
   });
@@ -109,6 +114,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     h.set('Content-Security-Policy', sandbox ? SANDBOX_CSP : plugin ? pluginCsp : csp(office ? config.security.officeScriptSrc : null, office ? undefined : editorOrigin));
     h.set('X-Content-Type-Options', 'nosniff');
     h.set('Referrer-Policy', 'same-origin');
+    if (sandbox) h.set('X-DNS-Prefetch-Control', 'off');
     h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     if (sandbox) h.set('X-Frame-Options', 'SAMEORIGIN');
     else if (!office && !plugin) h.set('X-Frame-Options', 'DENY');
@@ -120,6 +126,26 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     const corsMw = cors({ origin: config.cors.origins, credentials: true, allowHeaders: ['Content-Type', 'Authorization', 'X-BH-Priority'] });
     app.use('/api/*', corsMw);
     app.use('/v1/*', corsMw);
+  }
+
+  // Entwicklungsmodus: nur bekannte Rechnernamen annehmen. Sonst könnte eine fremde Webseite ihren Namen auf
+  // 127.0.0.1 umbiegen (DNS-Rebinding) und als Administrator zugreifen.
+  if (config.auth.mode === 'dev') {
+    const known = new Set(['localhost', '127.0.0.1', '[::1]', new URL(config.publicUrl).hostname]);
+    // Unter diesem Namen ruft der Office-Editor das Gateway auf (im Docker-Netz z. B. "gateway")
+    if (config.officeEditor) known.add(new URL(config.officeEditor.gatewayUrl).hostname);
+    app.use('*', async (c, next) => {
+      let host = '';
+      try {
+        host = new URL(`http://${c.req.header('host') ?? new URL(c.req.url).host}`).hostname;
+      } catch {
+        /* ungültig */
+      }
+      if (!known.has(host) && !host.endsWith('.localhost')) {
+        return c.json(errorBody('Unbekannter Rechnername. Im Entwicklungsmodus ist das Gateway nur unter localhost und der konfigurierten publicUrl erreichbar.', 'forbidden'), 403);
+      }
+      await next();
+    });
   }
 
   // Anmeldung ermitteln; Schutz vor fremden Ursprüngen bei schreibenden Anfragen
@@ -187,23 +213,26 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   app.get('/api/config', async (c) => {
     const user = c.get('user')!;
     const ins = effectiveInstructions(ctx);
-    const convert = await detectLibreOffice(config.libreOfficePath);
-    const exts = activeExtensions(loadExtensions(config.extensionsDir), user.department);
+    // Nutzer ohne Firmenzugriff: keine firmenweiten Inhalte. Regeln und Hooks gelten trotzdem für alle.
+    const company = hasCompanyAccess(user);
+    const allExts = loadExtensions(config.extensionsDir);
+    const exts = activeExtensions(allExts, user.department, company);
+    const rules = activeExtensions(allExts, user.department);
     const commands = uniqueByName(exts.flatMap((x) => x.commands)).map((x) => ({ name: x.name, description: x.description, ...(x.argumentHint ? { argumentHint: x.argumentHint } : {}) }));
     const agents = uniqueByName(exts.flatMap((x) => x.agents)).map((x) => ({ name: x.name, description: x.description }));
     const outputStyles = uniqueByName(exts.flatMap((x) => x.styles)).map((x) => ({ name: x.name, description: x.description }));
-    const hooks = [...config.hooks, ...exts.flatMap((x) => x.hooks)];
-    const permissions = mergePermissions(config.permissions, ...exts.map((x) => x.permissions));
+    const hooks = [...config.hooks, ...rules.flatMap((x) => x.hooks)];
+    const permissions = mergePermissions(config.permissions, ...rules.map((x) => x.permissions));
     const extSkills = exts.flatMap((x) => listSkills(x.skillsDir));
     const body: GatewayConfig = {
       user,
       models: config.models.map((m) => ({ id: m.id, label: m.label, profile: m.profile })),
       defaultModel: config.defaultModel,
       ...(config.smallModel ? { smallModel: config.smallModel } : {}),
-      instructions: { ...(ins.company ? { company: ins.company } : {}), ...(user.department && ins.departments[user.department] ? { department: ins.departments[user.department] } : {}) },
+      instructions: { ...(company && ins.company ? { company: ins.company } : {}), ...(user.department && ins.departments[user.department] ? { department: ins.departments[user.department] } : {}) },
       policies: effectivePolicies(ctx),
-      skills: uniqueByName([...listSkills(config.skillsDir), ...extSkills]),
-      announcements: activeAnnouncements(ctx),
+      skills: uniqueByName([...(company ? listSkills(config.skillsDir) : []), ...extSkills]),
+      announcements: company ? activeAnnouncements(ctx) : [],
       assistants: listAssistants(ctx, user),
       commands,
       agents,
@@ -212,7 +241,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
       ...(Object.keys(permissions).length ? { permissions } : {}),
       ...(config.planModel ? { planModel: config.planModel } : {}),
       mcpServers: config.mcpServers.map((s) => ({ name: s.name, description: s.description })),
-      features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, convert, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config), feedbackCases: config.feedback.casesEnabled, officeEditor: !!config.officeEditor, serverBrowser: !!config.serverBrowser },
+      features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config), feedbackCases: config.feedback.casesEnabled, officeEditor: !!config.officeEditor, serverBrowser: !!config.serverBrowser },
       ...(config.webFetch.allowlist.length ? { fetchAllowlist: config.webFetch.allowlist } : {}),
       research: { parallel: config.research.parallel },
     };
@@ -221,9 +250,10 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
 
   app.get('/api/skills/:name', (c) => {
     const name = c.req.param('name');
-    let skill = loadSkill(config.skillsDir, name);
+    const user = c.get('user')!;
+    let skill = hasCompanyAccess(user) ? loadSkill(config.skillsDir, name) : null;
     if (!skill) {
-      for (const x of activeExtensions(loadExtensions(config.extensionsDir), c.get('user')!.department)) {
+      for (const x of activeExtensions(loadExtensions(config.extensionsDir), user.department, hasCompanyAccess(user))) {
         skill = loadSkill(x.skillsDir, name);
         if (skill) break;
       }
@@ -234,7 +264,8 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   // Befehle, Agenten und Ausgabestile aus den Erweiterungen, die für die Abteilung des Nutzers gelten
   const extItem = (pick: 'commands' | 'agents' | 'styles') => (c: any) => {
     const name = c.req.param('name');
-    const found = activeExtensions(loadExtensions(config.extensionsDir), c.get('user')!.department)
+    const user = c.get('user')!;
+    const found = activeExtensions(loadExtensions(config.extensionsDir), user.department, hasCompanyAccess(user))
       .flatMap((x) => x[pick] as { name: string }[])
       .find((i) => i.name === name);
     return found ? c.json(found) : c.json(errorBody('Nicht gefunden.'), 404);
@@ -291,7 +322,18 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     return c.json({ ok: true });
   });
 
-  // Nutzungsereignisse: nur Metadaten, ohne Personenbezug gespeichert
+  // Nutzungsereignisse: nur Metadaten, ohne Personenbezug gespeichert.
+  // Die Namen kommen vom Client: Muster und Höchstzahl, damit Datenbank und Metriken nicht beliebig wachsen.
+  const bounded = (column: 'tool' | 'type', max: number, pattern: RegExp) => {
+    const seen = new Set((ctx.db.prepare(`SELECT DISTINCT ${column} AS v FROM events_daily LIMIT ${max}`).all() as { v: string }[]).map((r) => r.v));
+    return (v: string): string => {
+      if (!pattern.test(v) || (!seen.has(v) && seen.size >= max)) return 'andere';
+      seen.add(v);
+      return v;
+    };
+  };
+  const toolName = bounded('tool', MAX_EVENT_TOOLS, /^[A-Za-z0-9_-]{1,64}$/);
+  const typeName = bounded('type', MAX_EVENT_TYPES, /^[\w.-]{1,40}$/);
   app.post('/api/events', bodyLimit({ maxSize: 4096, onError: (c) => c.json(errorBody('Zu groß.'), 413) }), async (c) => {
     let b: any;
     try {
@@ -300,11 +342,12 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
       return c.json(errorBody('Ungültiges JSON.'), 400);
     }
     const name = /^[\w.-]{1,40}$/;
-    if (typeof b?.type !== 'string' || !name.test(b.type) || (b.tool !== undefined && (typeof b.tool !== 'string' || !name.test(b.tool)))) {
+    if (typeof b?.type !== 'string' || !name.test(b.type) || (b.tool !== undefined && typeof b.tool !== 'string')) {
       return c.json(errorBody('"type" (und optional "tool") muss ein kurzer Name sein.'), 400);
     }
-    recordEvent(ctx.db, { type: b.type, tool: b.tool, ok: b.ok !== false, durationMs: typeof b.durationMs === 'number' ? b.durationMs : 0 });
-    if (b.tool) metrics.inc('bh_tool_events_total', 'Werkzeugaufrufe der Clients', { tool: b.tool, ok: String(b.ok !== false) });
+    const tool = b.tool ? toolName(b.tool) : undefined;
+    recordEvent(ctx.db, { type: typeName(b.type), tool, ok: b.ok !== false, durationMs: typeof b.durationMs === 'number' ? b.durationMs : 0 });
+    if (tool) metrics.inc('bh_tool_events_total', 'Werkzeugaufrufe der Clients', { tool, ok: String(b.ok !== false) });
     return c.body(null, 204);
   });
 

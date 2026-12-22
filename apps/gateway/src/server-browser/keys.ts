@@ -16,6 +16,33 @@ export interface KeyInput {
   modifiers?: number;
 }
 
+export type ClipboardOp = 'copy' | 'cut' | 'paste';
+
+/**
+ * Würde diese Taste in Chromium die Zwischenablage lesen oder schreiben? Die gibt es nur einmal für alle Nutzer, deshalb
+ * gehen solche Tasten nie an den Browser. Chromium richtet sich nach dem Tastencode; `key` und `code` zählen zusätzlich.
+ */
+export function clipboardKey(k: Pick<KeyInput, 'key' | 'code' | 'keyCode' | 'modifiers'>): ClipboardOp | null {
+  const m = k.modifiers ?? 0;
+  const vk = k.keyCode || keyCodeOf(k.key);
+  const key = k.key.toLowerCase();
+  const code = (k.code ?? '').toLowerCase();
+  for (const op of ['paste', 'copy', 'cut'] as const) if (key === op || code === op) return op;
+  // `code` allein nur bei Tastaturen ohne lateinische Buchstaben, sonst träfe es z. B. auf Dvorak die falsche Taste
+  const is = (letter: 'v' | 'c' | 'x') => vk === letter.toUpperCase().charCodeAt(0) || key === letter || (!/^[a-z]$/.test(key) && code === `key${letter}`);
+  const insert = vk === CODES.Insert || key === 'insert' || code === 'insert';
+  if (m & MOD.shift) {
+    if (insert) return 'paste';
+    if (vk === CODES.Delete || key === 'delete') return 'cut';
+  }
+  if (m & (MOD.ctrl | MOD.meta)) {
+    if (is('v')) return 'paste';
+    if (is('c') || insert) return 'copy';
+    if (is('x')) return 'cut';
+  }
+  return null;
+}
+
 export function keyEvent(k: KeyInput): Record<string, unknown> {
   const modifiers = k.modifiers ?? 0;
   const vk = k.keyCode || keyCodeOf(k.key);

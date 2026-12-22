@@ -122,7 +122,9 @@ export function mediaRoutes(ctx: Ctx): Hono<AppEnv> {
     const b = await body(c);
     const prompt = typeof b?.prompt === 'string' ? b.prompt.trim() : '';
     if (!prompt || prompt.length > 4000) return c.json(errorBody('"prompt" fehlt oder ist zu lang (höchstens 4000 Zeichen).'), 400);
-    const size = typeof b?.size === 'string' && /^\d{3,4}x\d{3,4}$/.test(b.size) ? b.size : (svc?.size ?? '256x256');
+    // Vom Client höchstens 2048×2048: größere Bilder legen den Bilddienst lahm
+    const wanted = typeof b?.size === 'string' ? /^(\d{3,4})x(\d{3,4})$/.exec(b.size) : null;
+    const size = wanted ? `${Math.min(Number(wanted[1]), 2048)}x${Math.min(Number(wanted[2]), 2048)}` : (svc?.size ?? '256x256');
     const limit = cfg.quotas.tokensPerDayPerUser;
     if (limit > 0 && !user.roles.includes('service') && tokensUsedToday(ctx.db, user.id) >= limit) {
       return c.json(errorBody('Das Tageskontingent ist aufgebraucht.', 'quota_exceeded', 'quota_exceeded'), 403);

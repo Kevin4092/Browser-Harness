@@ -11,7 +11,7 @@ const profile = profileFor('testmodell');
 type Call = { name: string; arguments: Record<string, unknown> };
 
 /** calls = Aufrufe des Hauptagenten; answer = Antwort der Unteragenten */
-async function run(fs: MemoryFs, calls: Call[], o: { answer?: (prompt: string) => string | Promise<string>; ocr?: (n: number) => string; mode?: 'auto' | 'readonly'; onEvent?: (e: AgentEvent, a: Agent) => void } = {}) {
+async function run(fs: MemoryFs, calls: Call[], o: { answer?: (prompt: string) => string | Promise<string>; ocr?: (n: number) => string; officePdf?: (bytes: Uint8Array, name: string) => Promise<Uint8Array>; mode?: 'auto' | 'readonly'; onEvent?: (e: AgentEvent, a: Agent) => void } = {}) {
   let pages = 0;
   const docs = { ...documents, renderPdfPages: async (_b: Uint8Array, p: number[]) => p.map((page) => ({ page, dataUrl: 'data:image/png;base64,AAAA' })) };
   const gateway = o.ocr ? ({ ocr: async () => ({ text: o.ocr!(++pages) }) } as never) : undefined;
@@ -19,7 +19,7 @@ async function run(fs: MemoryFs, calls: Call[], o: { answer?: (prompt: string) =
   const events: AgentEvent[] = [];
   const agent: Agent = new Agent({
     model: new ScriptedModel(calls.map((c) => ({ tools: [c] }))), smallModel: o.answer ? { model: small as never, profile } : undefined, profile, fs, tools: createDefaultTools(), host: autoHost,
-    services: { documents: docs, textCache: new MemoryTextCache(), gateway }, onEvent: (e) => { events.push(e); o.onEvent?.(e, agent); },
+    services: { documents: docs, textCache: new MemoryTextCache(), gateway, officePdf: o.officePdf }, onEvent: (e) => { events.push(e); o.onEvent?.(e, agent); },
   });
   agent.setMode(o.mode ?? 'auto');
   await agent.send('los');
@@ -240,5 +240,38 @@ describe('OfficeEdit erweitert', () => {
     expect(await text(fs, 'p.pptx')).toContain('Stand 2026');
     expect(results[2]).toContain('nur bei Word');
     expect(results[5]).toMatch(/zu „drei Monate“: Üblich sind vier Wochen\./);
+  });
+});
+
+describe('PdfExport', () => {
+  const setup = () => {
+    const fs = new MemoryFs('P');
+    for (const n of ['a.docx', 'b.xlsx', 'c.pptx', 'notiz.txt']) fs.writeSync(`A/${n}`, n);
+    return fs;
+  };
+  const officePdf = async (bytes: Uint8Array, name: string) => {
+    if (name === 'b.xlsx') throw new Error('Kennwort');
+    return new TextEncoder().encode(`PDF aus ${new TextDecoder().decode(bytes)}`);
+  };
+
+  it('legt PDFs neben die Originale; was nicht klappt, steht im Ergebnis', async () => {
+    const fs = setup();
+    const { results } = await run(fs, [{ name: 'PdfExport', arguments: { pattern: '*', folder: 'A' } }], { officePdf });
+    expect(visible(fs)).toEqual(['A/a.docx', 'A/a.pdf', 'A/b.xlsx', 'A/c.pdf', 'A/c.pptx', 'A/notiz.txt']);
+    expect(await fs.readText('A/a.pdf')).toBe('PDF aus a.docx');
+    expect(results[0]).toContain('A/b.xlsx: Kennwort');
+    expect(results[0]).toContain('A/notiz.txt: keine');
+  });
+
+  it('überschreibt nur auf Wunsch und fehlt ohne Office-Editor', async () => {
+    const fs = setup();
+    fs.writeSync('A/a.pdf', 'alt');
+    const args = { paths: ['A/a.docx'] };
+    const { results } = await run(fs, [{ name: 'PdfExport', arguments: args }, { name: 'PdfExport', arguments: { ...args, overwrite: true } }], { officePdf });
+    expect(results[0]).toContain('Gibt es schon: A/a.pdf');
+    expect(await fs.readText('A/a.pdf')).toBe('PDF aus a.docx');
+    fs.writeSync('A/a.pdf', 'alt');
+    await run(fs, [{ name: 'PdfExport', arguments: { ...args, overwrite: true } }]);
+    expect(await fs.readText('A/a.pdf')).toBe('alt');
   });
 });

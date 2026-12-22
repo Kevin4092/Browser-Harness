@@ -10,7 +10,7 @@ import type { HostApi, WorkerApi, WorkerEvent } from './protocol';
 import { RpcPeer, type RpcEndpoint } from './rpc';
 import { AgentRuntime } from './runtime';
 import { createCheckpointStore } from './stores/checkpoints';
-import { DB, openKV } from './stores/kv';
+import { DB, openKV, userStorage } from './stores/kv';
 import { SessionStore } from './stores/sessions';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -39,12 +39,13 @@ peer.handle({
       python = undefined;
     }
     const shell = createShellService({ python });
+    const storage = await userStorage(args.config.user.id);
     runtime = new AgentRuntime({
       gateway,
-      sessions: new SessionStore(openKV(DB.sessions)),
-      textCacheKV: openKV(DB.textCache),
-      vectorsKV: openKV(DB.vectors),
-      checkpoints: (id) => createCheckpointStore(id) as ReturnType<typeof createCheckpointStore> & { destroy?(): Promise<void> },
+      sessions: new SessionStore(openKV(storage.db(DB.sessions))),
+      textCacheKV: openKV(storage.db(DB.textCache)),
+      vectorsKV: openKV(storage.db(DB.vectors)),
+      checkpoints: (id) => createCheckpointStore(id, storage.folder) as ReturnType<typeof createCheckpointStore> & { destroy?(): Promise<void> },
       documents,
       python,
       shell,
@@ -53,6 +54,7 @@ peer.handle({
         askUser: (questions, signal) => peer.call('askUser', { questions }, { signal }),
         approvePlan: (plan, signal) => peer.call('approvePlan', { plan }, { signal }),
         approveResearch: (req, signal) => peer.call('approveResearch', req, { signal }),
+        trustWorkspace: (req, signal) => peer.call('trustWorkspace', req, { signal }),
       },
       office: { flush: (close) => peer.call('officeFlush', { close }), run: (a) => peer.call('officeRun', a) },
       emit: (e) => peer.emit(e),
@@ -106,6 +108,12 @@ peer.handle({
   extractText: (a) => rt().extractText(a.path),
   async readFile(a, ctx) {
     const bytes = await rt().readFile(a.path);
+    const buf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.slice().buffer as ArrayBuffer);
+    ctx.transfer(buf);
+    return buf;
+  },
+  async exportPdf(a, ctx) {
+    const bytes = await rt().exportPdf(a.path);
     const buf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.slice().buffer as ArrayBuffer);
     ctx.transfer(buf);
     return buf;

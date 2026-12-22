@@ -8,7 +8,7 @@ import { useApp } from '../ui/hooks';
 
 export const TOOL_GROUPS: { label: string; hint: string; tools: string[] }[] = [
   { label: 'Lesen und suchen', hint: 'Dateien lesen, Ordner ansehen, suchen, Fassungen vergleichen, E-Rechnungen prüfen', tools: ['Read', 'List', 'Glob', 'Grep', 'SemanticSearch', 'Compare', 'InvoiceRead'] },
-  { label: 'Dateien ändern', hint: 'Schreiben, bearbeiten, verschieben, Dokumente erzeugen', tools: ['Write', 'Edit', 'OfficeScript', 'MultiEdit', 'Move', 'Copy', 'Mkdir', 'Delete', 'CreateDocument', 'OfficeEdit', 'NotebookEdit', 'PdfFormFields', 'PdfFormFill', 'PdfPages', 'PdfOcr', 'MailMerge', 'InvoiceExport', 'Calendar', 'Batch', 'Unpack', 'Zip'] },
+  { label: 'Dateien ändern', hint: 'Schreiben, bearbeiten, verschieben, Dokumente erzeugen', tools: ['Write', 'Edit', 'OfficeScript', 'MultiEdit', 'Move', 'Copy', 'Mkdir', 'Delete', 'CreateDocument', 'OfficeEdit', 'NotebookEdit', 'PdfFormFields', 'PdfFormFill', 'PdfPages', 'PdfOcr', 'PdfExport', 'MailMerge', 'InvoiceExport', 'Calendar', 'Batch', 'Unpack', 'Zip'] },
   { label: 'Python und Shell', hint: 'Auswertungen, Massenänderungen, Hintergrundaufgaben', tools: ['Python', 'Shell', 'JobOutput', 'JobStop'] },
   { label: 'Web', hint: 'Websuche und Webseiten abrufen', tools: ['WebSearch', 'WebFetch'] },
   { label: 'Wissen', hint: 'Wissenssammlungen durchsuchen und ergänzen', tools: ['KnowledgeSearch', 'KnowledgeRead', 'KnowledgeSave'] },

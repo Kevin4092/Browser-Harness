@@ -22,6 +22,8 @@ export interface Settings {
   personalStyles: OutputStyleDef[];
   /** Persönliche Berechtigungsregeln (gelten in allen Ordnern) */
   userRules: PermissionRuleSet;
+  /** Ordner-Einstellungen, denen der Nutzer vertraut; bleibt auf diesem Rechner */
+  trustedFolders: string[];
   thinking: ThinkingMode;
   /** '' = Vorgabe der Firma */
   planModelId: string;
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   personalAgents: [],
   personalStyles: [],
   userRules: {},
+  trustedFolders: [],
   thinking: 'auto',
   planModelId: '',
   notifications: false,
@@ -90,6 +93,7 @@ export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Set
   s.personalStyles = named<OutputStyleDef>(s.personalStyles, (x) => ({ name: skillName(x.name), description: String(x.description ?? ''), content: String(x.content ?? ''), source: 'personal' }));
   const r = (s.userRules ?? {}) as PermissionRuleSet;
   s.userRules = { allow: ruleList(r.allow), ask: ruleList(r.ask), deny: ruleList(r.deny) };
+  s.trustedFolders = ruleList(s.trustedFolders).slice(-200);
   if (!['auto', 'on', 'off'].includes(s.thinking)) s.thinking = 'auto';
   if (typeof s.planModelId !== 'string') s.planModelId = '';
   s.notifications = s.notifications === true;

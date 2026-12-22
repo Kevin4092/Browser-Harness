@@ -17,7 +17,11 @@ import { PLUGIN_CONFIG, PLUGIN_GUID, PLUGIN_HTML, PLUGIN_JS } from './office-plu
 const TYPES: Record<string, 'word' | 'cell' | 'slide'> = { docx: 'word', xlsx: 'cell', pptx: 'slide' };
 const MAX_PER_USER = 6;
 const SESSION_MS = 12 * 3600_000;
+/** Der Editor holt die Datei sofort; bleibt das aus, wird sie nicht länger im Speicher gehalten */
+const UNFETCHED_MS = 10 * 60_000;
 const SAVE_TIMEOUT_MS = 30_000;
+const PDF_TIMEOUT_MS = 90_000;
+const MAX_PDF_PER_USER = 2;
 
 interface Session {
   id: string;
@@ -27,6 +31,7 @@ interface Session {
   key: string;
   /** nur bis der Editor die Datei geholt hat */
   bytes?: Uint8Array;
+  fetched?: boolean;
   created: number;
   waiting: Map<string, { resolve(b: Uint8Array | null): void; reject(e: Error): void }>;
 }
@@ -34,6 +39,14 @@ interface Session {
 export function officeEditorRoutes(ctx: Ctx): { api: Hono<AppEnv>; open: Hono<AppEnv> } {
   const cfg = ctx.config.officeEditor;
   const sessions = new Map<string, Session>();
+  /** Dateien, die gerade in PDF umgewandelt werden; nur so lange im Speicher */
+  const converting = new Map<string, { userId: string; bytes: Uint8Array }>();
+  const heldBytes = () => {
+    let n = 0;
+    for (const s of sessions.values()) n += s.bytes?.length ?? 0;
+    for (const x of converting.values()) n += x.bytes.length;
+    return n;
+  };
   const secret = new TextEncoder().encode(cfg?.secret ?? '');
   const sign = (payload: Record<string, unknown>) => new SignJWT(payload).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('12h').sign(secret);
   /** Signierte Anfrage des Editors; liefert den Inhalt oder null */
@@ -47,13 +60,29 @@ export function officeEditorRoutes(ctx: Ctx): { api: Hono<AppEnv>; open: Hono<Ap
       return null;
     }
   };
+  /** Die Adresse nennt den Editor, wie ihn der Browser sieht; abgeholt wird immer auf dem internen Weg */
+  const fetchResult = async (address: string, signal: AbortSignal): Promise<Uint8Array> => {
+    const u = new URL(address);
+    // Sonst könnte „x:@fremd/…“ den Rechnernamen austauschen
+    if (!/^https?:$/.test(u.protocol)) throw new Error('Unerwartete Adresse der gespeicherten Fassung.');
+    const base = new URL(cfg!.url).pathname.replace(/\/$/, '');
+    const path = base && u.pathname.startsWith(`${base}/`) ? u.pathname.slice(base.length) : u.pathname;
+    const res = await ctx.fetch(`${cfg!.internalUrl}${path}${u.search}`, { signal });
+    if (!res.ok) throw new Error(`Gespeicherte Fassung nicht abrufbar (${res.status}).`);
+    return new Uint8Array(await res.arrayBuffer());
+  };
   const drop = (s: Session) => {
     sessions.delete(s.id);
     for (const w of s.waiting.values()) w.reject(new Error('Die Sitzung im Office-Editor ist beendet.'));
   };
   const sweep = () => {
-    for (const s of sessions.values()) if (Date.now() - s.created > SESSION_MS) drop(s);
+    for (const s of sessions.values()) {
+      const age = Date.now() - s.created;
+      if (age > SESSION_MS || (s.bytes && !s.fetched && age > UNFETCHED_MS)) drop(s);
+    }
   };
+  // räumt auch ohne neue Anfrage auf
+  if (cfg) setInterval(sweep, 60_000).unref();
 
   const api = new Hono<AppEnv>();
   api.use('*', async (c, next) => {
@@ -76,6 +105,9 @@ export function officeEditorRoutes(ctx: Ctx): { api: Hono<AppEnv>; open: Hono<Ap
     if (!bytes.length) return c.json(errorBody('Die Datei ist leer.'), 400);
     const mine = [...sessions.values()].filter((s) => s.userId === user.id).sort((a, b) => a.created - b.created);
     while (mine.length >= MAX_PER_USER) drop(mine.shift()!);
+    if (heldBytes() + bytes.length > ctx.config.limits.officeHeldBytes) {
+      return c.json(errorBody('Gerade sind sehr viele Dokumente im Office-Editor geöffnet. Bitte versuch es in ein paar Minuten erneut.'), 503);
+    }
 
     const id = randomUUID();
     const s: Session = { id, userId: user.id, ext, key: `bh-${id}`, bytes, created: Date.now(), waiting: new Map() };
@@ -121,6 +153,37 @@ export function officeEditorRoutes(ctx: Ctx): { api: Hono<AppEnv>; open: Hono<Ap
     return c.json({ id, script: `${cfg!.url}/web-apps/apps/api/documents/api.js`, config: { ...config, token: await sign(config) } });
   });
 
+  // Datei in PDF umwandeln: der Editor holt sie wie beim Öffnen ab und nennt danach die Adresse des Ergebnisses
+  api.post('/pdf', bodyLimit({ maxSize: ctx.config.limits.fileBodyBytes, onError: (c) => c.json(errorBody('Die Datei ist zu groß.'), 413) }), async (c) => {
+    const user = c.get('user')!;
+    const ext = (c.req.query('name') ?? '').split('.').pop()!.toLowerCase();
+    if (!TYPES[ext]) return c.json(errorBody('Als PDF speichern geht nur mit Word-, Excel- und PowerPoint-Dateien (docx, xlsx, pptx).'), 400);
+    if ([...converting.values()].filter((x) => x.userId === user.id).length >= MAX_PDF_PER_USER) return c.json(errorBody('Es werden schon zwei Dateien von dir umgewandelt. Bitte warte kurz.'), 429);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (!bytes.length) return c.json(errorBody('Die Datei ist leer.'), 400);
+    if (heldBytes() + bytes.length > ctx.config.limits.officeHeldBytes) return c.json(errorBody('Der Office-Editor ist gerade ausgelastet. Bitte versuch es in ein paar Minuten erneut.'), 503);
+    const id = randomUUID();
+    converting.set(id, { userId: user.id, bytes });
+    const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(PDF_TIMEOUT_MS)]);
+    try {
+      const order = { async: false, filetype: ext, outputtype: 'pdf', key: `bh-pdf-${id}`, title: 'dokument.pdf', url: `${cfg!.gatewayUrl}/office-editor/files/${id}` };
+      const res = await ctx.fetch(`${cfg!.internalUrl}/converter?shardkey=${encodeURIComponent(order.key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ ...order, token: await sign(order) }),
+        signal,
+      });
+      const r = (await res.json()) as { fileUrl?: string; error?: number };
+      if (!r.fileUrl) return c.json(errorBody(r.error === -5 ? 'Die Datei ist mit einem Kennwort geschützt.' : `Der Office-Editor konnte die Datei nicht umwandeln (Fehler ${r.error ?? res.status}).`), 502);
+      return c.body((await fetchResult(r.fileUrl, signal)) as Uint8Array<ArrayBuffer>, 200, { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' });
+    } catch (e) {
+      const late = e instanceof Error && e.name === 'TimeoutError';
+      return c.json(errorBody(late ? 'Das Umwandeln hat zu lange gedauert.' : 'Der Office-Editor ist nicht erreichbar.'), 502);
+    } finally {
+      converting.delete(id);
+    }
+  });
+
   // Aktuellen Stand holen; 204 = seit dem letzten Mal nichts geändert
   api.post('/:id/save', async (c) => {
     const s = own(c);
@@ -163,8 +226,13 @@ export function officeEditorRoutes(ctx: Ctx): { api: Hono<AppEnv>; open: Hono<Ap
   open.get('/files/:id', async (c) => {
     const s = sessions.get(c.req.param('id'));
     const p = await verified(c);
+    const order = converting.get(c.req.param('id'));
+    if (order && p && String(p.url ?? '').endsWith(`/files/${c.req.param('id')}`)) {
+      return c.body(order.bytes as Uint8Array<ArrayBuffer>, 200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+    }
     if (!s?.bytes || !p || !String(p.url ?? '').endsWith(`/files/${s.id}`)) return c.text('Nicht erlaubt', 403);
     const { bytes } = s;
+    s.fetched = true;
     setTimeout(() => delete s.bytes, 60_000).unref();
     return c.body(bytes as Uint8Array<ArrayBuffer>, 200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
   });
@@ -178,15 +246,7 @@ export function officeEditorRoutes(ctx: Ctx): { api: Hono<AppEnv>; open: Hono<Ap
       const w = s.waiting.get(p.userdata);
       if (w && (p.status === 6 || p.status === 2) && typeof p.url === 'string') {
         try {
-          // Die Adresse nennt den Editor, wie ihn der Browser sieht; abgeholt wird immer auf dem internen Weg
-          const u = new URL(p.url);
-          // Sonst könnte „x:@fremd/…“ den Rechnernamen austauschen
-          if (!/^https?:$/.test(u.protocol)) throw new Error('Unerwartete Adresse der gespeicherten Fassung.');
-          const base = new URL(cfg!.url).pathname.replace(/\/$/, '');
-          const path = base && u.pathname.startsWith(`${base}/`) ? u.pathname.slice(base.length) : u.pathname;
-          const res = await ctx.fetch(`${cfg!.internalUrl}${path}${u.search}`, { signal: AbortSignal.timeout(SAVE_TIMEOUT_MS) });
-          if (!res.ok) throw new Error(`Gespeicherte Fassung nicht abrufbar (${res.status}).`);
-          w.resolve(new Uint8Array(await res.arrayBuffer()));
+          w.resolve(await fetchResult(p.url, AbortSignal.timeout(SAVE_TIMEOUT_MS)));
         } catch (e) {
           w.reject(e instanceof Error ? e : new Error(String(e)));
         }

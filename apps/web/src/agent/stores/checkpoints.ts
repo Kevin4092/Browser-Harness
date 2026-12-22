@@ -147,7 +147,12 @@ export function opfsRoot(): (() => Promise<DirLike>) | null {
   return () => sm.getDirectory() as unknown as Promise<DirLike>;
 }
 
-export function createCheckpointStore(sessionId: string): CheckpointStore {
+/** Wurzel eines Nutzers: `folder` unterhalb der gegebenen Wurzel, '' = die Wurzel selbst */
+export function userRoot(root: () => Promise<DirLike>, folder: string): () => Promise<DirLike> {
+  return folder ? async () => (await root()).getDirectoryHandle(folder, { create: true }) : root;
+}
+
+export function createCheckpointStore(sessionId: string, folder = ''): CheckpointStore {
   const root = opfsRoot();
-  return root ? new OpfsCheckpointStore(root, sessionId) : new MemoryCheckpointStore();
+  return root ? new OpfsCheckpointStore(userRoot(root, folder), sessionId) : new MemoryCheckpointStore();
 }

@@ -20,7 +20,7 @@ class LazyPython implements PythonService {
 
   async run(code: string, options: PythonRunOptions): Promise<PythonRunResult> {
     if (!this.handle) {
-      this.handle = createNodePythonService({ packages: this.packages });
+      this.handle = createNodePythonService({ packages: this.packages, network: this.packages.length > 0 });
       this.ready = this.handle.warmup().catch(() => undefined);
     }
     await this.ready;

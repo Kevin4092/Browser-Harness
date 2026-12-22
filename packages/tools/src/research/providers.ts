@@ -67,6 +67,7 @@ export function webAccess(ctx: ToolContext): WebAccess {
       const check = await ctx.gate?.('WebSearch', { query }, signal);
       if (check?.action === 'deny' || (check?.action === 'ask' && !approved)) throw new SkipSource(check.action === 'deny' ? (check.reason ?? 'Websuche gesperrt') : 'Websuche braucht laut Regel eine Rückfrage');
       const { results, unresponsive } = await gw.webSearch(query, 10, signal, { background: true });
+      ctx.urls?.add(results.map((r) => r.url));
       const hits = results.flatMap((r, i) => {
         const url = normalizeUrl(r.url);
         return url ? [candidate(url, r.title, r.snippet, (10 - i) / 10)] : [];

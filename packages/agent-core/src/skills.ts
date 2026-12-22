@@ -1,4 +1,4 @@
-import { type FileSystem, joinPath, MountFs } from '@bh/fs';
+import { type FileSystem, joinPath, mountNames } from '@bh/fs';
 import type { GatewayClient, Skill, SkillInfo } from '@bh/model-client';
 
 /** Einfacher Frontmatter-Parser (--- key: value ---), ohne YAML-Abhängigkeit. */
@@ -26,6 +26,7 @@ export interface SkillSource {
 
 export class SkillRegistry {
   private cache: SkillInfo[] = [];
+  private owner = new Map<string, SkillSource>();
   constructor(private sources: SkillSource[] = []) {}
 
   addSource(source: SkillSource): void {
@@ -34,9 +35,17 @@ export class SkillRegistry {
 
   async refresh(): Promise<SkillInfo[]> {
     const lists = await Promise.all(this.sources.map((s) => s.list().catch(() => [] as SkillInfo[])));
-    // Spätere Quellen (Arbeitsordner) überschreiben frühere (Firma) bei gleichem Namen
+    // Bei gleichem Namen gewinnt die spätere Quelle; ein Ordner ersetzt aber nichts, was es schon gibt
     const map = new Map<string, SkillInfo>();
-    for (const l of lists) for (const s of l) map.set(s.name, s);
+    this.owner.clear();
+    lists.forEach((l, i) => {
+      for (const s of l) {
+        const before = map.get(s.name);
+        if (s.source === 'workspace' && before && before.source !== 'workspace') continue;
+        map.set(s.name, s);
+        this.owner.set(s.name, this.sources[i]!);
+      }
+    });
     this.cache = [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
     return this.cache;
   }
@@ -46,7 +55,8 @@ export class SkillRegistry {
   }
 
   async load(name: string): Promise<Skill | null> {
-    for (const src of [...this.sources].reverse()) {
+    const owner = this.owner.get(name);
+    for (const src of owner ? [owner] : [...this.sources].reverse()) {
       const s = await src.load(name).catch(() => null);
       if (s) return s;
     }
@@ -69,7 +79,7 @@ export function gatewaySkillSource(gateway: GatewayClient, infos: SkillInfo[]): 
 
 /** Skills im Arbeitsordner unter .harness/skills/<name>/SKILL.md */
 export function workspaceSkillSource(fs: FileSystem, dir = '.harness/skills'): SkillSource {
-  const roots = () => (fs instanceof MountFs && fs.size > 1 ? fs.entries().map(([n]) => joinPath(n, dir)) : [dir]);
+  const roots = () => (mountNames(fs).length ? mountNames(fs).map((n) => joinPath(n, dir)) : [dir]);
   return {
     async list() {
       const out: SkillInfo[] = [];

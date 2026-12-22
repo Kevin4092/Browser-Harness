@@ -4,6 +4,7 @@ import { createApp, VERSION } from './app.js';
 import { loadConfig } from './config.js';
 import { purgeOld } from './db.js';
 import { purgeFeedbackCases } from './feedback.js';
+import { installProcessGuards } from './process-guards.js';
 
 const config = loadConfig();
 const { app, ctx, close } = createApp({ config });
@@ -25,15 +26,19 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
   if (config.auth.mode === 'dev') console.log('  Achtung: Der Entwicklungsmodus ist nur für lokale Tests gedacht.');
 });
 
-function shutdown() {
+let stopping = false;
+function shutdown(code = 0) {
+  if (stopping) return;
+  stopping = true;
   console.log('Gateway wird beendet …');
   server.close(() => {
     ctx.db.close();
-    void closed.finally(() => process.exit(0));
+    void closed.finally(() => process.exit(code));
   });
   // Browser-Sitzungen beenden; deren Streams halten den Server sonst offen
   const closed = close();
-  setTimeout(() => process.exit(0), 5000).unref();
+  setTimeout(() => process.exit(code), 5000).unref();
 }
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+process.on('SIGTERM', () => shutdown());
+process.on('SIGINT', () => shutdown());
+installProcessGuards(process, () => shutdown(1));

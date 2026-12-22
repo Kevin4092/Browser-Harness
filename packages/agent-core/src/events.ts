@@ -36,6 +36,8 @@ export type AgentEvent =
   | { type: 'tool_end'; id: string; result: ToolResultView }
   | { type: 'todos'; todos: TodoItem[] }
   | { type: 'mode'; mode: PermissionMode }
+  /** Der Nutzer vertraut den Einstellungen eines Ordners (merken, damit nicht erneut gefragt wird) */
+  | { type: 'workspace_trusted'; fingerprint: string }
   | { type: 'usage'; usage: Usage; contextTokens: number; contextWindow: number; total: SessionUsage }
   | { type: 'compaction'; beforeTokens: number; afterTokens: number }
   | { type: 'queued'; position: number }
@@ -125,6 +127,17 @@ export interface ResearchPlanRequest {
 
 export type ResearchPlanDecision = { approved: true; plan: ResearchPlan } | { approved: false; feedback?: string };
 
+/** Was ein Ordner mitbringt und erst nach Zustimmung gilt */
+export interface WorkspaceTrustRequest {
+  folder: string;
+  /** Regeln, die Rückfragen abschalten würden */
+  allow: string[];
+  /** Skripte, die automatisch laufen würden */
+  hooks: { event: string; language: string; script: string }[];
+  /** Befehle, die beim Aufruf Werkzeuge ohne Rückfrage benutzen würden */
+  commands: { name: string; allowedTools: string[] }[];
+}
+
 /** Interaktive Rückfragen an die Oberfläche */
 export interface HostCallbacks {
   /** `signal` (optional): Abbruch zieht die offene Rückfrage in der Oberfläche zurück */
@@ -134,6 +147,8 @@ export interface HostCallbacks {
   approvePlan(plan: string, signal: AbortSignal): Promise<PlanApproval>;
   /** Plan einer Recherche bestätigen; ohne diese Funktion wird approvePlan verwendet */
   approveResearch?(req: ResearchPlanRequest, signal: AbortSignal): Promise<ResearchPlanDecision>;
+  /** Darf der Ordner eigene Erlaubnisse und Skripte mitbringen? Ohne diese Funktion: nein */
+  trustWorkspace?(req: WorkspaceTrustRequest, signal: AbortSignal): Promise<boolean>;
 }
 
 /** Host ohne Oberfläche (Evals): erlaubt alles, beantwortet Fragen mit der ersten Option */

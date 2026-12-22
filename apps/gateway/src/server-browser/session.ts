@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { type BrowserDialog, type BrowserEvent, type BrowserInput, type BrowserInputResult, type BrowserTab, encodeEvent, encodeFrame, FRAME_IMAGE, FRAME_PING } from '@bh/model-client';
 import type { Cdp } from './cdp.js';
 import type { ServerBrowserConfig } from './config.js';
-import { keyEvent } from './keys.js';
+import { clipboardKey, keyEvent } from './keys.js';
 import { type BrowserConnection, connectBrowser } from './launch.js';
 import { decide, makePolicy, normalizeHost, type Policy, portOf } from './policy.js';
 import { EgressProxy } from './proxy.js';
@@ -222,6 +222,11 @@ export class Session {
   readonly tickets = new Map<string, { fingerprint: string; expires: number }>();
   agentBusy = false;
   ended = false;
+  /**
+   * Eigene Zwischenablage dieser Sitzung. Die von Chromium teilen sich alle Nutzer des Prozesses, deshalb wird sie nie
+   * gelesen. `shared`: durfte der Agent den Tab sehen, aus dem kopiert wurde?
+   */
+  clipboard: { text: string; html: string; tab: string; shared: boolean } | null = null;
   private tabSeq = 0;
   private stream?: Stream;
   private casting?: string;
@@ -305,7 +310,7 @@ export class Session {
     await Promise.all(setup.map((p) => p.catch(() => undefined)));
     this.ready.add(info.targetId);
     this.attached.get(info.targetId)?.();
-    if (opener) await this.activate(tab.id);
+    if (opener) await this.activate(tab.id).catch(() => undefined);
     this.changed();
   }
 
@@ -419,7 +424,7 @@ export class Session {
         return;
       case 'Page.javascriptDialogOpening':
         tab.openDialog({ type: params.type, message: String(params.message ?? '').slice(0, 2000), ...(params.type === 'prompt' ? { defaultPrompt: String(params.defaultPrompt ?? '') } : {}) });
-        if (this.activeId !== tab.id) void this.activate(tab.id);
+        if (this.activeId !== tab.id) void this.activate(tab.id).catch(() => undefined);
         this.changed();
         return;
       case 'Page.javascriptDialogClosed':
@@ -446,6 +451,23 @@ export class Session {
         () => undefined,
       );
     }, 400);
+  }
+
+  // ───────────── Zwischenablage ─────────────
+
+  /** Markierung der Seite merken; ohne Markierung bleibt wie gewohnt das zuletzt Kopierte stehen */
+  async copy(tab: Tab, cut: boolean): Promise<{ text: string; html: string }> {
+    const s = await tab.unlessDialog(tab.call<{ text: string; html: string; editable?: boolean }>('selection'));
+    if (!s?.text) return { text: '', html: '' };
+    this.clipboard = { text: s.text, html: s.html, tab: tab.id, shared: tab.shared && !tab.paused };
+    // Gelöscht wird nur in Eingabefeldern: Anderswo löscht die Entf-Taste oft ganze Einträge
+    if (cut && s.editable) for (const action of ['down', 'up'] as const) await tab.unlessDialog(tab.send('Input.dispatchKeyEvent', keyEvent({ action, key: 'Delete' })));
+    return { text: s.text, html: s.html };
+  }
+
+  async paste(tab: Tab, text: string, html = ''): Promise<void> {
+    const r = await tab.unlessDialog(tab.call<{ inserted: boolean }>('paste', html, text));
+    if (r && !r.inserted) await tab.unlessDialog(tab.send('Input.insertText', { text }));
   }
 
   // ───────────── Bild- und Zustandsstrom ─────────────
@@ -654,8 +676,10 @@ export class Session {
     }
     switch (e.type) {
       case 'mouse':
+        // Die mittlere Taste fügt unter Linux die Markierung ein, auch die eines anderen Nutzers
+        if (e.button === 'middle') return;
         await tab.unlessDialog(
-          tab.send('Input.dispatchMouseEvent', { type: e.action === 'move' ? 'mouseMoved' : e.action === 'down' ? 'mousePressed' : 'mouseReleased', x: e.x, y: e.y, button: e.button ?? 'none', buttons: e.buttons ?? 0, clickCount: e.clickCount ?? 0, modifiers: e.modifiers ?? 0 }),
+          tab.send('Input.dispatchMouseEvent', { type: e.action === 'move' ? 'mouseMoved' : e.action === 'down' ? 'mousePressed' : 'mouseReleased', x: e.x, y: e.y, button: e.button ?? 'none', buttons: (e.buttons ?? 0) & ~4, clickCount: e.clickCount ?? 0, modifiers: e.modifiers ?? 0 }),
         );
         if (e.action === 'move') await this.updateCursor(tab, e.x, e.y);
         else if (e.action === 'up') this.checkPause(tab);
@@ -663,22 +687,23 @@ export class Session {
       case 'wheel':
         await tab.unlessDialog(tab.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: e.x, y: e.y, deltaX: e.dx, deltaY: e.dy, modifiers: e.modifiers ?? 0 }));
         return;
-      case 'key':
-        await tab.unlessDialog(tab.send('Input.dispatchKeyEvent', keyEvent(e)));
+      case 'key': {
+        const op = clipboardKey(e);
+        if (!op) await tab.unlessDialog(tab.send('Input.dispatchKeyEvent', keyEvent(e)));
+        else if (e.action === 'down') {
+          if (op !== 'paste') return { clipboard: await this.copy(tab, op === 'cut') };
+          if (this.clipboard) await this.paste(tab, this.clipboard.text, this.clipboard.html);
+        }
         return;
+      }
       case 'text':
         await tab.unlessDialog(tab.send('Input.insertText', { text: e.text }));
         return;
-      case 'paste': {
-        const r = await tab.unlessDialog(tab.call<{ inserted: boolean }>('paste', e.html ?? '', e.text));
-        if (r && !r.inserted) await tab.unlessDialog(tab.send('Input.insertText', { text: e.text }));
-        return;
-      }
-      case 'copy': {
-        const clipboard = await tab.unlessDialog(tab.call<{ text: string; html: string }>('selection'));
-        if (e.cut && clipboard?.text) for (const action of ['down', 'up'] as const) await tab.unlessDialog(tab.send('Input.dispatchKeyEvent', keyEvent({ action, key: 'Delete' })));
-        return { clipboard: clipboard ?? { text: '', html: '' } };
-      }
+      case 'paste':
+        // Vom Rechner des Nutzers. Nicht merken: Es kann ein Kennwort sein, und der Agent könnte es sonst wieder einfügen
+        return this.paste(tab, e.text, e.html);
+      case 'copy':
+        return { clipboard: await this.copy(tab, !!e.cut) };
     }
   }
 
@@ -705,6 +730,8 @@ export class ServerBrowser {
   private byUser = new Map<string, Promise<Session>>();
   private starting?: Promise<BrowserConnection>;
   private proxy?: EgressProxy;
+  /** Für den Proxy gesperrte Ports auf diesem Rechner; der Debug-Port kommt nach dem Start des Browsers dazu */
+  private selfPorts: number[] = [];
   private sweeper?: ReturnType<typeof setInterval>;
   private emptySince = Date.now();
   private closed = false;
@@ -714,6 +741,10 @@ export class ServerBrowser {
     private o: ServerBrowserOptions = {},
   ) {
     this.policy = makePolicy(cfg.allow, cfg.publicInternet);
+    this.selfPorts.push(...(o.selfPorts ?? []));
+    const cdp = cfg.cdpUrl ? new URL(cfg.cdpUrl) : undefined;
+    // Läuft der Browser auf diesem Rechner, ist auch seine Debug-Schnittstelle tabu
+    if (cdp?.port && /^(localhost|127\.|\[::1\])/.test(cdp.hostname)) this.selfPorts.push(Number(cdp.port));
   }
 
   get count(): number {
@@ -727,7 +758,7 @@ export class ServerBrowser {
         policy: this.policy,
         host: this.cfg.proxyHost,
         port: this.cfg.proxyPort,
-        selfPorts: this.o.selfPorts,
+        selfPorts: this.selfPorts,
         ...(cdp && this.cfg.proxyHost !== '127.0.0.1' ? { clientHost: cdp.hostname } : {}),
       });
       await proxy.listen();
@@ -742,6 +773,7 @@ export class ServerBrowser {
     const start = (async () => {
       const proxyUrl = await this.startProxy();
       const conn = await connectBrowser(this.cfg, proxyUrl);
+      if (conn.debugPort) this.selfPorts.push(conn.debugPort);
       const { cdp } = conn;
       cdp.on((method, params, sid) => this.onEvent(cdp, method, params, sid));
       cdp.onClose(() => {
@@ -781,7 +813,7 @@ export class ServerBrowser {
       const info = params.targetInfo;
       if (info.type === 'page') {
         const session = [...this.sessions.values()].find((s) => s.contextId === info.browserContextId);
-        if (session && !session.tabs.some((t) => t.targetId === info.targetId)) void session.adopt(params.sessionId, info);
+        if (session && !session.tabs.some((t) => t.targetId === info.targetId)) void session.adopt(params.sessionId, info).catch(() => undefined);
         else if (!session && params.waitingForDebugger) void cdp.send('Runtime.runIfWaitingForDebugger', {}, params.sessionId).catch(() => undefined);
       } else if (sid) {
         const found = this.findTab(sid) ?? [...this.sessions.values()].flatMap((session) => session.tabs.filter((t) => t.frames.has(sid)).map((tab) => ({ session, tab })))[0];
@@ -837,6 +869,15 @@ export class ServerBrowser {
       const proxyUrl = await this.startProxy();
       const { browserContextId } = await cdp.send<{ browserContextId: string }>('Target.createBrowserContext', { disposeOnDetach: true, proxyServer: proxyUrl, proxyBypassList: '<-loopback>' });
       await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny', browserContextId, eventsEnabled: true }).catch(() => undefined);
+      // Seiten dürfen die Zwischenablage nicht lesen: Dort kann Text eines anderen Nutzers liegen. Ohne diese Sperre keine Sitzung
+      try {
+        for (const permission of [{ name: 'clipboard-read' }, { name: 'clipboard-write', allowWithoutSanitization: true }]) {
+          await cdp.send('Browser.setPermission', { permission, setting: 'denied', browserContextId });
+        }
+      } catch (e) {
+        await cdp.send('Target.disposeBrowserContext', { browserContextId }).catch(() => undefined);
+        throw e;
+      }
       const session = new Session(userId, browserContextId, viewport, cdp, this.policy);
       this.sessions.set(session.id, session);
       this.o.onChange?.(this.sessions.size);

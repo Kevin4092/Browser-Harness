@@ -3,7 +3,7 @@
  * Der Stand liegt in .harness/stapel; ein erneuter Aufruf mit derselben Zieldatei macht dort weiter.
  */
 import { errorResult, fieldKey, type SheetCell, type Tool, type ToolContext } from '@bh/agent-core';
-import { basename, extname, joinPath, MountFs, normalizePath, splitPath } from '@bh/fs';
+import { basename, extname, joinPath, mountNames, normalizePath, splitPath } from '@bh/fs';
 import { lastJsonObject } from './research/json.js';
 import { excelDate, type FileSelection, selectFiles, selectionPaths, shortList } from './util.js';
 
@@ -41,7 +41,7 @@ const keyOf = (i: BatchInput) => JSON.stringify([i.instruction.trim(), columnsOf
 
 function statePath(i: BatchInput, ctx: ToolContext): string {
   const out = normalizePath(i.output_path);
-  const root = ctx.fs instanceof MountFs && ctx.fs.size > 1 ? splitPath(out)[0]! : '';
+  const root = mountNames(ctx.fs).length ? splitPath(out)[0]! : '';
   return joinPath(root, '.harness/stapel', `${out.slice(root ? root.length + 1 : 0).replace(/\//g, '_')}.json`);
 }
 

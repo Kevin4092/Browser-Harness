@@ -375,3 +375,52 @@ describe('Office-Editor: Plugin', () => {
     expect(commands()).toEqual(['return 5', 'return 6']);
   });
 });
+
+describe('Office-Editor: als PDF speichern', () => {
+  const pdf = (app: any, name = 'brief.docx', user = 'anna', body = new Uint8Array([1, 2, 3])) =>
+    app.request(`${BASE}/api/office-editor/pdf?name=${encodeURIComponent(name)}`, { method: 'POST', headers: cookie(user), body });
+
+  /** Nachgebauter Umwandler: holt die Datei wie der echte signiert beim Gateway ab */
+  function converter(answer: Record<string, unknown> = { fileUrl: 'https://office.example.test/editor/cache/files/x/output.pdf?md5=1', endConvert: true }) {
+    const seen: { url: string; order?: any; file?: number[]; unsigned?: number }[] = [];
+    const { app } = makeApp(RAW, {
+      fetch: (async (u: any, init?: any) => {
+        const url = String(u);
+        const entry: (typeof seen)[number] = { url };
+        seen.push(entry);
+        if (!new URL(url).pathname.endsWith('/converter')) return new Response(new Uint8Array([37, 80, 68, 70]));
+        entry.order = JSON.parse(init.body);
+        const path = new URL(entry.order.url).pathname;
+        entry.unsigned = (await app.request(`${BASE}${path}`)).status;
+        entry.file = [...new Uint8Array(await (await app.request(`${BASE}${path}`, { headers: bearer(await sign({ payload: { url: entry.order.url } })) })).arrayBuffer())];
+        return Response.json(answer);
+      }) as typeof fetch,
+    });
+    return { app, seen };
+  }
+
+  it('wandelt um, holt das Ergebnis nur auf dem internen Weg und hält danach nichts mehr bereit', async () => {
+    const { app, seen } = converter();
+    const res = await pdf(app);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/pdf');
+    expect([...new Uint8Array(await res.arrayBuffer())]).toEqual([37, 80, 68, 70]);
+    expect(seen[0]).toMatchObject({ file: [1, 2, 3], unsigned: 403, order: { filetype: 'docx', outputtype: 'pdf' } });
+    const { token, ...order } = seen[0]!.order;
+    expect((await jwtVerify(token, key)).payload).toMatchObject(order);
+    // Der Dateiname bleibt im Haus
+    expect(JSON.stringify(seen)).not.toContain('brief');
+    expect(seen[1]!.url).toBe('http://office.intern/cache/files/x/output.pdf?md5=1');
+    const later = await app.request(`${BASE}${new URL(order.url).pathname}`, { headers: bearer(await sign({ payload: { url: order.url } })) });
+    expect(later.status).toBe(403);
+  });
+
+  it('lehnt andere Dateien ab und erklärt Fehler', async () => {
+    const { app } = converter({ error: -5 });
+    expect((await pdf(app, 'liste.csv')).status).toBe(400);
+    expect((await app.request(`${BASE}/api/office-editor/pdf?name=a.docx`, { method: 'POST', body: new Uint8Array([1]) })).status).toBe(401);
+    const locked = await pdf(app);
+    expect(locked.status).toBe(502);
+    expect(await locked.text()).toContain('Kennwort');
+  });
+});

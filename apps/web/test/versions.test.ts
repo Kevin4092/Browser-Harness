@@ -19,7 +19,7 @@ const config: GatewayConfig = {
   policies: [],
   skills: [],
   mcpServers: [],
-  features: { webSearch: false, webFetch: false, ocr: false, embeddings: false, convert: false, mcp: false, knowledge: false },
+  features: { webSearch: false, webFetch: false, ocr: false, embeddings: false, mcp: false, knowledge: false },
 };
 const settings = (p: Partial<RuntimeSettings> = {}): RuntimeSettings => ({
   defaultMode: 'auto', outputStyle: 'standard', modelId: '', planModelId: '', thinking: 'auto', personalInstructions: '', personalSkills: [],

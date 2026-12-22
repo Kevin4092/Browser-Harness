@@ -42,8 +42,10 @@ export class EgressProxy {
   port = 0;
 
   constructor(private o: ProxyOptions) {
-    this.server.on('request', (req, res) => void this.onRequest(req, res));
-    this.server.on('connect', (req, socket, head) => void this.onConnect(req, socket, head));
+    // Was hier schiefgeht, trifft nur diese Verbindung, nie das Gateway
+    this.server.on('request', (req, res) => void this.onRequest(req, res).catch(() => res.destroy()));
+    this.server.on('connect', (req, socket, head) => void this.onConnect(req, socket, head).catch(() => socket.destroy()));
+    this.server.on('error', () => undefined);
     this.server.on('upgrade', (_req, socket) => socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n'));
     this.server.on('connection', (s) => this.track(s));
   }
@@ -97,9 +99,17 @@ export class EgressProxy {
   }
 
   private async onRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    req.on('error', () => res.destroy());
+    res.on('error', () => res.destroy());
     const deny = () => {
       res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' });
       res.end(BLOCKED_PAGE);
+    };
+    const fail = () => {
+      if (res.writableEnded || res.destroyed) return;
+      if (res.headersSent) return void res.destroy();
+      res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Die Seite ist nicht erreichbar.');
     };
     if (!(await this.clientOk(req.socket.remoteAddress ?? ''))) return void deny();
     let url: URL;
@@ -116,18 +126,38 @@ export class EgressProxy {
     const headers: http.OutgoingHttpHeaders = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && v !== undefined) headers[k] = v;
     headers.host = url.host;
-    const out = http.request({ host, port, path: url.pathname + url.search, method: req.method, headers, lookup: route.lookup as any, agent: false }, (up) => {
-      const h: http.OutgoingHttpHeaders = {};
-      for (const [k, v] of Object.entries(up.headers)) if (!HOP.has(k) && v !== undefined) h[k] = v;
-      res.writeHead(up.statusCode ?? 502, h);
+    let out: http.ClientRequest;
+    let answered = false;
+    const answer = (up: http.IncomingMessage) => {
+      answered = true;
+      up.on('error', () => res.destroy());
+      // Bricht der Server mitten in der Antwort ab, soll der Browser das merken statt zu warten
+      up.on('close', () => !up.complete && res.destroy());
+      const status = up.statusCode ?? 0;
+      try {
+        // Alles außerhalb 200–599 (000, 099, 101 …) ist hier keine Antwort, die sich weitergeben lässt
+        if (status < 200 || status > 599) throw new Error('Status');
+        const h: http.OutgoingHttpHeaders = {};
+        for (const [k, v] of Object.entries(up.headers)) if (!HOP.has(k) && v !== undefined) h[k] = v;
+        res.writeHead(status, h);
+      } catch {
+        fail();
+        return void out.destroy();
+      }
       up.pipe(res);
+    };
+    try {
+      out = http.request({ host, port, path: url.pathname + url.search, method: req.method, headers, lookup: route.lookup as any, agent: false }, answer);
+    } catch {
+      return fail();
+    }
+    out.on('error', (e: NodeJS.ErrnoException) => (e.code === 'EBLOCKED' && !res.headersSent ? deny() : fail()));
+    out.on('upgrade', (_up, socket) => {
+      socket.destroy();
+      fail();
     });
-    out.on('error', (e: NodeJS.ErrnoException) => {
-      if (res.headersSent) return void res.destroy();
-      if (e.code === 'EBLOCKED') return void deny();
-      res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Die Seite ist nicht erreichbar.');
-    });
+    // Ende ohne Antwort und ohne Fehler (z. B. „101“ ohne Protokollwechsel)
+    out.on('close', () => !answered && fail());
     res.on('close', () => out.destroy());
     req.pipe(out);
   }
@@ -136,6 +166,8 @@ export class EgressProxy {
     this.track(socket);
     const refuse = (status: string) => socket.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
     if (!(await this.clientOk((socket as net.Socket).remoteAddress ?? ''))) return void refuse('403 Forbidden');
+    // Schon wieder weg: dann käme auch kein „close“ mehr, und die Verbindung zum Ziel bliebe offen
+    if (socket.destroyed) return;
     const m = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(req.url ?? '');
     const port = Number(m?.[2]);
     const route = m ? this.route(m[1]!, port) : null;

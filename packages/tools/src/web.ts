@@ -1,4 +1,4 @@
-import { errorResult, type Tool } from '@bh/agent-core';
+import { errorResult, type Tool, urlsIn } from '@bh/agent-core';
 
 function hostOf(url: string): string {
   try {
@@ -7,6 +7,7 @@ function hostOf(url: string): string {
     return '';
   }
 }
+const MAX_QUERY = 400;
 const inDomain = (host: string, d: string) => host === d.toLowerCase() || host.endsWith('.' + d.toLowerCase());
 
 export const WebSearchTool: Tool<{ query: string; limit?: number; allowed_domains?: string[]; blocked_domains?: string[] }> = {
@@ -25,6 +26,8 @@ export const WebSearchTool: Tool<{ query: string; limit?: number; allowed_domain
     required: ['query'],
   },
   isEnabled: ({ services }) => !!services.gateway,
+  // Eine Suchanfrage ist kurz; ganze Textstellen haben bei einer Suchmaschine nichts verloren
+  validate: (i) => (i.query.length > MAX_QUERY ? `Die Suchanfrage ist zu lang (höchstens ${MAX_QUERY} Zeichen). Suche mit wenigen Stichwörtern.` : null),
   title: (i) => `${i.query}${i.allowed_domains?.length ? ` (nur ${i.allowed_domains.join(', ')})` : ''}`,
   async run(i, ctx) {
     const gw = ctx.services.gateway!;
@@ -41,6 +44,7 @@ export const WebSearchTool: Tool<{ query: string; limit?: number; allowed_domain
         return !blocked.some((d) => inDomain(h, d));
       })
       .slice(0, limit);
+    ctx.urls?.add(results.flatMap((r) => [r.url, ...urlsIn(r.snippet)]));
     if (!results.length) return { content: `Keine Ergebnisse für "${i.query}".` };
     return {
       content: results.map((r, n) => `${n + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join('\n\n'),
@@ -69,6 +73,8 @@ export const WebFetchTool: Tool<{ url: string; prompt?: string; max_chars?: numb
     return h ? [`domain:${h}`] : [];
   },
   title: (i) => i.url,
+  askReason: (i, ctx) =>
+    !ctx.urls || ctx.urls.known(i.url) ? null : 'Diese Adresse stammt weder von dir noch aus einer Suche. Beim Abrufen erfährt der Betreiber alles, was in der Adresse steht.',
   validate(i) {
     try {
       const u = new URL(i.url);
@@ -79,6 +85,7 @@ export const WebFetchTool: Tool<{ url: string; prompt?: string; max_chars?: numb
   },
   async run(i, ctx) {
     const r = await ctx.services.gateway!.webFetch(i.url, Math.min(i.max_chars ?? 40_000, 100_000), ctx.signal);
+    ctx.urls?.add([r.url, ...urlsIn(r.markdown)]);
     if (!r.markdown.trim()) return errorResult(`Kein lesbarer Inhalt unter ${r.url} (${r.contentType}).`);
     if (i.prompt && ctx.askModel) {
       const answer = await ctx.askModel(`Beantworte anhand dieser Webseite (${r.url}): ${i.prompt}\nZitiere wichtige Stellen wörtlich. Steht die Antwort nicht auf der Seite, sag das.`, r.markdown);

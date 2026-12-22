@@ -394,6 +394,8 @@ export interface Services {
   research?: { background?: boolean; parallel?: number };
   browser?: BrowserService;
   liveOffice?: LiveOfficeService;
+  /** Word, Excel oder PowerPoint in PDF umwandeln (Office-Editor auf dem Server) */
+  officePdf?: (bytes: Uint8Array, name: string, signal?: AbortSignal) => Promise<Uint8Array>;
   documents?: DocumentService;
   python?: PythonService;
   shell?: ShellService;

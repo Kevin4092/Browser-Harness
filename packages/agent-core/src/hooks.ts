@@ -70,7 +70,7 @@ export class HookRunner {
     });
   }
 
-  async run(event: HookEvent, payload: Record<string, unknown>, opts: { fs: FileSystem; readOnly: boolean; signal?: AbortSignal; toolName?: string }): Promise<HookOutcome> {
+  async run(event: HookEvent, payload: Record<string, unknown>, opts: { fs: FileSystem | ((hook: HookDef) => FileSystem); readOnly: boolean; signal?: AbortSignal; toolName?: string }): Promise<HookOutcome> {
     const hooks = this.hooksFor(event, opts.toolName);
     const out: HookOutcome = { warnings: [], ran: [] };
     if (!hooks.length) return out;
@@ -78,6 +78,7 @@ export class HookRunner {
     const contexts: string[] = [];
     for (const hook of hooks) {
       const start = Date.now();
+      const fs = typeof opts.fs === 'function' ? opts.fs(hook) : opts.fs;
       const timeoutMs = Math.min((hook.timeoutSeconds ?? 30) * 1000, 300_000);
       let exitCode = 0;
       let stdout = '';
@@ -85,7 +86,7 @@ export class HookRunner {
       try {
         if (hook.language === 'python') {
           if (!this.services.python) throw new Error('Python ist nicht verfügbar.');
-          const r = await this.services.python.run(pythonWrapper(hook.script, input), { fs: opts.fs, readOnly: opts.readOnly, timeoutMs, signal: opts.signal });
+          const r = await this.services.python.run(pythonWrapper(hook.script, input), { fs, readOnly: opts.readOnly, timeoutMs, signal: opts.signal });
           stdout = r.stdout;
           stderr = r.stderr;
           const m = stderr.lastIndexOf(MARK);
@@ -98,7 +99,7 @@ export class HookRunner {
           }
         } else {
           if (!this.services.shell) throw new Error('Die Shell ist nicht verfügbar.');
-          const r = await this.services.shell.run(shellWrapper(hook.script, input), { fs: opts.fs, readOnly: opts.readOnly, timeoutMs, signal: opts.signal });
+          const r = await this.services.shell.run(shellWrapper(hook.script, input), { fs, readOnly: opts.readOnly, timeoutMs, signal: opts.signal });
           stdout = r.stdout;
           stderr = r.stderr;
           exitCode = r.exitCode;

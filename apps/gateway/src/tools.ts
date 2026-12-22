@@ -1,58 +1,15 @@
-/** Server-Werkzeuge: Websuche, Webabruf, OCR, Embeddings, Dokumentkonvertierung. */
-import { execFile } from 'node:child_process';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { Readability } from '@mozilla/readability';
+/** Server-Werkzeuge: Websuche, Webabruf, OCR, Embeddings. */
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { parseHTML } from 'linkedom';
-import TurndownService from 'turndown';
-import type { ConvertResult, EmbedResult, OcrResult, WebFetchResult, WebSearchResult } from '@bh/model-client';
+import type { EmbedResult, OcrResult, WebFetchResult, WebSearchResult } from '@bh/model-client';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
+import { htmlToMarkdown } from './html-markdown.mjs';
+import { convertHtml, MAX_HTML_CHARS } from './html-pool.js';
 import { HttpError } from './netguard.js';
 import { SearchGate, unresponsiveEngines } from './search-gate.js';
 
-const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-', emDelimiter: '*' });
-const DROP = new Set(['script', 'style', 'noscript', 'iframe', 'svg', 'form']);
-turndown.remove((node) => DROP.has(node.nodeName.toLowerCase()));
-
-/** HTML → lesbarer Text (Readability) → Markdown. */
-export function htmlToMarkdown(htmlIn: string, pageUrl: string): { title: string; markdown: string } {
-  const html = /<(html|body)[\s>]/i.test(htmlIn) ? htmlIn : `<html><body>${htmlIn}</body></html>`;
-  const absolutize = (doc: Document) => {
-    for (const a of Array.from(doc.querySelectorAll('a[href]'))) {
-      try {
-        a.setAttribute('href', new URL(a.getAttribute('href')!, pageUrl).toString());
-      } catch {
-        /* unverändert lassen */
-      }
-    }
-  };
-  const { document } = parseHTML(html);
-  const title = (document.querySelector('title')?.textContent ?? '').trim();
-  let content = '';
-  let articleTitle = '';
-  try {
-    absolutize(document as unknown as Document);
-    const article = new Readability(document as unknown as Document, { charThreshold: 200 }).parse();
-    if (article?.content && (article.textContent ?? '').trim().length > 200) {
-      content = article.content;
-      articleTitle = article.title ?? '';
-    }
-  } catch {
-    /* Fallback unten */
-  }
-  if (!content) {
-    const { document: d2 } = parseHTML(html);
-    for (const el of Array.from(d2.querySelectorAll('script,style,nav,footer,header,aside,noscript'))) el.remove();
-    absolutize(d2 as unknown as Document);
-    content = d2.body?.innerHTML ?? html;
-  }
-  const markdown = turndown.turndown(content).replace(/\n{3,}/g, '\n\n').trim();
-  return { title: (articleTitle || title).trim(), markdown };
-}
+export { htmlToMarkdown };
 
 function decode(buf: Buffer, contentType: string): string {
   const cs = /charset=["']?([\w-]+)/i.exec(contentType)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(buf.subarray(0, 2048).toString('latin1'))?.[1] ?? 'utf-8';
@@ -62,31 +19,6 @@ function decode(buf: Buffer, contentType: string): string {
     return buf.toString('utf8');
   }
 }
-
-let libreOfficeChecked: Promise<boolean> | undefined;
-export function detectLibreOffice(bin: string): Promise<boolean> {
-  libreOfficeChecked ??= new Promise((resolve) => {
-    execFile(bin, ['--version'], { timeout: 15_000 }, (err) => resolve(!err));
-  });
-  return libreOfficeChecked;
-}
-
-const CONVERT_TYPES: Record<string, string> = {
-  pdf: 'application/pdf',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  odt: 'application/vnd.oasis.opendocument.text',
-  ods: 'application/vnd.oasis.opendocument.spreadsheet',
-  odp: 'application/vnd.oasis.opendocument.presentation',
-  txt: 'text/plain',
-  html: 'text/html',
-  csv: 'text/csv',
-  rtf: 'application/rtf',
-};
-
-let convertRunning = 0;
-const CONVERT_MAX = 2;
 
 export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -138,7 +70,7 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
         const unresponsive = unresponsiveEngines(data.unresponsive_engines);
         // Leere Ergebnisse (Sperre, Ausfall) nicht festhalten
         return { value: { results, ...(unresponsive.length ? { unresponsive } : {}) }, cache: results.length > 0 };
-      });
+      }, c.get('user')?.id);
       count('web-search', true);
       return c.json(out);
     } catch (e) {
@@ -157,8 +89,11 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
       const type = page.contentType.split(';')[0]!.trim().toLowerCase();
       let title = '';
       let markdown: string;
+      let cut = false;
       if (type === 'text/html' || type === 'application/xhtml+xml' || type === '') {
-        ({ title, markdown } = htmlToMarkdown(decode(page.body, page.contentType), page.url));
+        const html = decode(page.body, page.contentType);
+        cut = html.length > MAX_HTML_CHARS;
+        ({ title, markdown } = await convertHtml(html, page.url, { signal: c.req.raw.signal }));
       } else if (type.startsWith('text/') || type === 'application/json' || type.endsWith('+json') || type.endsWith('xml')) {
         markdown = decode(page.body, page.contentType);
         if (type === 'application/json') {
@@ -171,7 +106,7 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
       } else {
         throw new HttpError(415, `Der Inhaltstyp ${type} kann nicht als Text gelesen werden.`);
       }
-      const truncated = page.truncated || markdown.length > maxChars;
+      const truncated = page.truncated || cut || markdown.length > maxChars;
       const out: WebFetchResult = { url: page.url, title, markdown: markdown.slice(0, maxChars), contentType: type, truncated };
       count('web-fetch', true);
       return c.json(out);
@@ -262,49 +197,6 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
       return c.json(out);
     } catch (e) {
       return fail(c, e, 'embed');
-    }
-  });
-
-  // ------------------------------------------------------------------ Konvertierung
-  r.post('/convert', files, async (c) => {
-    if (!(await detectLibreOffice(cfg.libreOfficePath))) {
-      return c.json(errorBody('Die Konvertierung ist nicht verfügbar (LibreOffice wurde nicht gefunden).'), 501);
-    }
-    const b = await readBody(c);
-    const data = typeof b?.data === 'string' ? b.data : '';
-    const to = typeof b?.to === 'string' ? b.to.toLowerCase().replace(/^\./, '') : '';
-    const filename = typeof b?.filename === 'string' ? path.basename(b.filename) : '';
-    if (!data || !filename) return c.json(errorBody('"data" und "filename" sind nötig.'), 400);
-    if (!CONVERT_TYPES[to]) return c.json(errorBody(`Zielformat "${to}" wird nicht unterstützt (${Object.keys(CONVERT_TYPES).join(', ')}).`), 400);
-    if (convertRunning >= CONVERT_MAX) return c.json(errorBody('Es laufen bereits mehrere Konvertierungen. Bitte gleich erneut versuchen.'), 429, { 'Retry-After': '5' });
-    convertRunning++;
-    let dir = '';
-    try {
-      dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bh-convert-'));
-      const base = filename.replace(/[^\p{L}\p{N}._ -]/gu, '_').replace(/^\.+/, '') || 'datei';
-      const inFile = path.join(dir, 'in', base);
-      await fs.mkdir(path.dirname(inFile));
-      await fs.writeFile(inFile, Buffer.from(data, 'base64'));
-      const outDir = path.join(dir, 'out');
-      await fs.mkdir(outDir);
-      await new Promise<void>((resolve, reject) => {
-        execFile(
-          cfg.libreOfficePath,
-          ['--headless', '--norestore', '--nolockcheck', `-env:UserInstallation=file://${path.join(dir, 'profile')}`, '--convert-to', to, '--outdir', outDir, inFile],
-          { timeout: 90_000, killSignal: 'SIGKILL', env: { ...process.env, HOME: dir } },
-          (err) => (err ? reject(new HttpError(502, (err as any).killed ? 'Zeitüberschreitung bei der Konvertierung.' : 'Die Konvertierung ist fehlgeschlagen.')) : resolve()),
-        );
-      });
-      const out = (await fs.readdir(outDir)).find((f) => f.toLowerCase().endsWith('.' + to));
-      if (!out) throw new HttpError(502, 'Die Konvertierung hat keine Datei erzeugt.');
-      const result: ConvertResult = { data: (await fs.readFile(path.join(outDir, out))).toString('base64'), filename: out, mimeType: CONVERT_TYPES[to]! };
-      count('convert', true);
-      return c.json(result);
-    } catch (e) {
-      return fail(c, e, 'convert');
-    } finally {
-      convertRunning--;
-      if (dir) fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
   });
 

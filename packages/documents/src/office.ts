@@ -465,8 +465,8 @@ export function roughLegacyText(b: Uint8Array): string {
 export function extractLegacy(bytes: Uint8Array, ext: string, options: ExtractOptions = {}): ExtractedDocument {
   const warnings = [
     ext === 'ppt' || ext === 'pps'
-      ? 'Altes PowerPoint-Format (.ppt): Bitte über das Gateway in PPTX umwandeln.'
-      : 'Altes Word-Format (.doc): Bitte über das Gateway in DOCX umwandeln.',
+      ? 'Altes PowerPoint-Format (.ppt) wird nicht unterstützt: Bitte in PowerPoint öffnen und als PPTX speichern.'
+      : 'Altes Word-Format (.doc) wird nicht unterstützt: Bitte in Word öffnen und als DOCX speichern.',
   ];
   let text = '';
   if (ext === 'doc' || ext === 'dot') {

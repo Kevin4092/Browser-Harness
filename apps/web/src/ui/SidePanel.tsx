@@ -1,4 +1,4 @@
-import { ArrowsInLineHorizontal, ArrowsOutLineHorizontal, At, BookmarkSimple, Check, DownloadSimple, X } from '@phosphor-icons/react';
+import { ArrowsInLineHorizontal, ArrowsOutLineHorizontal, At, BookmarkSimple, Check, DownloadSimple, FilePdf, X } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JobView } from '@bh/agent-core';
 import type { FileChange, PreviewData } from '../agent/protocol';
@@ -152,6 +152,7 @@ function Preview() {
   const live = useApp((s) => s.settings.liveView);
   const working = useApp((s) => s.live.running && Object.values(s.session.tools).some((t) => !t.result && ['OfficeEdit', 'OfficeScript'].includes(t.call?.name ?? '') && String(t.call!.input.path ?? '').replace(/^(\.?\/)+/, '') === s.previewPath));
   const editor = useApp((s) => !!s.config?.features.officeEditor && !!path && isEditable(path) && s.office[path]?.status !== 'failed');
+  const pdf = useApp((s) => !!s.config?.features.officeEditor && !!path && isEditable(path));
   const doc = useApp((s) => (path ? s.office[path] : undefined));
   const { data, error, loading } = useAsync<PreviewData | null>(() => (path && !editor ? app.preview(path) : Promise.resolve(null)), [path, version, editor]);
   if (!path) {
@@ -193,6 +194,11 @@ function Preview() {
           <button type="button" className="quiet-btn" onClick={() => void app.downloadFile(path)}>
             <DownloadSimple size={14} aria-hidden /> Herunterladen
           </button>
+          {pdf && (
+            <button type="button" className="quiet-btn" onClick={() => void app.downloadPdf(path)}>
+              <FilePdf size={14} aria-hidden /> Als PDF
+            </button>
+          )}
           {(document || data?.kind === 'pdf') && (
             <button type="button" className="quiet-btn only-wide" onClick={() => app.setSideNarrow(!narrow)}>
               {narrow ? <ArrowsOutLineHorizontal size={14} aria-hidden /> : <ArrowsInLineHorizontal size={14} aria-hidden />} {narrow ? 'Breiter' : 'Schmaler'}

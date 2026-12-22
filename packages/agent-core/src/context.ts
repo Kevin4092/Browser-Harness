@@ -1,4 +1,4 @@
-import { dirname, type FileSystem, isInside, joinPath, MountFs, normalizePath } from '@bh/fs';
+import { dirname, type FileSystem, isInside, joinPath, mountNames, normalizePath } from '@bh/fs';
 import type { ModelProfile, SkillInfo } from '@bh/model-client';
 import type { MemoryEntry } from './memory.js';
 import { MODE_LABELS, type PermissionMode } from './permissions.js';
@@ -22,7 +22,8 @@ export interface FolderInstructions {
 }
 
 function workspaceRoots(fs: FileSystem): string[] {
-  return fs instanceof MountFs && fs.size > 1 ? fs.entries().map(([n]) => n) : [''];
+  const names = mountNames(fs);
+  return names.length ? names : [''];
 }
 
 /**

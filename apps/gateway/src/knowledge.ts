@@ -19,8 +19,10 @@ import type {
 } from '@bh/model-client';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
+import { hasCompanyAccess } from './auth.js';
 import { backfillVectors, findHit, fold, ftsIndex, ftsRemove, ftsSearch, ftsSync, removeVectors, rrf, scheduleIndexing, searchTerms, snippetAt, vectorSearch } from './knowledge-search.js';
 
+const NO_COMPANY = 'Mit deinem Konto kannst du nichts firmenweit freigeben.';
 const VIS: KnowledgeVisibility[] = ['private', 'shared', 'department', 'company'];
 const RANK: Record<KnowledgeRole, number> = { reader: 1, editor: 2, owner: 3 };
 
@@ -58,7 +60,7 @@ export function kbRole(db: Ctx['db'], b: { id: string; owner_id: string; visibil
   };
   const m = db.prepare('SELECT role FROM kb_members WHERE base_id = ? AND user_id = ?').get(b.id, u.id) as { role: 'editor' | 'reader' } | undefined;
   if (m) bump(m.role);
-  if (b.visibility === 'company') bump(b.default_role);
+  if (b.visibility === 'company' && hasCompanyAccess(u)) bump(b.default_role);
   if (b.visibility === 'department' && b.department && u.department === b.department) bump(b.default_role);
   return best;
 }
@@ -125,14 +127,15 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     return { b, role };
   }
 
-  function cleanMembers(v: unknown, ownerId: string): KnowledgeMember[] | string {
+  function cleanMembers(v: unknown, ownerId: string, visible: boolean): KnowledgeMember[] | string {
     if (v === undefined) return [];
     if (!Array.isArray(v) || v.length > 200) return '"members" muss eine Liste mit höchstens 200 Einträgen sein.';
     const out = new Map<string, KnowledgeMember>();
     for (const m of v) {
       if (!m || typeof m.userId !== 'string' || !m.userId || !['editor', 'reader'].includes(m.role)) return 'Jedes Mitglied braucht "userId" und "role" (editor oder reader).';
       if (m.userId === ownerId) continue;
-      const known = db.prepare('SELECT name FROM users_dir WHERE id = ?').get(m.userId) as { name: string } | undefined;
+      // Ohne Verzeichniszugriff keine Namen zu fremden Kennungen nachschlagen
+      const known = visible ? (db.prepare('SELECT name FROM users_dir WHERE id = ?').get(m.userId) as { name: string } | undefined) : undefined;
       out.set(m.userId, { userId: m.userId, name: known?.name ?? (typeof m.name === 'string' ? m.name.slice(0, 100) : undefined), role: m.role });
     }
     return [...out.values()];
@@ -171,8 +174,9 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!name || name.length > 100) return c.json(errorBody('"name" fehlt oder ist zu lang (höchstens 100 Zeichen).'), 400);
     if (!VIS.includes(b.visibility)) return c.json(errorBody(`"visibility" muss ${VIS.join(', ')} sein.`), 400);
     if (b.visibility === 'department' && !u.department) return c.json(errorBody('Für eine Abteilungssammlung braucht dein Konto eine Abteilung.'), 400);
+    if (b.visibility === 'company' && !hasCompanyAccess(u)) return c.json(errorBody(NO_COMPANY, 'forbidden'), 403);
     const description = typeof b.description === 'string' ? b.description.slice(0, 500) : '';
-    const members = cleanMembers(b.members, u.id);
+    const members = cleanMembers(b.members, u.id, hasCompanyAccess(u));
     if (typeof members === 'string') return c.json(errorBody(members), 400);
     const mine = (db.prepare('SELECT COUNT(*) AS n FROM kb WHERE owner_id = ?').get(u.id) as { n: number }).n;
     if (mine >= 100) return c.json(errorBody('Du hast bereits 100 Sammlungen angelegt.'), 413);
@@ -209,12 +213,13 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     if (b.visibility !== undefined) {
       if (!VIS.includes(b.visibility)) return c.json(errorBody(`"visibility" muss ${VIS.join(', ')} sein.`), 400);
       if (b.visibility === 'department' && !u.department) return c.json(errorBody('Für eine Abteilungssammlung braucht dein Konto eine Abteilung.'), 400);
+      if (b.visibility === 'company' && !hasCompanyAccess(u)) return c.json(errorBody(NO_COMPANY, 'forbidden'), 403);
       row.visibility = b.visibility;
       row.department = b.visibility === 'department' ? (u.department ?? '') : '';
     }
     if (b.defaultRole !== undefined) row.default_role = b.defaultRole === 'editor' ? 'editor' : 'reader';
     if (b.members !== undefined) {
-      const m = cleanMembers(b.members, u.id);
+      const m = cleanMembers(b.members, u.id, hasCompanyAccess(u));
       if (typeof m === 'string') return c.json(errorBody(m), 400);
       saveMembers(row.id, m);
     }
@@ -371,6 +376,7 @@ export function userDirectoryRoute(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   r.get('/', (c) => {
     const me = c.get('user')!;
+    if (!hasCompanyAccess(me)) return c.json({ users: [] });
     const q = fold(c.req.query('q') ?? '').trim();
     const rows = ctx.db.prepare('SELECT id, name, department FROM users_dir WHERE id <> ? ORDER BY name').all(me.id) as { id: string; name: string; department: string }[];
     const users: DirectoryUser[] = rows

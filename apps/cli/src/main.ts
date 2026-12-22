@@ -6,6 +6,7 @@
  *   npx tsx apps/cli/src/main.ts -p "…" --gateway https://harness.firma.local --token $TOKEN --ausgabe json
  */
 import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   Agent,
@@ -45,6 +46,11 @@ Arbeitsordner und Rechte:
   --erlaube <regel>             Regel wie "Shell(ls *)" oder "Write(Berichte/**)" (mehrfach)
   --verbiete <regel>            Verbotsregel (mehrfach)
   --erlaube-loeschen            Löschen (Papierkorb) ohne Rückfrage erlauben
+  --vertraue-ordner             Erlaubnisse und Skripte (Hooks) aus dem Ordner gelten lassen; sonst zählen
+                                 nur seine Verbote. Nur für Ordner, deren Einstellungen du kennst
+  --python                      Python erlauben. Läuft abgeschottet in einem eigenen Prozess ohne Zugriff auf
+                                 deinen Rechner; das Netz ist erst ab Node 25 gesperrt. Zusatzpakete (pandas …) nur
+                                 mit einer vollständigen Pyodide-Kopie: BH_PYODIDE_DIR=<ordner>
 
 Ablauf und Ausgabe:
   --sitzung <datei.json>        Sitzung laden (falls vorhanden) und danach speichern → fortsetzen
@@ -70,6 +76,8 @@ async function main(): Promise<number> {
       erlaube: { type: 'string', multiple: true },
       verbiete: { type: 'string', multiple: true },
       'erlaube-loeschen': { type: 'boolean' },
+      'vertraue-ordner': { type: 'boolean' },
+      python: { type: 'boolean' },
       sitzung: { type: 'string' },
       'max-schritte': { type: 'string' },
       denken: { type: 'string' },
@@ -114,7 +122,8 @@ async function main(): Promise<number> {
   for (const dir of values.ordner?.length ? values.ordner : [process.cwd()]) fs.mount(new NodeFs(dir));
 
   // Dienste
-  const python = createNodePythonService();
+  if (values.python && Number(process.versions.node.split('.')[0]) < 25) log('Hinweis: Mit diesem Node kann Python-Code ins Netz. Ab Node 25 ist das gesperrt.');
+  const python = values.python ? createNodePythonService(process.env.BH_PYODIDE_DIR ? { indexURL: resolve(process.env.BH_PYODIDE_DIR) } : {}) : undefined;
   const services = { documents: createDocumentService(), shell: createShellService({ python }), python, gateway, textCache: new MemoryTextCache() };
 
   // Erweiterungen
@@ -137,6 +146,11 @@ async function main(): Promise<number> {
       if (req.kind === 'destructive' && values['erlaube-loeschen']) return { decision: 'allow' };
       log(`  ✗ abgelehnt (keine Rückfrage möglich): ${req.toolLabel} ${req.title}`);
       return { decision: 'deny', feedback: 'Headless-Modus: keine Rückfrage möglich. Diese Aktion ist nicht erlaubt; arbeite ohne sie weiter oder beschreibe, was der Nutzer selbst tun muss.' };
+    },
+    async trustWorkspace(req) {
+      if (values['vertraue-ordner']) return true;
+      log(`Hinweis: Erlaubnisse und Skripte aus dem Ordner „${req.folder}“ gelten nicht (mit --vertraue-ordner einschalten).`);
+      return false;
     },
     async askUser(questions) {
       log(`  ? Rückfrage nicht möglich, wähle jeweils die erste Option: ${questions.map((q) => q.question).join(' | ')}`);
@@ -201,7 +215,7 @@ async function main(): Promise<number> {
   });
   await agent.send(prompt);
   for (const c of await agent.workspace.changesSince(turn)) changed.add(c.kind === 'move' ? `${c.from} → ${c.to}` : c.path);
-  python.dispose?.();
+  python?.dispose?.();
 
   if (values.sitzung) await writeFile(values.sitzung, JSON.stringify(agent.state));
 

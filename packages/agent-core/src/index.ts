@@ -14,3 +14,5 @@ export * from './extensions.js';
 export * from './hooks.js';
 export * from './jobs.js';
 export * from './session-utils.js';
+export * from './shell-rules.js';
+export * from './urls.js';

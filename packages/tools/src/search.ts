@@ -1,5 +1,5 @@
 import { type Services, type Tool, type ToolContext, type VectorEntry } from '@bh/agent-core';
-import { type FileSystem, isInside, normalizePath } from '@bh/fs';
+import { type FileSystem, isInside, isReadable, normalizePath } from '@bh/fs';
 import type { GatewayClient } from '@bh/model-client';
 import MiniSearch from 'minisearch';
 import { DOCUMENT_KINDS, decodeWithInfo, detectKind } from './util.js';
@@ -120,7 +120,7 @@ export class SemanticIndex {
   async search(query: string, opts: { path?: string; limit?: number; signal?: AbortSignal } = {}): Promise<{ path: string; text: string; score: number }[]> {
     const limit = opts.limit ?? 8;
     const root = normalizePath(opts.path ?? '');
-    const all = (await this.services.vectors!.all()).filter((e) => e.chunk >= 0 && isInside(e.path, root));
+    const all = (await this.services.vectors!.all()).filter((e) => e.chunk >= 0 && isInside(e.path, root) && isReadable(this.fs, e.path));
     if (!all.length) return [];
     const [qv] = (await this.services.gateway.embed([query], opts.signal)).embeddings;
     const byVector = all

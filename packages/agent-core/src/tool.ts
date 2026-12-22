@@ -76,6 +76,8 @@ export interface ToolContext {
   gate?(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<PermissionCheck>;
   /** Was der Nutzer in diesem Gespräch selbst getippt hat (ohne Anhänge und Hinweise) */
   userText?(): string;
+  /** Webadressen, die vom Nutzer, aus einer Suche oder von einer gelesenen Seite stammen – nicht vom Modell zusammengesetzt */
+  urls?: { add(urls: string[]): void; known(url: string): boolean };
   /** Kennung der Sitzung */
   sessionId?: string;
   /** Der Lauf hat ohne Nutzer begonnen (geplante Aufgabe) */
@@ -122,6 +124,11 @@ export interface Tool<I = any> {
    * Liefert den Grund oder null. Ohne Nutzer (geplante Aufgabe, Unteragent) wird dann abgelehnt.
    */
   mustConfirm?(input: I, ctx: ToolContext): Promise<string | null>;
+  /**
+   * Grund, bei genau dieser Eingabe nachzufragen, obwohl die Art des Werkzeugs es nicht verlangt (z. B. unbekannte
+   * Webadresse). Anders als bei mustConfirm genügt eine Regel oder Freigabe.
+   */
+  askReason?(input: I, ctx: ToolContext): string | null;
   /** Einzeiler für Verlauf und Rückfrage, z. B. "Bearbeite bericht.md" */
   title(input: I): string;
   /** Prüft Eingaben vor der Berechtigungsabfrage; Fehlertext oder null */

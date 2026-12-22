@@ -116,9 +116,8 @@ describe('Server-Werkzeuge', () => {
     expect((await post(m.app, '/api/tools/embed', { input: [] })).status).toBe(400);
   });
 
-  it('Konvertierung ohne LibreOffice → 501', async () => {
-    const m = makeApp({ libreOfficePath: '/gibt/es/nicht/soffice' });
-    const res = await post(m.app, '/api/tools/convert', { data: 'AAAA', filename: 'a.doc', to: 'docx' });
-    expect(res.status).toBe(501);
+  it('die Dokumentkonvertierung gibt es nicht mehr → 404', async () => {
+    const res = await post(makeApp().app, '/api/tools/convert', { data: 'AAAA', filename: 'a.doc', to: 'docx' });
+    expect(res.status).toBe(404);
   });
 });

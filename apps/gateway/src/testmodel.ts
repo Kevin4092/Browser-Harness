@@ -49,8 +49,17 @@ export function textOf(content: ChatMessage['content'] | undefined): string {
   return '';
 }
 
+/**
+ * Die Erkennungsmuster unten laufen auf dem Hauptthread und werden bei langen Eingaben oder langen Leerraumketten
+ * quadratisch und schlimmer. Das Testmodell ist auch im Betrieb erreichbar, deshalb beides begrenzen.
+ */
+const MAX_TEXT = 32_000;
+const MAX_INTENT_TEXT = 8_000;
+const boundSpace = (t: string) => t.replace(/\s{21,}/g, (w) => w.slice(0, 20));
+
 /** Entfernt eingeschleuste Systemhinweise aus der Nutzernachricht. */
-function cleanUserText(t: string): string {
+function cleanUserText(input: string): string {
+  const t = boundSpace(input.slice(0, MAX_TEXT));
   const stripped = t.replace(/<(system-reminder|system|context|environment|anweisungen|hinweise|ressource)[^>]*>[\s\S]*?<\/\1>/gi, '').trim();
   return (stripped || t).trim();
 }
@@ -81,7 +90,7 @@ type Intent =
   | { kind: 'none' };
 
 export function detectIntent(text: string): Intent {
-  const t = text.trim();
+  const t = boundSpace(text.slice(0, MAX_INTENT_TEXT)).trim();
   let m: RegExpMatchArray | null;
 
   if ((m = t.match(/^(?:male|zeichne|erstelle|generiere|erzeuge)\s+(?:mir\s+)?(?:ein(?:en)?\s+)?(?:bild|foto|grafik|illustration)\s+(?:von|mit|zu|über)\s+([\s\S]+)$/i))) return { kind: 'image', prompt: unq(m[1]!.replace(/[.!]$/, '')) };
@@ -372,7 +381,7 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
 
   // Planmodus: nur Lesewerkzeuge plus ExitPlanMode
   // Python/Shell laufen im Planmodus schreibgeschützt und zählen nicht als ändernd
-  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument', 'OfficeEdit', 'PdfPages', 'MailMerge', 'Unpack', 'PdfOcr', 'InvoiceExport', 'Calendar', 'Batch'].some(has);
+  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument', 'OfficeEdit', 'PdfPages', 'MailMerge', 'Unpack', 'PdfOcr', 'PdfExport', 'InvoiceExport', 'Calendar', 'Batch'].some(has);
   if (has('ExitPlanMode') && !mutating) {
     return withThink(
       { text: 'Ich habe mir die Aufgabe angesehen und lege dir einen Plan vor.', calls: [{ name: 'ExitPlanMode', args: { plan: genericPlan(userText) } }] },

@@ -17,6 +17,25 @@ export function createMatcher(pattern: string, nocase = true): (path: string) =>
   return picomatch(pat, { dot: false, nocase });
 }
 
+/**
+ * Muster für Verbote und Rückfragen: greift auch bei versteckten Dateien und bei allem,
+ * was unter einem passenden Ordner liegt. Im Zweifel lieber zu viel als zu wenig.
+ */
+export function createProtectMatcher(pattern: string): (path: string) => boolean {
+  const clean = pattern.normalize('NFC').replace(/^\.?\/+/, '').replace(/\/+$/, '');
+  const isMatch = picomatch(clean.includes('/') ? clean : `**/${clean}`, { dot: true, nocase: true });
+  return (path) => {
+    let p = normalizePath(path).normalize('NFC');
+    if (!p) return isMatch('.') || isMatch('');
+    for (;;) {
+      if (isMatch(p)) return true;
+      const cut = p.lastIndexOf('/');
+      if (cut < 0) return false;
+      p = p.slice(0, cut);
+    }
+  };
+}
+
 /** Findet Dateien per Glob-Muster, neueste zuerst. */
 export async function glob(fs: FileSystem, pattern: string, options: GlobOptions = {}): Promise<FileStat[]> {
   const base = normalizePath(options.path ?? '');

@@ -45,6 +45,7 @@ export function HelpView() {
         <h2 className="section-title">So funktioniert es</h2>
         <p>Du gibst einen Ordner frei. Ich lese, durchsuche und bearbeite die Dateien darin – Word, Excel, PDF und PowerPoint.</p>
         <p>Vor jeder Änderung zeige ich dir, was sich ändert, wie „Änderungen nachverfolgen“ in Word. Mit „Hierhin zurück“ machst du jeden Schritt rückgängig.</p>
+        <p>Bringt ein Ordner eigene Erlaubnisse oder Skripte mit, zeige ich sie dir und frage, ob du ihm vertraust. Auch bevor ich eine Internetadresse öffne, die ich weder von dir noch aus einer Suche habe, frage ich.</p>
         <p>Liegt im Ordner eine Datei <strong>ANWEISUNGEN.md</strong>, halte ich mich daran. Mit /init lege ich sie an.</p>
         <p>
           <button type="button" className="btn btn-quiet" onClick={() => startTour()}>
@@ -71,6 +72,7 @@ export function HelpView() {
           <h2 className="section-title">Word, Excel und PowerPoint neben dem Chat</h2>
           <p>Docx-, xlsx- und pptx-Dateien öffnen sich rechts neben dem Chat im Editor. Du kannst dort selbst tippen. Gespeichert wird von selbst, direkt in deinen Ordner.</p>
           <p>Markiere Text oder Zellen und schreib mir, was sich ändern soll. Die Stelle geht mit deiner Nachricht mit. Meine Änderungen machst du im Editor mit Strg + Z rückgängig.</p>
+          <p>Mit „Als PDF“ über dem Dokument lädst du es als PDF herunter. Für mehrere Dateien sag zum Beispiel: „Speichere alle Angebote als PDF“.</p>
           <p>Ändert ein anderes Programm die Datei, während du ungespeicherte Änderungen hast, fragt die Ansicht, welche Fassung bleibt.</p>
         </section>
       ) : (

@@ -5,6 +5,30 @@ import { createNodePythonService } from '../src/node.js';
 const py = createNodePythonService();
 afterAll(() => py.dispose());
 
+describe('Python in Node bleibt im eigenen Prozess gefangen', () => {
+  const js = async (code: string) => {
+    const r = await py.run(`import js\ntry:\n    r = str(js.eval(${JSON.stringify(code)}))\nexcept Exception as e:\n    r = 'FEHLER ' + str(e)\nr`, { fs: new MemoryFs('t') });
+    return `${r.result}${r.error ?? ''}`;
+  };
+  it('kann keine Programme starten, nichts lesen oder schreiben und sieht keine Umgebung', async () => {
+    process.env.BH_TEST_GEHEIM = 'streng-geheim';
+    const mod = (m: string) => `process.getBuiltinModule('${m}')`;
+    expect(await js(`${mod('child_process')}.execSync('echo raus').toString()`)).toMatch(/FEHLER.*(restricted|denied|permission)/i);
+    expect(await js(`${mod('fs')}.readFileSync('/etc/hostname', 'utf8')`)).toMatch(/FEHLER.*(restricted|denied|permission)/i);
+    expect(await js(`${mod('fs')}.writeFileSync('/tmp/bh-darf-nicht-da-sein', 'x')`)).toMatch(/FEHLER.*(restricted|denied|permission)/i);
+    expect(await js(`new (${mod('worker_threads')}.Worker)('1', { eval: true })`)).toMatch(/FEHLER.*(restricted|denied|permission)/i);
+    expect(await js('JSON.stringify(process.env)')).not.toContain('streng-geheim');
+    expect(await js('typeof process.kill')).toContain('undefined');
+    delete process.env.BH_TEST_GEHEIM;
+  }, 120_000);
+  it.skipIf(Number(process.versions.node.split('.')[0]) < 25)('hat ab Node 25 kein Netz', async () => {
+    const r = await py.run("import js\ntry:\n    await js.fetch('http://127.0.0.1:9/')\n    r = 'offen'\nexcept Exception as e:\n    r = str(getattr(e, 'cause', '')) + str(e)\nr", { fs: new MemoryFs('t') });
+    const net = await js("new Promise(() => 0) && process.permission.has('net')");
+    expect(r.result).not.toContain('offen');
+    expect(net).toMatch(/false/i);
+  }, 120_000);
+});
+
 describe('Python (Pyodide in Node, nur Kern)', () => {
   it('rechnet und liefert result sowie stdout', async () => {
     const fs = new MemoryFs('t');
