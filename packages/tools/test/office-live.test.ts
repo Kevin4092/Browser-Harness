@@ -307,6 +307,7 @@ describe('OfficeScript', () => {
     expect(late).toContain('noch nicht in der Datei');
     expect(late).not.toContain('nichts geändert');
     expect(await out({ result: '{"error":"s.SetTitle is not a function"}' })).toContain('bh.methods');
+    expect(await out({ result: '{"error":"d.GetElementCount is not a function","near":["GetElementsCount"]}' })).toContain('ähnliche: GetElementsCount');
   });
 
   it('ist nur mit Editor und nicht in Teilaufgaben verfügbar', () => {

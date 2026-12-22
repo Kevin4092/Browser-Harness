@@ -85,6 +85,11 @@ export function HelpView() {
         </section>
       )}
 
+      <section className="settings-section prose">
+        <h2 className="section-title">Vorschau größer machen</h2>
+        <p>Zieh den Rand zwischen Chat und Vorschau, um sie breiter oder schmaler zu machen. Die Breite merke ich mir, ein Doppelklick auf den Rand setzt sie zurück. „Groß ansehen“ zeigt die Datei über die ganze Fläche, mit Escape geht es zurück.</p>
+      </section>
+
       {hasBrowser && (
         <section className="settings-section prose">
           <h2 className="section-title">Webseiten: der Browser neben dem Chat</h2>

@@ -154,6 +154,46 @@ describe('Präsentation umbauen', () => {
 });
 
 describe('Feinheiten der Gestaltung', () => {
+  it('lässt Zahl und Einheit zusammen und hält Speichern im Editor nicht für eine Änderung', async () => {
+    const items = ['2.220,50 €', '421,90 €', '2.642,40 €', '19 %'].map((value) => ({ value, title: 'Wert' }));
+    const b = await docs.create({ format: 'pptx', slides: [{ title: 'A', subtitle: 'B' }, { title: 'Zahlen', items }] });
+    const zip = await JSZip.loadAsync(b);
+    expect(await zip.file('ppt/slides/slide2.xml')!.async('string')).toContain('2.220,50\u00a0€');
+    const file = 'ppt/slides/slide1.xml';
+    const xml = await zip.file(file)!.async('string');
+    const spaced = xml.replace(/<a:p>(<a:pPr[^>]*\/>)?/g, '<a:p><a:pPr><a:spcBef><a:spcPts val="900"/></a:spcBef></a:pPr>');
+    expect(spaced).not.toBe(xml);
+    zip.file(file, spaced);
+    expect(await docs.changedSlides!(await zip.generateAsync({ type: 'uint8array' }), b)).toEqual([]);
+  });
+
+  it('nimmt Tabelle und Diagramm auch direkt auf der Folie an und meldet, was fehlt', async () => {
+    const flat = [
+      { title: 'A' },
+      { title: 'B', layout: 'table', header: ['Nr.', 'Netto'], rows: [['4711', '1.240,00 €']] },
+      { title: 'C', layout: 'chart', type: 'column', categories: ['Q1'], series: [{ name: 'Umsatz', values: [3] }] },
+      { title: 'D', layout: 'table', bullets: ['x', 'y'] },
+    ] as unknown as typeof SLIDES;
+    const r = await docs.createDeck!({ format: 'pptx', slides: flat });
+    const text = (await docs.extract(r.bytes, 'a.pptx')).text;
+    expect(text).toContain('4711');
+    expect((await JSZip.loadAsync(r.bytes)).file(/^ppt\/charts\/chart/)).toHaveLength(1);
+    expect(r.warnings).toEqual([expect.stringMatching(/^Folie 4 .*fehlt table mit header und rows/)]);
+  });
+
+  it('macht aus einer Schlussfolie mit Stichpunkten in fremden Vorlagen eine normale Folie', async () => {
+    const zip = await JSZip.loadAsync(await docs.create({ format: 'pptx', slides: [{ title: 'V' }] }));
+    const file = 'ppt/slideLayouts/slideLayout1.xml';
+    zip.file(file, (await zip.file(file)!.async('string')).replace('name="Titelfolie"', 'name="Firma"'));
+    const slides = [{ title: 'A' }, { title: 'Ende', layout: 'closing' as const, bullets: ['Erstens', 'Zweitens', 'Drittens'] }];
+    const layoutOf = async (template?: Uint8Array) => {
+      const z = await JSZip.loadAsync((await docs.createDeck!({ format: 'pptx', slides, template })).bytes);
+      return /slideLayout(\d)/.exec(await z.file('ppt/slides/_rels/slide2.xml.rels')!.async('string'))![1];
+    };
+    expect(await layoutOf()).toBe('1');
+    expect(await layoutOf(await zip.generateAsync({ type: 'uint8array' }))).not.toBe('1');
+  });
+
   it('trennt kein Wort in schmalen Schritten und lässt nichts über den Folienrand ragen', async () => {
     const b = await docs.create({ format: 'pptx', slides: [{ title: 'A' }, { title: 'B', layout: 'steps', items: ['Ruhe bewahren', 'Gerät isolieren', 'Nichts anklicken', 'Dokumentieren'].map((title) => ({ title, text: 'Kurz erklärt' })) }] });
     const v = (await docs.viewOffice!(b, 'pptx')) as { width: number; height: number; slides: { shapes: { x: number; y: number; w: number; h: number; text?: { paragraphs: { runs: { text: string; style: { fontSize?: string } }[] }[] } }[] }[] };

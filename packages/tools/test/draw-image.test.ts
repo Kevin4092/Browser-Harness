@@ -69,6 +69,8 @@ describe('DrawImage', () => {
   it('schickt ohne Bildverständnis kein Bild und meldet Fehler beim Zeichnen', async () => {
     const t = ctx(false);
     expect((await DrawImageTool.run(input, t.ctx)).images).toBeUndefined();
+    t.drawSvg.mockResolvedValueOnce({ png: new Uint8Array(1), preview: '', width: 1600, height: 620, empty: { top: 0.05, right: 0.02, bottom: 0.45, left: 0.02 } } as never);
+    expect((await DrawImageTool.run(input, t.ctx)).content).toContain('unten 45 %');
     t.drawSvg.mockRejectedValueOnce(new Error('kaputt'));
     expect(await DrawImageTool.run(input, t.ctx)).toMatchObject({ isError: true });
   });

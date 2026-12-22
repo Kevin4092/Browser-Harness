@@ -24,9 +24,11 @@ export async function lookAt(ctx: ToolContext, path: string, bytes: Uint8Array, 
     const r = await services.documents.renderPdfSheet(pdf, opts);
     if (!r.images.length) return blind('es gibt keine passenden Seiten');
     const rest = r.pageCount - r.shown.length;
+    // Der Umwandler kennt für Diagramme in Word und PowerPoint nur die englische Schreibweise
+    const charts = (kind === 'pptx' || kind === 'docx') && (await services.documents.hasCharts?.(bytes).catch(() => false));
     return {
       images: r.images,
-      text: `Das Bild zeigt ${r.shown.length === 1 ? `${what[0]} ${r.shown[0]}` : `${what[1]} ${rangeText(r.shown)}`} von ${r.pageCount}${rest > 0 && !opts.pages ? ' (weitere mit DocumentView und pages)' : ''}.`,
+      text: `Das Bild zeigt ${r.shown.length === 1 ? `${what[0]} ${r.shown[0]}` : `${what[1]} ${rangeText(r.shown)}`} von ${r.pageCount}${rest > 0 && !opts.pages ? ' (weitere mit DocumentView und pages)' : ''}.${charts ? ' Zahlen in Diagrammen stehen nur in diesem Bild in englischer Schreibweise (1,240.50), beim Nutzer deutsch (1.240,50); daran ist nichts zu ändern.' : ''}`,
     };
   } catch (e) {
     ctx.signal.throwIfAborted();

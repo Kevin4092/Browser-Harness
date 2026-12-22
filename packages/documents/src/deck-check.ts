@@ -78,7 +78,9 @@ export async function changedSlides(before: Uint8Array, after: Uint8Array): Prom
   // Bilder stehen im Modell als Nummern, deshalb durch ihren Inhalt ersetzen
   const key = (s: SlideView, images: string[]) => {
     const image = (i: number | undefined) => (i === undefined ? '' : `${images[i]!.length}:${images[i]!.slice(-60)}`);
-    return JSON.stringify([s.background, image(s.backgroundImage), s.shapes.map(({ changed: _, id: __, image: i, ...x }) => [x, image(i)])]);
+    // Den Abstand vor dem ersten Absatz streicht der Editor beim Speichern; zu sehen ist er ohnehin nicht
+    const plain = (k: string, v: unknown) => (k === 'paragraphs' && Array.isArray(v) && v[0]?.style ? [{ ...v[0], style: { ...v[0].style, marginTop: undefined } }, ...v.slice(1)] : v);
+    return JSON.stringify([s.background, image(s.backgroundImage), s.shapes.map(({ changed: _, id: __, image: i, ...x }) => [x, image(i)])], plain);
   };
   const known = new Set(a.slides.map((s) => key(s, a.images)));
   return b.slides.filter((s) => !known.has(key(s, b.images))).map((s) => s.n);

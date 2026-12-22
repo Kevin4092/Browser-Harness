@@ -95,6 +95,14 @@ export interface SlideSpec {
   notes?: string;
 }
 
+/** Einfarbig leere Streifen am Bildrand, als Anteil der Breite bzw. Höhe */
+export interface EmptyEdges {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
 export interface DeckOptions {
   design?: DesignChoice;
   /** Text in der Fußzeile */
@@ -342,8 +350,12 @@ export interface DocumentService {
   changeDeck?(bytes: Uint8Array, changes: DeckChanges): Promise<DeckResult>;
   /** Lesbarkeit prüfen: Schriftgröße, Kontrast, Überlauf */
   checkDeck?(bytes: Uint8Array): Promise<DeckProblem[]>;
-  /** Nummern der Folien, die sich zwischen zwei Fassungen unterscheiden */
+  /** Excel-Datei je sichtbarem Blatt einmal, mit diesem Blatt im Vordergrund (für das Umwandeln in PDF) */
+  sheetCopies?(bytes: Uint8Array, max?: number): Promise<Uint8Array[]>;
+  /** Enthält die Office-Datei echte Diagramme? */
+  hasCharts?(bytes: Uint8Array): Promise<boolean>;
   imageSize?(bytes: Uint8Array): { width: number; height: number; type: string } | undefined;
+  /** Nummern der Folien, die sich zwischen zwei Fassungen unterscheiden */
   changedSlides?(before: Uint8Array, after: Uint8Array): Promise<number[]>;
   listPdfFormFields(bytes: Uint8Array): Promise<PdfFormField[]>;
   fillPdfForm(bytes: Uint8Array, values: Record<string, string | boolean>, flatten?: boolean): Promise<Uint8Array>;
@@ -515,7 +527,7 @@ export interface Services {
   /** Word, Excel oder PowerPoint in PDF umwandeln (Office-Editor auf dem Server) */
   officePdf?: (bytes: Uint8Array, name: string, signal?: AbortSignal) => Promise<Uint8Array>;
   /** SVG in ein PNG rendern (nur im Browser); preview = verkleinerte Data-URL zum Ansehen */
-  drawSvg?: (svg: string, opts: { width: number; background?: string; signal?: AbortSignal }) => Promise<{ png: Uint8Array; preview: string; width: number; height: number }>;
+  drawSvg?: (svg: string, opts: { width: number; background?: string; signal?: AbortSignal }) => Promise<{ png: Uint8Array; preview: string; width: number; height: number; empty?: EmptyEdges }>;
   documents?: DocumentService;
   python?: PythonService;
   shell?: ShellService;

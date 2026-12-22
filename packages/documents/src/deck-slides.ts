@@ -8,7 +8,7 @@ import { type Box, Canvas, type Color, type Para, PT_PER_CM } from './deck-xml.j
 import { HAIRLINE } from './deck-base.js';
 import { contrast, inkOn } from './design.js';
 import { findIcon, guessIcon, type IconName } from './icons.js';
-import { countLines, fitSize, longestWord, plain, type TextBlock, textHeight } from './text-fit.js';
+import { countLines, fitSize, glue, longestWord, plain, type TextBlock, textHeight } from './text-fit.js';
 
 /** Gestaltung der Präsentation, in die gezeichnet wird (eigenes Design oder fremde Vorlage) */
 export interface Look {
@@ -61,8 +61,18 @@ function itemsFromBullets(bullets: string[]): SlideItem[] | undefined {
   return bullets.length >= 3 && bullets.length <= 6 && parts.every(Boolean) ? parts.map((m) => ({ title: plain(m![1]!).trim(), text: m![2]!.trim() })) : undefined;
 }
 
+/** Modelle legen Tabelle und Diagramm gern direkt auf die Folie statt unter table oder chart */
+function lift(spec: SlideSpec): SlideSpec {
+  const flat = spec as SlideSpec & Partial<NonNullable<SlideSpec['table']>> & Partial<ChartSpec>;
+  const out = { ...spec };
+  if (!out.table && Array.isArray(flat.rows) && flat.rows.length) out.table = Array.isArray(flat.header) ? { header: flat.header, rows: flat.rows } : { header: (flat.rows[0] as unknown[]).map(String), rows: flat.rows.slice(1) };
+  if (!out.chart && Array.isArray(flat.series) && Array.isArray(flat.categories)) out.chart = { type: flat.type ?? 'column', categories: flat.categories, series: flat.series, unit: flat.unit, highlight: flat.highlight, stacked: flat.stacked };
+  return out;
+}
+
 /** Angaben des Modells vereinheitlichen und ein passendes Layout wählen */
-export function normalizeSlide(s: SlideSpec, first: boolean): SlideSpec & { layout: NonNullable<SlideSpec['layout']> } {
+export function normalizeSlide(spec: SlideSpec, first: boolean): SlideSpec & { layout: NonNullable<SlideSpec['layout']>; missing?: string } {
+  const s = lift(spec);
   const out = { ...s, title: plain(s.title), bullets: list(s.bullets).map(String), items: list(s.items).map((i) => (typeof i === 'string' ? itemsFromBullets([i, i, i])?.[0] ?? { title: i } : i)), columns: list(s.columns).map((c) => ({ ...c, bullets: list(c.bullets).map(String) })) };
   const known = ['title', 'section', 'bullets', 'cards', 'steps', 'stats', 'compare', 'chart', 'table', 'quote', 'image', 'closing'];
   let layout = known.includes(s.layout ?? '') ? s.layout : undefined;
@@ -88,9 +98,11 @@ export function normalizeSlide(s: SlideSpec, first: boolean): SlideSpec & { layo
   }
   if (layout === 'compare' && !out.columns.length) layout = out.items.length ? 'cards' : 'bullets';
   if ((layout === 'cards' || layout === 'steps' || layout === 'stats') && !out.items.length) layout = 'bullets';
+  const need = { chart: 'chart mit type, categories und series', table: 'table mit header und rows', image: 'image mit einem Bildpfad' } as Record<string, string>;
+  const missing = layout && need[layout] && !s[layout as 'chart' | 'table' | 'image'] ? `Für layout „${layout}“ fehlt ${need[layout]}; die Folie zeigt deshalb nur den Rest.` : undefined;
   if ((layout === 'chart' && !s.chart) || (layout === 'table' && !s.table) || (layout === 'image' && !s.image)) layout = out.items.length ? 'cards' : 'bullets';
   if (layout === 'quote' && !s.quote) out.quote = s.text || out.bullets[0] || s.title;
-  return { ...out, layout: layout! };
+  return { ...out, layout: layout!, missing };
 }
 
 export class SlidePainter {
@@ -122,6 +134,7 @@ export class SlidePainter {
   }
 
   draw(s: ReturnType<typeof normalizeSlide>): Drawn {
+    if (s.missing) this.warnings.push(s.missing);
     if (s.layout === 'title' || s.layout === 'closing' || s.layout === 'section') return this.cover(s);
     const { look } = this;
     const title = look.title;
@@ -339,7 +352,7 @@ export class SlidePainter {
 
   private stats(all: SlideItem[], area: Box): void {
     if (all.length > 6) this.warnings.push('Höchstens sechs Kennzahlen je Folie, gezeigt werden 6.');
-    const items = all.slice(0, 6);
+    const items = all.slice(0, 6).map((i) => (i.value ? { ...i, value: glue(i.value) } : i));
     const rows = items.length > 4 ? [3, items.length - 3] : [items.length];
     const most = (area.h - GAP * (rows.length - 1)) / rows.length;
     const width = (cols: number) => (area.w - GAP * (cols - 1)) / cols;

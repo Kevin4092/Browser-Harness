@@ -300,7 +300,9 @@ class Deck {
 
   /** @param at Stelle ab 0 */
   async add(spec: SlideSpec, at: number, options: DeckOptions, label: string): Promise<string> {
-    const s = normalizeSlide(spec, at === 0);
+    let s = normalizeSlide(spec, at === 0);
+    // Titelfolien fremder Vorlagen haben nur Platz für einen Untertitel
+    if (s.layout === 'closing' && (s.bullets?.length ?? 0) > 1 && !(await this.look(this.layoutFor('title', this.layouts[0]!.master))).own) s = normalizeSlide({ ...spec, layout: 'bullets', text: spec.text ?? spec.subtitle }, false);
     const cover = s.layout === 'title' || s.layout === 'closing';
     const part = this.free('ppt/slides', 'slide', 'xml');
     this.zip.file(part, '');

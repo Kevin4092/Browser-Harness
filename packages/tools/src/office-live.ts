@@ -52,14 +52,17 @@ const COLORS = `(function(){
 
 /** Für alle Arten: Methoden nachschlagen, Bild aus dem Ordner */
 const COMMON = `methods: function (o) { var r = []; for (var k in o) if (/^[A-Z]/.test(k) && typeof o[k] === 'function') r.push(k); return r.join(' '); },
+    _near: function (name) { var seen = {}, words = function (n) { return n.replace(/([A-Z])/g, ' $1').toLowerCase().trim().split(' ').map(function (w) { return w.replace(/s$/, ''); }); }, want = words(name), add = function (o) { for (var k in o) if (/^[A-Z]/.test(k) && typeof o[k] === 'function') seen[k] = 1; }; add(Api); if (typeof AscBuilder !== 'undefined') for (var b in AscBuilder) if (AscBuilder[b] && AscBuilder[b].prototype) add(AscBuilder[b].prototype); [function () { return Api.GetDocument(); }, function () { return Api.GetDocument().GetElement(0); }, function () { return Api.GetPresentation(); }, function () { return Api.GetPresentation().GetSlideByIndex(0); }, function () { return Api.GetActiveSheet(); }, function () { return Api.GetActiveSheet().GetRange('A1'); }].forEach(function (f) { try { add(f()); } catch (e) {} }); return Object.keys(seen).map(function (k) { var w = words(k), hit = want.filter(function (x) { return w.indexOf(x) >= 0; }); return [hit.filter(function (x) { return !/^(get|set|add|all|by)$/.test(x); }).length * 3 + hit.length - w.length * 0.5, k]; }).filter(function (x) { return x[0] >= 2; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, 6).map(function (x) { return x[1]; }); },
+    numbers: function (chart, f) { if (!chart || !chart.SetSeriaNumFormat) throw new Error('bh.numbers braucht ein Diagramm und ein Format wie "#,##0.00 €".'); ['left', 'right', 'bottom', 'top'].forEach(function (a) { try { chart.SetAxieNumFormat(f, a); } catch (e) {} }); var n = chart.GetAllSeries ? chart.GetAllSeries().length : 1; for (var i = 0; i < n; i++) chart.SetSeriaNumFormat(f, i); /* Beschriftungen über den Säulen haben ein eigenes Format, das die API nicht erreicht */ var c = chart.Chart; if (c && c.getAllSeries) { c.getAllSeries().forEach(function (s) { var l = s.dLbls; if (l && l.numFmt && l.numFmt.setFormatCode) { l.numFmt.setFormatCode(f); l.numFmt.setSourceLinked(false); } }); if (c.handleUpdateInternalChart) c.handleUpdateInternalChart(); } return chart; },
     _img: function (path, w, h) { var i = __images[path]; if (!i) throw new Error('Bild „' + path + '“ fehlt. Gib den Pfad auch im Feld images an.'); if (!w && !h) w = 12; return [i.url, Math.round((w || h * i.width / i.height) * 360000), Math.round((h || w * i.height / i.width) * 360000)]; },`;
 
 /** Word und PowerPoint: Text und Form in einem Aufruf gestalten */
-const FORMAT = `format: function (o, f) {
+const FORMAT = `cells: function (t) { var o = [], w; for (var r = 0; (w = t.GetRow(r)) && w.GetCellsCount && (!t.GetRowsCount || r < t.GetRowsCount()); r++) for (var k = 0; k < w.GetCellsCount(); k++) o.push(w.GetCell(k)); return o; },
+    format: function (o, f) {
       var self = this, t = o && o.GetClassType ? o.GetClassType() : '';
       if (Array.isArray(o)) { o.forEach(function (x) { self.format(x, f); }); return o; }
       if (!t) throw new Error('bh.format braucht einen Absatz, eine Form, eine Tabelle oder eine Liste davon.');
-      if (t === 'table') { for (var r = 0; r < o.GetRowsCount(); r++) for (var k = 0; k < o.GetRow(r).GetCellsCount(); k++) self.format(o.GetRow(r).GetCell(k).GetContent().GetAllParagraphs(), f); return o; }
+      if (t === 'table') { this.cells(o).forEach(function (c) { self.format(c.GetContent().GetAllParagraphs(), f); }); return o; }
       if (o.GetDocContent) { if (f.fill) o.SetFill(f.fill === 'keine' ? Api.CreateNoFill() : f.fill); if (f.line) o.SetLine(f.line === 'keine' ? Api.CreateStroke(0, Api.CreateNoFill()) : Api.CreateStroke((f.lineWidth || 1) * 12700, f.line)); var c = o.GetDocContent(); if (c) self.format(c.GetAllParagraphs(), f); return o; }
       if (f.pt) o.SetFontSize(f.pt * 2);
       if (f.color) o.SetColor(f.color);
@@ -76,6 +79,7 @@ const HELPERS: Record<LiveKind, string> = {
     ${COMMON}
     ${FORMAT}
     outline: function () { var d = Api.GetDocument(), o = []; for (var i = 0; i < d.GetElementsCount(); i++) { var e = d.GetElement(i), t = e.GetClassType(); o.push(i + ' ' + t + (t === 'paragraph' ? ' [' + (e.GetStyle() ? e.GetStyle().GetName() : '') + '] ' + e.GetText().trim() : '')); } return o.join('\\n'); },
+    headings: function (level) { return Api.GetDocument().GetAllParagraphs().filter(function (p) { var s = p.GetStyle(), m = /^(?:(title|titel)|(?:heading|überschrift) ?(\\d))$/i.exec(s ? s.GetName() : ''); return !!m && (level === undefined || (m[1] ? 0 : +m[2]) === level); }); },
     font: function (name) { var d = Api.GetDocument(); d.GetDefaultTextPr().SetFontFamily(name); d.GetAllStyles().forEach(function (s) { if (s.GetTextPr) s.GetTextPr().SetFontFamily(name); }); d.GetAllParagraphs().forEach(function (p) { p.SetFontFamily(name); }); },
     paragraph: function (text, style, at) { var d = Api.GetDocument(), p = Api.CreateParagraph(); p.AddText(text); if (style) { var s = d.GetStyle(style); if (!s || s.GetName().toLowerCase() !== style.toLowerCase()) throw new Error('Formatvorlage „' + style + '“ gibt es nicht. Vorhanden: ' + d.GetAllStyles().filter(function (x) { return !x.GetType || x.GetType() === 'paragraph'; }).map(function (x) { return x.GetName(); }).slice(0, 40).join(', ')); p.SetStyle(s); } if (at === undefined) d.Push(p); else d.AddElement(at, p); return p; },
     table: function (rows, at) { var d = Api.GetDocument(), t = Api.CreateTable(rows[0].length, rows.length); t.SetWidth('percent', 100); var s = d.GetStyle('Table Grid'); if (s) t.SetStyle(s); rows.forEach(function (r, i) { r.forEach(function (v, j) { var p = t.GetCell(i, j).GetContent().GetElement(0); p.AddText(String(v)); if (!i) p.SetBold(true); }); }); if (at === undefined) d.Push(t); else d.AddElement(at, t); return t; },
@@ -96,11 +100,12 @@ const HELPERS: Record<LiveKind, string> = {
     outline: function () { var p = Api.GetPresentation(), o = [], cm = function (v) { return Math.round(v / 36000) / 10; }; for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).GetAllDrawings().forEach(function (s, k) { var c = s.GetDocContent && s.GetDocContent(); o.push({ slide: i + 1, shape: k, type: s.GetClassType(), x: cm(s.GetPosX()), y: cm(s.GetPosY()), w: cm(s.GetWidth()), h: cm(s.GetHeight()), text: c ? c.GetText().trim() : undefined }); }); return { width: cm(p.GetWidth()), height: cm(p.GetHeight()), shapes: o }; },
     background: function (n, color) { var p = Api.GetPresentation(); if (n === 'alle') for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).SetBackground(color); else this.slide(n).SetBackground(color); },
     notes: function (n, text) { var s = this.slide(n), g = s.GetNotesPage && s.GetNotesPage(), b = g && g.GetBodyShape && g.GetBodyShape(); if (b) this.text(b, String(text).split('\\n')); else s.AddNotesText(String(text)); },
-    font: function (name) { var p = Api.GetPresentation(); for (var i = 0; i < p.GetSlidesCount(); i++) { p.GetSlideByIndex(i).GetAllShapes().forEach(function (s) { var c = s.GetDocContent(); if (c) c.GetAllParagraphs().forEach(function (q) { q.SetFontFamily(name); }); }); p.GetSlideByIndex(i).GetAllTables().forEach(function (t) { for (var r = 0; r < t.GetRowsCount(); r++) for (var k = 0; k < t.GetRow(r).GetCellsCount(); k++) t.GetRow(r).GetCell(k).GetContent().GetAllParagraphs().forEach(function (q) { q.SetFontFamily(name); }); }); } },
+    font: function (name) { var self = this, p = Api.GetPresentation(); for (var i = 0; i < p.GetSlidesCount(); i++) { p.GetSlideByIndex(i).GetAllShapes().forEach(function (s) { var c = s.GetDocContent(); if (c) c.GetAllParagraphs().forEach(function (q) { q.SetFontFamily(name); }); }); p.GetSlideByIndex(i).GetAllTables().forEach(function (t) { self.cells(t).forEach(function (c) { c.GetContent().GetAllParagraphs().forEach(function (q) { q.SetFontFamily(name); }); }); }); } },
     text: function (shape, lines) { var c = shape.GetDocContent(), f = c.GetElement(0); lines = [].concat(lines); while (c.GetElementsCount() > lines.length) c.RemoveElement(c.GetElementsCount() - 1); lines.forEach(function (t, i) { var q = i < c.GetElementsCount() ? c.GetElement(i) : null; if (!q) { q = f.Copy(); c.Push(q); } var r = null; for (var k = q.GetElementsCount() - 1; k >= 0; k--) { var e = q.GetElement(k); if (e.GetClassType() === 'run') { if (r) r.Delete(); r = e; } } if (r) { r.ClearContent(); r.AddText(t); } else q.AddText(t); }); },
     addSlide: function (like, title, bullets) { var p = Api.GetPresentation(), n = this.slide(like || 1).Duplicate(), self = this; n.MoveTo(p.GetSlidesCount() - 1); n = p.GetSlideByIndex(p.GetSlidesCount() - 1); var sh = n.GetAllShapes().filter(function (s) { return s.GetDocContent(); }).sort(function (a, b) { return a.GetPosY() - b.GetPosY(); }); n.GetAllDrawings().forEach(function (d) { if (d.GetClassType() !== 'shape') d.Delete(); }); if (sh[0]) self.text(sh[0], title); sh.slice(1).forEach(function (s, i) { if (i === 0 && bullets && bullets.length) self.text(s, bullets); else s.Delete(); }); if (n.GetNotesPage) self.notes(n, ''); return n; },
     ink: function (fill) { var v = parseInt(String(fill).replace('#', ''), 16); return ((v >> 16 & 255) * 0.3 + (v >> 8 & 255) * 0.59 + (v & 255) * 0.11) > 150 ? '#1B1F27' : '#FFFFFF'; },
     box: function (n, f) { var slide = this.slide(n), none = Api.CreateNoFill(), s = Api.CreateShape(f.form || (f.round ? 'roundRect' : 'rect'), f.w * 360000, f.h * 360000, f.fill ? Api.CreateSolidFill(f.fill) : none, f.line ? Api.CreateStroke((f.lineWidth || 1) * 12700, f.line) : Api.CreateStroke(0, none)); s.SetPosition(f.x * 360000, f.y * 360000); if (f.text) { var color = f.color || (f.fill && this.ink(f.fill)), c = s.GetDocContent(); [].concat(f.text).forEach(function (t, i) { var q = i ? Api.CreateParagraph() : c.GetElement(0), r = Api.CreateRun(); r.AddText(String(t)); if (!color) r.SetFill(Api.CreateSolidFill(Api.CreateSchemeColor('tx1'))); q.AddElement(r); if (i) c.Push(q); }); this.format(c.GetAllParagraphs(), { pt: f.pt || 18, color: color, bold: !!f.bold, font: f.font, align: f.align || (f.fill ? 'center' : 'left') }); s.SetVerticalTextAlign(f.fill ? 'center' : 'top'); } slide.AddObject(s); return s; },
+    table: function (n, rows, x, y, w, h) { var slide = this.slide(n), self = this, t = Api.CreateTable(rows[0].length, rows.length); t.SetPosition(x * 360000, y * 360000); t.SetSize(w * 360000, (h || rows.length * 1.1) * 360000); rows.forEach(function (r, i) { var row = t.GetRow(i); row.SetHeight((h ? h / rows.length : 1.1) * 360000); r.forEach(function (v, k) { var p = row.GetCell(k).GetContent().GetElement(0); p.AddText(String(v)); if (!i) p.SetBold(true); p.SetFontSize(28); }); }); slide.AddObject(t); return t; },
     textbox: function (slide, text, x, y, w, h, pt, color) { return this.box(slide, { text: text, x: x, y: y, w: w, h: h, pt: pt, color: color }); },
     image: function (n, path, x, y, w, h) { var i = this._img(path, w, h), d = Api.CreateImage(i[0], i[1], i[2]); d.SetPosition((x || 0) * 360000, (y || 0) * 360000); this.slide(n).AddObject(d); return d; },
     chart: function (slide, type, categories, series, x, y, w, h, title) { var names = Object.keys(series), c = Api.CreateChart(type || 'bar', names.map(function (k) { return series[k]; }), names, categories, w * 360000, h * 360000, 24); c.SetPosition(x * 360000, y * 360000); if (title) c.SetTitle(title, 14); var none = Api.CreateNoFill(); if (c.SetFill) c.SetFill(none); if (c.SetOutLine) c.SetOutLine(Api.CreateStroke(0, none)); if (c.SetMajorHorizontalGridlines) c.SetMajorHorizontalGridlines(Api.CreateStroke(6350, '#8A93A3')); this.slide(slide).AddObject(c); return c; }
@@ -122,15 +127,15 @@ export function wrapScript(code: string, kind: LiveKind, { helpers = false, read
   const cell = kind === 'xlsx' && !readOnly;
   // Der Editor lehnt jedes Skript mit „import “ ab, auch wenn das Wort nur in einem Text steht
   code = code.replace(/\bimport(?=[\s(])/g, 'impor\\u0074');
-  return `(function(${HIDDEN.join(',')}){${cell ? 'var __l=Api.GetLocale();Api.SetLocale(1033);' : ''}try{${helpers ? `${COLORS}var __images=${JSON.stringify(images)},bh=${HELPERS[kind]};` : ''}var __r=(function(){\n${code}\n})();if(__r&&__r.GetClassType)__r=null;return JSON.stringify({ok:__r===undefined?null:__r})}catch(e){return JSON.stringify({error:String(e&&e.message||e)})}${cell ? 'finally{Api.SetLocale(__l)}' : ''}})()`;
+  return `(function(${HIDDEN.join(',')}){${cell ? 'var __l=Api.GetLocale();Api.SetLocale(1033);' : ''}try{${helpers ? `${COLORS}var __images=${JSON.stringify(images)},bh=${HELPERS[kind]};` : ''}var __r=(function(){\n${code}\n})();if(__r&&__r.GetClassType)__r=null;return JSON.stringify({ok:__r===undefined?null:__r})}catch(e){var __e=String(e&&e.message||e),__n=[];${helpers ? "try{var __m=/(\\w+) is not a function/.exec(__e);if(__m)__n=bh._near(__m[1])}catch(x){}" : ''}return JSON.stringify({error:__e,near:__n.length?__n:undefined})}${cell ? 'finally{Api.SetLocale(__l)}' : ''}})()`;
 }
 
 /** Ergebnis aus wrapScript lesen */
-export function readScriptResult(raw: unknown): { value?: unknown; error?: string } {
+export function readScriptResult(raw: unknown): { value?: unknown; error?: string; near?: string[] } {
   if (typeof raw !== 'string') return { error: 'Das Skript lief nicht. Meist ist es ein Syntaxfehler (Klammern, Anführungszeichen); sonst ist im Editor gerade ein Dialog offen.' };
   try {
-    const r = JSON.parse(raw) as { ok?: unknown; error?: string };
-    return r.error !== undefined ? { error: r.error } : { value: r.ok };
+    const r = JSON.parse(raw) as { ok?: unknown; error?: string; near?: string[] };
+    return r.error !== undefined ? { error: r.error, ...(r.near ? { near: r.near } : {}) } : { value: r.ok };
   } catch {
     return { error: 'Das Ergebnis des Skripts war nicht lesbar.' };
   }
@@ -172,7 +177,7 @@ function paragraphs(slide) {
   var out = [];
   function add(c) { if (c) for (var i = 0; i < c.GetElementsCount(); i++) { var e = c.GetElement(i); if (e.GetClassType() === 'paragraph') out.push(e); } }
   slide.GetAllShapes().forEach(function (s) { add(s.GetDocContent()); });
-  slide.GetAllTables().forEach(function (t) { for (var i = 0; i < t.GetRowsCount(); i++) { var row = t.GetRow(i); for (var j = 0; j < row.GetCellsCount(); j++) add(row.GetCell(j).GetContent()); } });
+  slide.GetAllTables().forEach(function (t) { /* Tabellen auf Folien kennen GetRowsCount nicht */ for (var i = 0, row; (row = t.GetRow(i)) && row.GetCellsCount; i++) { for (var j = 0; j < row.GetCellsCount(); j++) add(row.GetCell(j).GetContent()); } });
   var n = slide.GetNotesPage && slide.GetNotesPage(), b = n && n.GetBodyShape && n.GetBodyShape();
   if (b) add(b.GetDocContent());
   return out;
@@ -242,11 +247,12 @@ export const OfficeScriptTool: Tool<OfficeScriptInput> = {
   description: `Arbeitet live im Office-Editor neben dem Chat an einer .docx-, .xlsx- oder .pptx-Datei: JavaScript mit der Document-Builder-API (globales Objekt Api). Der Nutzer sieht die Änderung sofort und kann sie mit Strg+Z zurücknehmen; gespeichert wird von selbst. Nutze es für gezielte Änderungen, die OfficeEdit nicht kann: Formatierung, neue Absätze, Tabellen, Diagramme, einzelne Formen. Text oder Zellwerte ersetzen: OfficeEdit. Ganze Folien neu gestalten, einfügen, umsortieren: SlidesEdit. Lies die Datei vorher mit Read; nimm für bestehende Office-Dateien nicht Python.
 Der Code ist ein Funktionsrumpf, synchron, ohne import und ohne Netz. return gibt Werte zurück, z. B. um erst etwas nachzusehen. Farben immer als "#RRGGBB".
 Nimm zuerst die Helfer bh.… (Maße in cm, Schrift in pt). Direkt in der API gelten EMU (1 cm = 360000), in Word und PowerPoint halbe Punkt (SetFontSize(24) = 12 pt) und Nummern ab 0. return bh.methods(objekt) nennt alle Methoden eines Objekts; rate keine Namen.
-bh.format(ziel, {pt, color, bold, italic, font, align}) gestaltet Text; ziel in Word: Absatz, Fundstelle oder Tabelle, in PowerPoint: Form oder Tabelle (dort auch fill, line), in Excel: Bereich "A1:C1" (auch fill, number). Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
+bh.format(ziel, {pt, color, bold, italic, font, align}) gestaltet Text; ziel in Word: Absatz, Fundstelle oder Tabelle, in PowerPoint: Form oder Tabelle (dort auch fill, line), in Excel: Bereich "A1:C1" (auch fill, number). bh.numbers(diagramm, "#,##0.00 €") setzt das Zahlenformat eines Diagramms; Formate immer englisch schreiben, angezeigt wird 1.240,50 €. Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
 Word:
   return bh.outline() // Übersicht mit Positionen und Formatvorlagen
   bh.paragraph("§ 4 Schluss", "Heading 2"); bh.paragraph("Text"); bh.table([["Artikel","Preis"],["Schraube","0,45 €"]]); bh.image("bilder/plan.png", 16); // ans Ende, mit Position als letztem Wert dort; bh.font("Montserrat") für das ganze Dokument
   var d = Api.GetDocument(); bh.format(d.GetElement(3), {pt: 14, color: "#1F4E79", bold: true}); d.RemoveElement(5);
+  bh.format(bh.headings(), {color: "#1E5631"}); // alle Überschriften samt Titel; bh.headings(1) nur Ebene 1, 0 = Titel
   d.Search("Text", true)[0].SetBold(true); // auch SetColor("#C00000"), SetHighlight("yellow"), AddComment(text, autor), Delete
   d.SetTrackRevisions(true) schaltet die Änderungsverfolgung ein (am Ende wieder aus).
 Excel:
@@ -259,7 +265,7 @@ PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein 
   bh.format(bh.shape(2, 0), {pt: 32, color: "#FFFFFF", fill: "#123456"}); // Form 0 auf Folie 2; statt der Nummer geht auch ein Stück Text der Form
   bh.background(2, "#0B1220"); /* oder "alle" */ bh.text(bh.shape(2, 1), ["Zeile 1", "Zeile 2"]); /* Text ersetzen, Gestaltung bleibt */ bh.notes(2, "Notiz");
   bh.box(2, {x: 2, y: 5, w: 8, h: 3, fill: "#E30613", color: "#FFFFFF", text: "Kasten", pt: 18, round: true}); // ohne fill: freier Text
-  bh.image(2, "bilder/schloss.png", 20, 4, 10); /* x, y, Breite */ bh.chart(2, "bar", ["Q1","Q2"], {"Umsatz": [120, 140]}, 2, 4.5, 21, 12); /* x, y, Breite, Höhe */ bh.font("Montserrat");
+  bh.image(2, "bilder/schloss.png", 20, 4, 10); /* x, y, Breite */ bh.chart(2, "bar", ["Q1","Q2"], {"Umsatz": [120, 140]}, 2, 4.5, 21, 12); /* x, y, Breite, Höhe */ bh.table(2, [["Artikel","Preis"],["Schraube","0,45 €"]], 2, 5, 20); bh.font("Montserrat");
   var f = bh.slide(1); f.Duplicate(); f.Delete(); var s = bh.shape(1, 0); s.SetPosition(x, y); s.SetSize(b, h); s.Delete(); // EMU`,
   parameters: {
     type: 'object',
@@ -296,7 +302,7 @@ PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein 
     }
     const r = await ctx.services.liveOffice!.run(p, wrapScript(i.code, kind, { helpers: true, images }), { open: true });
     if (!r) return errorResult(`Der Office-Editor konnte ${p} nicht öffnen. Nutze ${kind === 'pptx' ? 'SlidesEdit' : 'OfficeEdit'} oder Python.`);
-    const { value, error } = readScriptResult(r.result);
+    const { value, error, near } = readScriptResult(r.result);
     const before = await text(original);
     const after = r.bytes ? await text(r.bytes) : before;
     const changed = diffLines(before, after)
@@ -304,7 +310,7 @@ PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein 
       .map((c) => c.value.replace(/\n$/, '').replace(/^/gm, c.added ? '+ ' : '- '))
       .join('\n');
     const out: string[] = [];
-    if (error) out.push(`Fehler im Skript: ${error}${hint(error)}`, ...(r.bytes ? ['Was davor lief, steht schon im Dokument.'] : []));
+    if (error) out.push(`Fehler im Skript: ${error}${hint(error, near)}`, ...(r.bytes ? ['Was davor lief, steht schon im Dokument.'] : []));
     if (value !== null && value !== undefined) out.push(`Rückgabe: ${(typeof value === 'string' ? value : JSON.stringify(value)).slice(0, 20_000)}`);
     if (r.unsaved) out.push('Die Änderung ist im offenen Dokument, aber noch nicht in der Datei: Der Editor hat keine neue Fassung geliefert. Sag dem Nutzer nicht, dass sie gespeichert ist; lies die Datei gleich noch einmal.');
     else if (!r.bytes && !error) out.push('Am Dokument hat sich nichts geändert.');
@@ -327,8 +333,8 @@ PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein 
 };
 
 /** Was kleineren Modellen nach den häufigsten Fehlern weiterhilft */
-function hint(error: string): string {
-  if (/is not a function/.test(error)) return '. Diese Methode gibt es nicht; return bh.methods(objekt) nennt die vorhandenen.';
+function hint(error: string, near?: string[]): string {
+  if (/is not a function/.test(error)) return `. Diese Methode gibt es an diesem Objekt nicht${near ? `, ähnliche: ${near.join(', ')}` : ''}; return bh.methods(objekt) nennt die vorhandenen.`;
   if (/(null|undefined).*(reading|properties)|Cannot read/.test(error)) return '. Das Objekt gibt es nicht; return bh.outline() zeigt, was da ist.';
   return '';
 }

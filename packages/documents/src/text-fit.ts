@@ -31,8 +31,8 @@ export function countLines(text: string, size: number, width: number, font: stri
   for (const part of text.split('\n')) {
     let used = 0;
     lines++;
-    // Trennstellen: Leerzeichen und nach Bindestrichen
-    for (const word of part.split(/(?<=[\s\-–/])/)) {
+    // Trennstellen: Leerzeichen (geschützte nicht) und nach Bindestrichen
+    for (const word of part.split(/(?<=[ \t\-–/])/)) {
       const w = widthOf(word.trimEnd(), size, bold, font);
       if (used && used + w > width) {
         lines++;
@@ -47,7 +47,7 @@ export function countLines(text: string, size: number, width: number, font: stri
 }
 
 /** Breite des längsten Wortes: darunter wird mitten im Wort umgebrochen */
-export const longestWord = (text: string, size: number, font: string, bold?: boolean): number => Math.max(0, ...text.split(/[\s\-–/]+/).map((w) => widthOf(w, size, bold, font)));
+export const longestWord = (text: string, size: number, font: string, bold?: boolean): number => Math.max(0, ...text.split(/[ \t\n\-–/]+/).map((w) => widthOf(w, size, bold, font)));
 
 /** Höhe in pt */
 export const textHeight = (blocks: TextBlock[], width: number, font: string): number =>
@@ -58,11 +58,13 @@ const SAFETY = 1.05;
 
 /** Größte Schrift zwischen max und min, mit der alles passt; fits = false, wenn selbst min zu groß ist */
 export function fitSize(make: (size: number) => TextBlock[], width: number, height: number, max: number, min: number, font: string): { size: number; fits: boolean } {
+  const words = (blocks: TextBlock[], safety: number) => blocks.every((b) => longestWord(b.text, b.size, font, b.bold) * safety <= width - (b.indent ?? 0));
   for (let size = max; size >= min; size--) {
     const blocks = make(size);
-    if (textHeight(blocks, width, font) <= height && blocks.every((b) => longestWord(b.text, b.size, font, b.bold) * SAFETY <= width - (b.indent ?? 0))) return { size, fits: true };
+    if (textHeight(blocks, width, font) <= height && words(blocks, SAFETY)) return { size, fits: true };
   }
-  return { size: min, fits: textHeight(make(min), width, font) <= height };
+  const least = make(min);
+  return { size: min, fits: textHeight(least, width, font) <= height && words(least, 1) };
 }
 
 /** **fett** aus Markdown in Läufe auflösen; übrige Auszeichnung fällt weg */
@@ -72,4 +74,5 @@ export function inlineRuns(text: string): { text: string; bold: boolean }[] {
   return out.length ? out : [{ text: '', bold: false }];
 }
 export const plain = (text: string | undefined): string => inlineRuns(text ?? '').map((r) => r.text).join('');
-
+/** Zahl und Einheit bleiben zusammen: „2.220,50 €“ bricht nicht vor dem € um */
+export const glue = (text: string): string => text.replace(/(\d) (?=\S{1,4}(\s|$))/g, '$1\u00a0');

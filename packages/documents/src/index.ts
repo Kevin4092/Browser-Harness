@@ -29,6 +29,7 @@ import {
 } from './office.js';
 import { extractPdf, renderPdfPages, renderPdfSheet, setPdfWorkerSrc, setPdfjsLoader } from './pdf.js';
 import { assemblePdf } from './pdf-pages.js';
+import { hasCharts, sheetCopies } from './sheet-copies.js';
 import { readTable } from './table.js';
 import { docxPlaceholders, fillDocxTemplate, fillPdfTemplate } from './template.js';
 import { errMsg } from './util.js';
@@ -114,6 +115,8 @@ export function createDocumentService(options: DocumentServiceOptions = {}): Doc
     createDeck,
     changeDeck,
     checkDeck,
+    sheetCopies,
+    hasCharts,
     imageSize,
     changedSlides,
     listPdfFormFields: (bytes: Uint8Array): Promise<PdfFormField[]> => listPdfFormFields(bytes),

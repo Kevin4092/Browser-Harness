@@ -227,8 +227,8 @@ function stylesheet(c: Colors) {
       }
       const [f, fill, border] = LOOK[look.kind];
       const table = look.kind === 'head' || look.kind === 'body' || look.kind === 'total';
-      const align = `<alignment vertical="${look.kind === 'title' ? 'bottom' : 'center'}"${look.right ? ' horizontal="right"' : table ? ' horizontal="left"' : ''}${look.wrap ? ' wrapText="1"' : ''}${table ? ' indent="1"' : ''}/>`;
-      // Einzug braucht eine ausdrückliche Ausrichtung
+      const align = `<alignment vertical="${look.kind === 'title' ? 'bottom' : 'center'}"${look.right ? ' horizontal="right"' : table ? ' horizontal="left"' : ''}${look.wrap ? ' wrapText="1"' : ''}${table ? ` indent="${look.kind === 'head' && look.right ? 3 : 1}"` : ''}/>`;
+      // Einzug braucht eine ausdrückliche Ausrichtung; rechtsbündige Überschriften machen dem Filterpfeil Platz
       i = xfs.push(`<xf numFmtId="${num}" fontId="${f}" fillId="${look.band ? 3 : fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">${align}</xf>`) - 1;
       seen.set(key, i);
       return i;

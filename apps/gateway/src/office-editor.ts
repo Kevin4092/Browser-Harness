@@ -166,7 +166,7 @@ export function officeEditorRoutes(ctx: Ctx): { api: Hono<AppEnv>; open: Hono<Ap
     converting.set(id, { userId: user.id, bytes });
     const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(PDF_TIMEOUT_MS)]);
     try {
-      const order = { async: false, filetype: ext, outputtype: 'pdf', key: `bh-pdf-${id}`, title: 'dokument.pdf', url: `${cfg!.gatewayUrl}/office-editor/files/${id}` };
+      const order = { async: false, filetype: ext, outputtype: 'pdf', key: `bh-pdf-${id}`, title: 'dokument.pdf', region: 'de-DE', url: `${cfg!.gatewayUrl}/office-editor/files/${id}` };
       const res = await ctx.fetch(`${cfg!.internalUrl}/converter?shardkey=${encodeURIComponent(order.key)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },

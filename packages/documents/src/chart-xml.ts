@@ -32,8 +32,10 @@ const textPr = (size: number, c: string, bold = false, rot = '') => `<c:txPr><a:
 
 /** Zahlenformat: Tausenderpunkte, Nachkommastellen nur, wenn es welche gibt, dahinter die Einheit */
 export function numberFormat(values: number[], unit = ''): string {
-  const digits = Math.min(2, Math.max(0, ...values.map((v) => (String(v).split('.')[1] ?? '').length)));
   const u = unit.trim().replace(/["\\]/g, '');
+  const most = Math.min(2, Math.max(0, ...values.map((v) => (String(v).split('.')[1] ?? '').length)));
+  // Beträge ganz oder mit zwei Stellen: 980,50 € statt 980,5 €
+  const digits = most === 1 && /^(€|\$|£|EUR|USD|CHF|Euro)$/i.test(u) ? 2 : most;
   return `#,##0${digits ? `.${'0'.repeat(digits)}` : ''}${u ? `"\u00a0${u}"` : ''}`;
 }
 

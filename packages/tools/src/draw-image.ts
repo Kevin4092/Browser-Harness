@@ -162,6 +162,8 @@ interface DrawInput {
 
 const backgroundOf = (i: DrawInput): string | undefined => (/^(|none|transparent)$/i.test(i.background?.trim() ?? '') ? undefined : i.background!.trim());
 
+const percent = (n: number) => `${Math.round(n * 100)} %`;
+
 export const DrawImageTool: Tool<DrawInput> = {
   name: 'DrawImage',
   label: 'Grafik zeichnen',
@@ -212,6 +214,8 @@ Beispiel: <svg viewBox="0 0 800 300"><rect x="20" y="80" width="300" height="140
     const lines = [`${path} ${existed ? 'ersetzt' : 'erstellt'} (${r.width} × ${r.height} px, ${formatSize(r.png.length)}).`];
     if (prepared.removed.length) lines.push(`Aus Sicherheitsgründen entfernt: ${prepared.removed.join(', ')}.`);
     if (ctx.profile.vision) lines.push(`Prüfe das Bild: Text vollständig und lesbar, nichts überlappt${backgroundOf(i) ? '' : ' (das Karomuster zeigt durchsichtige Flächen)'}.`);
+    const gap = r.empty && Math.max(r.empty.bottom - r.empty.top, r.empty.top - r.empty.bottom, r.empty.right - r.empty.left, r.empty.left - r.empty.right);
+    if (gap && gap > 0.15) lines.push(`Das Bild ist einseitig leer (oben ${percent(r.empty!.top)}, rechts ${percent(r.empty!.right)}, unten ${percent(r.empty!.bottom)}, links ${percent(r.empty!.left)}). Ist das nicht gewollt, mach die viewBox kleiner, sonst bleibt im Dokument eine Lücke.`);
     lines.push('Die SVG-Quelle wird nicht gespeichert: Für Änderungen DrawImage mit demselben Pfad und dem vollständigen SVG erneut aufrufen.');
     return { content: lines.join('\n'), images: ctx.profile.vision ? [r.preview] : undefined, display: { type: 'images', images: [r.preview] } };
   },

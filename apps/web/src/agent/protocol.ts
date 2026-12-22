@@ -21,7 +21,7 @@ import type {
 } from '@bh/agent-core';
 import type { FileStat } from '@bh/fs';
 import type { AgentDef, AssistantDef, CommandDef, ContentPart, GatewayConfig, HookDef, KnowledgeBase, McpResourceInfo, OutputStyleDef, PermissionRuleSet, Skill, SkillInfo } from '@bh/model-client';
-import type { ContextBreakdown, JobView, ThinkingMode } from '@bh/agent-core';
+import type { ContextBreakdown, JobView, Services, ThinkingMode } from '@bh/agent-core';
 
 export type FolderKind = 'native' | 'upload' | 'demo';
 
@@ -290,7 +290,7 @@ export interface HostApi {
   /** Folie (ab 1) im offenen Editor zeigen */
   officeShowSlide(arg: { path: string; slide: number }): Promise<void>;
   /** SVG rendern (im Worker geht das nicht) */
-  drawSvg(arg: { svg: string; width: number; background?: string }): Promise<{ png: Uint8Array; preview: string; width: number; height: number }>;
+  drawSvg(arg: { svg: string; width: number; background?: string }): ReturnType<NonNullable<Services['drawSvg']>>;
 }
 
 export interface OfficeSession {

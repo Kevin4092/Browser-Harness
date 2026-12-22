@@ -60,14 +60,14 @@ async function loadPdfjs(): Promise<Pdfjs> {
 
 async function openPdf(bytes: Uint8Array, extra: Record<string, unknown> = {}) {
   const pdfjs = await loadPdfjs();
-  const node = isNode();
   const params: Record<string, unknown> = {
     // pdf.js übernimmt (und „verbraucht“) den Puffer → Kopie
     data: new Uint8Array(bytes),
     isEvalSupported: false,
     useSystemFonts: false,
     verbosity: 0,
-    ...(node ? { disableFontFace: true } : {}),
+    // Im Worker und in Node gibt es kein document.fonts: Schriften als Umrisse zeichnen, sonst kämen Ersatzschrift und Kästchen
+    ...(typeof document === 'undefined' ? { disableFontFace: true } : {}),
     ...extra,
   };
   const task = pdfjs.getDocument(params);

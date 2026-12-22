@@ -229,7 +229,7 @@ export class AgentRuntime {
     }
     this.services = {
       liveOffice: this.office,
-      officePdf: f.officeEditor ? (bytes, name, signal) => this.deps.gateway.officePdf(bytes, name, signal) : undefined,
+      officePdf: f.officeEditor ? (bytes, name, signal) => this.officePdf(bytes, name, signal) : undefined,
       drawSvg: this.deps.drawSvg,
       templates: { list: async () => (await this.deps.gateway.officeTemplates()).templates, load: (id) => this.deps.gateway.officeTemplate(id) },
       browser: f.serverBrowser ? browserService(this.deps.gateway) : undefined,
@@ -1132,7 +1132,16 @@ export class AgentRuntime {
 
   /** Office-Datei als PDF zum Herunterladen; im Ordner ändert sich nichts */
   async exportPdf(path: string): Promise<Uint8Array> {
-    return this.deps.gateway.officePdf(await this.mount.readFile(path), path.split('/').pop()!);
+    return this.officePdf(await this.mount.readFile(path), path.split('/').pop()!);
+  }
+
+  /** Der Editor wandelt von Excel-Dateien nur das aktive Blatt um, deshalb Blatt für Blatt */
+  private async officePdf(bytes: Uint8Array, name: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const { documents, gateway } = this.deps;
+    const copies = (/\.xlsx$/i.test(name) && (await documents?.sheetCopies?.(bytes))) || [bytes];
+    const parts: { name: string; bytes: Uint8Array }[] = [];
+    for (const b of copies) parts.push({ name, bytes: await gateway.officePdf(b, name, signal) });
+    return parts.length > 1 ? (await documents!.assemblePdf!({ sources: parts })).files[0]!.bytes : parts[0]!.bytes;
   }
 
   // ─────────────── Anhängen, Speichern, Weitergeben (Logik in ./features) ───────────────
