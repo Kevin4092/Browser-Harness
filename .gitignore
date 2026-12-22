@@ -6,3 +6,16 @@ dist/
 apps/gateway/data/
 evals/results/
 coverage/
+# macOS, Editoren, lokale Werkzeuge
+.claude/
+.vscode/
+.idea/
+
+# Zertifikate und private Schlüssel nie einchecken
+deploy/zertifikate/*
+!deploy/zertifikate/.gitkeep
+!deploy/zertifikate/browser/
+deploy/zertifikate/browser/*
+!deploy/zertifikate/browser/README.md
+*.pem
+*.key

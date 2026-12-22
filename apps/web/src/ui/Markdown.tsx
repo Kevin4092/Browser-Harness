@@ -53,13 +53,21 @@ function ensureHooks() {
   });
 }
 
+/**
+ * \[ … \] ist in Markdown auch eine maskierte eckige Klammer, z. B. eine Quellennummer [\[1\]](…) oder ein Titel.
+ * Formel nur, wenn sie eine eigene Zeile hat oder Formelzeichen enthält.
+ */
+const isFormula = (f: string, before: string, after: string) => !/^\s*\d+\s*$/.test(f) && (/[\\^_={}]/.test(f) || (/(^|\n)[ \t]*$/.test(before) && /^[ \t.,;]*(\n|$)/.test(after)));
+
 /** \( … \) und \[ … \] in $-Schreibweise umwandeln – außerhalb von Code */
 export function normalizeMath(src: string): string {
   return src
     .split(/(```[\s\S]*?```|`[^`\n]*`)/g)
     .map((part, i) => {
       if (i % 2 === 1) return part;
-      return part.replace(/\\\[([\s\S]+?)\\\]/g, (_m, f: string) => `\n$$\n${f.trim()}\n$$\n`).replace(/\\\((.+?)\\\)/g, (_m, f: string) => `$${f.trim()}$`);
+      return part
+        .replace(/\\\[([\s\S]+?)\\\]/g, (m: string, f: string, at: number) => (isFormula(f, part.slice(0, at), part.slice(at + m.length)) ? `\n$$\n${f.trim()}\n$$\n` : m))
+        .replace(/\\\((.+?)\\\)/g, (_m, f: string) => `$${f.trim()}$`);
     })
     .join('');
 }

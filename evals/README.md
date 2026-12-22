@@ -16,13 +16,13 @@ npx tsx evals/src/run.ts --reference
 npx vitest run evals
 
 # Modell über das Gateway messen (Token der Gateway-Rolle „evals“)
-npx tsx evals/src/run.ts --gateway http://localhost:8080 --token "$BH_EVAL_TOKEN" --model qwen4
+npx tsx evals/src/run.ts --gateway http://localhost:8787 --token "$BH_EVAL_TOKEN" --model qwen4
 
 # vLLM direkt, drei Wiederholungen je Aufgabe (Streuung), zwei Läufe parallel
 npx tsx evals/src/run.ts --base-url http://gpu-server:8000/v1 --model qwen4 --repeat 3 --concurrency 2
 
 # Zwei Modelle vergleichen, nur einige Aufgaben
-npx tsx evals/src/run.ts --gateway http://localhost:8080 --token "$BH_EVAL_TOKEN" \
+npx tsx evals/src/run.ts --gateway http://localhost:8787 --token "$BH_EVAL_TOKEN" \
   --model qwen4 --model qwen3.8-flash-next --tasks rechnungen-excel,csv-windows-1252
 
 # Aufgaben auflisten

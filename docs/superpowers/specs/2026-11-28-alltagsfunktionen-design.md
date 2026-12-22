@@ -1,5 +1,7 @@
 # Alltagsfunktionen: Entwurf und Umsetzungsplan
 
+> Arbeitsdokument aus der Entwicklung, inzwischen umgesetzt. Zeilenangaben und Abläufe sind nicht mehr aktuell.
+
 Stand: 2026-11-28. Bezug: `PLAN.md` (Abschnitte 1 und 8), `DESIGN.md`. Zeilenangaben gelten für Commit `7827906`.
 
 ## 1. Absicht

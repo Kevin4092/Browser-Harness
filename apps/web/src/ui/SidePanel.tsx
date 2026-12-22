@@ -27,6 +27,7 @@ export function SidePanel() {
   // Nur, wenn der Server einen Browser eingerichtet hat
   const hasBrowser = useApp((s) => !!s.config?.features.serverBrowser);
   if (!side.open) return null;
+  const jobsRunning = runningJobs === 1 ? '1 Hintergrundaufgabe läuft' : `${runningJobs} Hintergrundaufgaben laufen`;
   return (
     <aside className="sidepanel" aria-label="Seitenbereich" data-tour="seitenbereich">
       <div className="sidepanel-head">
@@ -44,8 +45,8 @@ export function SidePanel() {
             >
               {t.label}
               {t.id === 'todos' && todos.length > 0 && <span className="tab-count">{todos.filter((x) => x.status === 'completed').length}/{todos.length}</span>}
-              {t.id === 'todos' && runningJobs > 0 && <span className="tab-count" title={`${runningJobs} Hintergrundaufgabe${runningJobs === 1 ? '' : 'n'} läuft`}>
-                  · {runningJobs} läuft
+              {t.id === 'todos' && runningJobs > 0 && <span className="tab-running" title={jobsRunning}>
+                  <span className="sr-only">{jobsRunning}</span>
                 </span>}
               {t.id === 'changes' && changedCount > 0 && <span className="tab-count">{changedCount}</span>}
             </button>

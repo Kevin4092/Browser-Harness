@@ -202,7 +202,7 @@ export function renderSummary(state: ResearchState, draft: Draft, info: ReportIn
   const out = [`**Recherche fertig:** ${HEADING(state.question)}`, ''];
   out.push(shown.length ? shown.map((c) => `- ${c.text.replace(/\s*([.!?])$/, '')} ${cite(c)}${marked(c, state.verdicts, checked)}`).join('\n') : 'Ich habe keine belegbaren Fakten gefunden.');
   if (draft.conflicts.length) out.push('', `Die Quellen widersprechen sich an ${draft.conflicts.length === 1 ? 'einer Stelle' : `${draft.conflicts.length} Stellen`}.`);
-  out.push('', `Der ganze Bericht steht in [[${file}]].`);
+  out.push('', `Der ganze Bericht liegt unter \`${file}\` [[${file}]].`);
   if (numbers.size) out.push('', 'Quellen:', '', ...[...numbers].map(([doc, n]) => `${n}. ${sourceLine(state.docs[doc]!)}`));
   out.push('', ...footer(state, info).flatMap((l) => [l, '']));
   return out.join('\n').trim();

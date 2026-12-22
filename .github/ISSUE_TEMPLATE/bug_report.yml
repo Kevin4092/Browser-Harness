@@ -1,0 +1,33 @@
+name: Bug report / Fehler melden
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or German, both are fine. Please do not attach real company documents.
+        Report security problems privately, see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If possible with the sample folder (`/?demo=1`) and the test model.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: Browser and version, operating system, model and model server, commit
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output
+      description: Browser console or gateway output. Remove names, addresses and secrets.
+      render: text

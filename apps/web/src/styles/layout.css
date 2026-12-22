@@ -375,6 +375,27 @@ li:focus-within > .row-action {
   padding: 0.85rem 0.75rem 0.25rem 1rem;
 }
 
+/* Vier Reiter samt Zählern sind in der schmalen Leiste zu breit: enger setzen, notfalls seitlich rollen statt die Seite zu verbreitern */
+.sidepanel-head .tabs {
+  flex: 1;
+  min-width: 0;
+  gap: var(--s-3);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sidepanel-head .tab,
+.sidepanel-head .icon-btn {
+  flex: none;
+}
+
+.tab-running {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
 .sidepanel-body {
   flex: 1;
   overflow-y: auto;
