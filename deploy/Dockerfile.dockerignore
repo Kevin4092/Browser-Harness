@@ -7,3 +7,10 @@ evals/results
 coverage
 deploy/.env
 **/.DS_Store
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+deploy/zertifikate
+deploy/config

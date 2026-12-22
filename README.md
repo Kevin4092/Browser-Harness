@@ -34,7 +34,7 @@ Browser (Edge/Chrome)                              Your server
 
 ## Quick start (no GPU needed)
 
-Requires Node.js 22 or later.
+Requires Node.js 22 or later; 26 is recommended and is what the Docker image uses.
 
 ```bash
 git clone https://github.com/Kevin4092/Browser-Harness.git
@@ -100,7 +100,7 @@ troubleshooting.
 - The agent cannot start real programs (no git, npm or system commands). Python and the shell are sandboxed in the browser.
 - Scheduled tasks and research only run while the tab is open.
 - The Office add-in has been tested against a simulated Office, not against real Office.
-- The gateway's Docker image has been built and tested, including Pyodide and LibreOffice. The full Compose setup with
+- The gateway's Docker image has been built and tested, including Pyodide, on Node 26. The full Compose setup with
   sign-in, TLS and a real model has seen little use so far, so test it yourself before a rollout.
 - Results depend on the model. Measure yours with the [evaluations](evals/README.md) first.
 - The server browser has been tested with sample pages, not yet with a real Confluence or a company single sign-on. Downloads,

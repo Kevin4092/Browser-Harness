@@ -110,7 +110,7 @@ nicht kann oder nicht darf (Anmeldung, Kontingente, Websuche, OCR, Protokoll).
 │  Gateway (Node/Hono oder Python/FastAPI)                                                  │
 │  ├─ /auth      Anmeldung per OIDC (Entra ID / Keycloak)                                   │
 │  ├─ /v1/chat   Proxy zum Modell: Kontingent, Warteschlange, Metriken (ohne Inhalte)        │
-│  ├─ /tools     Websuche (SearXNG), Web-Abruf, OCR, Embeddings, Dokumentkonvertierung      │
+│  ├─ /tools     Websuche (SearXNG), Web-Abruf, OCR, Embeddings                             │
 │  ├─ /mcp       Proxy zu internen MCP-Servern (später: ERP, Wiki, Ticketsystem …)           │
 │  ├─ /config    zentrale Anweisungen, Skills, Richtlinien, Modellliste                      │
 │  └─ /admin     Verwaltung, Nutzungsstatistik                                              │
@@ -127,7 +127,7 @@ nicht kann oder nicht darf (Anmeldung, Kontingente, Websuche, OCR, Protokoll).
 - **CORS und Geheimnisse:** API-Schlüssel für Modell, Suche, MCP-Server liegen nur auf
   dem Server.
 - **Server-Werkzeuge:** Websuche, Webseitenabruf (mit Domänenfilter), OCR, Embeddings,
-  Konvertierung (z. B. LibreOffice headless für `.doc` → `.docx` → PDF).
+  Word/Excel/PowerPoint → PDF über den Office-Editor.
 - **Zentrale Konfiguration:** Firmenweite Anweisungen und Skills an einer Stelle pflegen.
 
 Das Gateway **speichert standardmäßig keine Dateiinhalte**. Protokolliert werden nur
@@ -253,7 +253,8 @@ Büroarbeit heißt: PDF, Word, Excel, PowerPoint, E-Mails. Pro Format zwei Richt
 | PPTX | JSZip + XML-Text | python-pptx in Pyodide |
 | MSG/EML | msgreader / Mail-Parser | — |
 | Bilder | direkt ans Modell (wenn bildfähig), sonst OCR | — |
-| `.doc`, `.xls` (alt) | Konvertierung über Gateway (LibreOffice headless) | — |
+| `.xls` (alt) | SheetJS | — |
+| `.doc`, `.ppt` (alt) | nicht unterstützt (`.doc`: nur grober Text) | — |
 
 Extrahierter Text landet im **Textcache** (IndexedDB, Schlüssel: Pfad + Änderungsdatum + Größe),
 damit `Grep` und spätere semantische Suche nicht jedes Mal neu parsen müssen.
@@ -357,7 +358,7 @@ auf dem Gateway — gemeinsames Wissen, das Menschen und Agent nutzen:
 
 **Betrieb**
 
-- Docker Compose: Gateway, SearXNG, OCR, Embedding, Konvertierung; vLLM separat auf dem GPU-Server.
+- Docker Compose: Gateway, SearXNG, OCR, Embedding; vLLM separat auf dem GPU-Server.
 - Metriken: Wartezeit, Token pro Nutzer/Abteilung, Fehlerquote der Werkzeugaufrufe.
 - Rollout schrittweise: Pilotgruppe → Abteilung → Firma.
 

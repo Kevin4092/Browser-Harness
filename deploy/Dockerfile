@@ -1,31 +1,43 @@
-# Gateway des Browser Harness: Node 24, LibreOffice (headless), Schriftarten, gebaute Web-App und Office-Add-in.
+# Gateway des Browser Harness: Node 26 auf Alpine, gebaute Web-App und Office-Add-in.
 # Build-Kontext ist die Wurzel des Monorepos:  docker build -f deploy/Dockerfile -t browser-harness-gateway .
 
 # ---------- Stufe 1: Bauen ----------
-FROM node:24-bookworm-slim AS build
+FROM node:26-alpine AS build
 WORKDIR /app
-
-# bzip2: zum Entpacken der Pyodide-Distribution (fehlt im schlanken Image)
-RUN apt-get update && apt-get install -y --no-install-recommends bzip2 ca-certificates && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json tsconfig.json tsconfig.base.json vitest.config.ts LICENSE NOTICE THIRD-PARTY-NOTICES.md ./
 COPY vendor ./vendor
 COPY packages ./packages
 COPY apps ./apps
 COPY evals ./evals
-# Ohne Installationsskripte: Das von esbuild scheitert beim Bauen im Container gelegentlich (ETXTBSY), gebraucht wird keines.
+# Ohne Installationsskripte: Gebraucht wird keines, und fremder Code läuft so beim Bauen nicht ungefragt.
 RUN npm ci --ignore-scripts
 
 # Web-App (apps/web/dist) und Office-Add-in (apps/office-addin/dist)
 RUN npm run build
 
-# Pyodide für den Offline-Betrieb (mehrere hundert MB, braucht beim Bauen Internet).
+# ---------- Pyodide für den Offline-Betrieb ----------
+# Mehrere hundert MB, braucht beim Bauen Internet. Eigene Stufe, damit Docker sie wiederverwendet, solange die Version gleich bleibt.
 # Ohne Pyodide:  docker build --build-arg FETCH_PYODIDE=0 ...
+FROM node:26-alpine AS pyodide
+WORKDIR /app
+COPY --from=build /app/node_modules/pyodide ./node_modules/pyodide
+COPY packages/sandbox/scripts ./packages/sandbox/scripts
 ARG FETCH_PYODIDE=1
 RUN if [ "$FETCH_PYODIDE" = "1" ]; then node packages/sandbox/scripts/fetch-pyodide.mjs /app/pyodide; else mkdir -p /app/pyodide; fi
 
-# ---------- Stufe 2: Laufzeit ----------
-FROM node:24-bookworm-slim
+# ---------- Stufe 2: Nur die Pakete, die das Gateway zur Laufzeit braucht ----------
+FROM node:26-alpine AS deps
+WORKDIR /app
+COPY --from=build /app/package.json /app/package-lock.json ./
+COPY --from=build /app/packages ./packages
+COPY --from=build /app/vendor ./vendor
+COPY --from=build /app/evals/package.json ./evals/package.json
+COPY --from=build /app/apps ./apps
+RUN npm ci --omit=dev --ignore-scripts --workspace @bh/gateway
+
+# ---------- Stufe 3: Laufzeit ----------
+FROM node:26-alpine
 ENV NODE_ENV=production \
     BH_CONFIG=/config/config.json \
     BH_DATA_DIR=/data \
@@ -35,29 +47,31 @@ ENV NODE_ENV=production \
     BH_FONTS_DIR=/usr/local/share/fonts/firma \
     TZ=Europe/Berlin
 
-# LibreOffice nur mit den nötigen Teilen (Konvertierung doc/xls/ppt -> docx/xlsx/pptx/pdf) plus Schriften,
-# die Word-Vorlagen sauber darstellen (Carlito = Calibri, Caladea = Cambria, Liberation = Arial/Times).
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      libreoffice-writer libreoffice-calc libreoffice-impress \
-      fonts-liberation2 fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core \
-      tini ca-certificates curl \
- && rm -rf /var/lib/apt/lists/*
+# Aktuelle Sicherheitsupdates; tini beendet das Gateway sauber, tzdata für die Zeitzone.
+# npm wird im Betrieb nicht gebraucht und bringt nur eigene Abhängigkeiten mit.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tini tzdata \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx
 
-# Hausschriften: für LibreOffice (PDF-Umwandlung) und die Vorschau der Web-App
+# Hausschriften für die Vorschau der Web-App
 COPY deploy/schriften /usr/local/share/fonts/firma
-RUN fc-cache -f
 
 WORKDIR /app
-COPY --from=build /app /app
-RUN mkdir -p /data /config && chown -R node:node /data /app/apps/gateway
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=build /app/package.json /app/tsconfig.json /app/tsconfig.base.json /app/LICENSE /app/NOTICE /app/THIRD-PARTY-NOTICES.md ./
+COPY --from=build /app/packages/model-client ./packages/model-client
+COPY --from=build /app/apps/gateway ./apps/gateway
+COPY --from=build /app/apps/web/dist ./apps/web/dist
+COPY --from=build /app/apps/office-addin/dist ./apps/office-addin/dist
+COPY --from=pyodide /app/pyodide ./pyodide
+RUN mkdir -p /data /config && chown node:node /data
 
 USER node
 EXPOSE 8787
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:${BH_PORT}/healthz || exit 1
+  CMD wget -q -O /dev/null "http://127.0.0.1:${BH_PORT}/healthz" || exit 1
 
-ENTRYPOINT ["tini", "--"]
+ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node_modules/.bin/tsx", "apps/gateway/src/main.ts"]

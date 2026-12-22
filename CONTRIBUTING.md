@@ -10,7 +10,7 @@ Thanks for your interest. Issues and pull requests are welcome in **English or G
 
 ## Setup
 
-You need Node.js 22 or later.
+You need Node.js 22 or later; 26 is recommended (`.nvmrc`).
 
 ```bash
 npm install

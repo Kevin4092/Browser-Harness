@@ -52,5 +52,8 @@
 	@wurzel path /
 	respond @wurzel 404
 
-	reverse_proxy office:80
+	reverse_proxy office:80 {
+		# Die Anmeldung am Harness geht den Editor nichts an (Cookies gelten für alle Ports eines Namens)
+		header_up Cookie "(^|; *)bh_[^=;]*=[^;]*" ""
+	}
 }

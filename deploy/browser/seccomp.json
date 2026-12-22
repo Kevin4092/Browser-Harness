@@ -12,6 +12,20 @@
   ],
   "syscalls": [
     {
+      "comment": "Sockets der Kryptoschnittstelle des Kernels (AF_ALG = 38), häufiges Einfallstor",
+      "names": ["socket"],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [{ "index": 0, "value": 4294967295, "valueTwo": 38, "op": "SCMP_CMP_MASKED_EQ" }]
+    },
+    {
+      "comment": "Sockets zum Wirtsrechner einer virtuellen Maschine (AF_VSOCK = 40)",
+      "names": ["socket"],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [{ "index": 0, "value": 4294967295, "valueTwo": 40, "op": "SCMP_CMP_MASKED_EQ" }]
+    },
+    {
       "comment": "Dateisysteme ein- und umhängen",
       "names": [
         "mount",

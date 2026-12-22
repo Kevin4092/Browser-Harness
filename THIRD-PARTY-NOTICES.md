@@ -40,7 +40,6 @@ and run unmodified as separate programs.
 | Euro-Office Document Server (optional) | AGPL 3.0 |
 | SearXNG | AGPL 3.0 |
 | Caddy | Apache 2.0 |
-| LibreOffice (inside the gateway image) | MPL 2.0 |
 | Chromium (optional, inside the browser image) | BSD 3-Clause and others |
 | Alpine Linux packages in the browser image, e.g. socat, BusyBox, FFmpeg, NSS, fonts | GPL 2.0, LGPL, MPL 2.0, OFL 1.1 and others; listed in the image under `/lib/apk/db/installed` |
 

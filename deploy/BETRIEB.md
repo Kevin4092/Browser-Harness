@@ -9,7 +9,6 @@ Kapazität, Datenschutz, Updates und Fehlersuche des Gateways (`apps/gateway`).
 Mitarbeiter-PC (Edge/Chrome)  ──HTTPS──►  Caddy (TLS)  ──►  Gateway  ──►  Modellserver (vLLM, intern)
                                                               │  ├──►  SearXNG (Websuche)
                                                               │  ├──►  OCR-/Embedding-Modell (optional)
-                                                              │  ├──►  LibreOffice (Konvertierung, im Container)
                                                               │  ├──►  MCP-Server (optional)
                                                               │  └──►  Office-Editor (optional, Euro-Office, im Container)
                                                               └── SQLite (/data/gateway.db): Nutzerdaten, Verbrauch, Wissenssammlungen
@@ -61,13 +60,13 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 |---|---|
 | `port`, `host`, `publicUrl` | Port (8787), Bindeadresse (Entwicklung `127.0.0.1`, OIDC `0.0.0.0`), öffentliche Adresse. Bei `https://` werden Cookies als `Secure` gesetzt und HSTS gesendet |
 | `dataDir` | Ordner der SQLite-Datei (`BH_DATA_DIR`) |
-| `auth.mode` | `dev` oder `oidc` |
+| `auth.mode` | `dev` oder `oidc`; alles andere verhindert den Start. `dev` macht jeden zum Administrator und läuft deshalb nur auf dem eigenen Rechner (`127.0.0.1`). Muss es für einen Test von außen erreichbar sein, etwa im Container, zusätzlich `BH_DEV_OFFEN=1` setzen. Aufrufe unter einem anderen Namen als `localhost` oder dem aus `publicUrl` lehnt `dev` ab |
 | `auth.type` | Art des Anbieters: `oidc` (Standard), `zitadel`, `github` oder `oauth2` (siehe Abschnitt 4) |
 | `auth.issuer`, `clientId`, `clientSecret`, `scopes` | Zugangsdaten beim Anbieter |
 | `auth.clientAuth` | Ausweis am Token-Endpunkt: `auto` (Standard, probiert Post und Basic), `basic`, `post`, `none` (nur PKCE) |
 | `auth.groupsClaim`, `departmentClaim`, `adminGroup` | Namen der Claims für Gruppen und Abteilung, auch als Pfad (`realm_access.roles`); Mitglieder der `adminGroup` erhalten die Rolle `admin` |
 | `auth.allowedGroups`, `allowedDomains`, `allowedUsers` | Zugang einschränken: Es genügt, wenn eine Liste passt. `allowedUsers` enthält bestätigte E-Mail-Adressen oder Nutzerkennungen. Alle leer: jeder, den der Anbieter anmeldet |
-| `auth.label`, `auth.providers` | Beschriftung und weitere Anbieter; bei mehreren zeigt die Anmeldung eine Auswahl |
+| `auth.label`, `auth.providers` | Beschriftung und weitere Anbieter; bei mehreren zeigt die Anmeldung eine Auswahl. `companyAccess` je weiterem Anbieter: Zugriff auf firmenweite Inhalte (Standard `false`, siehe Abschnitt 4) |
 | `auth.sessionHours` | Lebensdauer der Sitzung (Standard 8) |
 | `serviceTokens` | Bearer-Tokens für Evals und Überwachung: `{ name, token (mind. 16 Zeichen), roles, department }`. Rolle `metrics` erlaubt `/metrics`, `admin` die Verwaltung |
 | `models` | Liste `{ id, label, baseUrl, apiKey, model, headers, profile }`; `profile` entspricht `ModelProfile` (`contextWindow`, `maxOutputTokens`, `vision`, `temperature`, `topP`, `thinking`, `textToolCalls`) |
@@ -83,10 +82,9 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `research` | `parallel` (1 oder 2, Standard 1): gleichzeitige Modellaufrufe je Recherche |
 | `embedding` | `{ baseUrl, apiKey, model }` für `POST {baseUrl}/embeddings` |
 | `ocr` | Adapter `openai-vision` (`baseUrl`, `apiKey`, `model`, `prompt`) oder `http` (`url`, `headers`; Anfrage `{data, mimeType}`, Antwort `{text}` oder `{pages:[{text}]}`) |
-| `libreOfficePath` | Programm für die Konvertierung (Standard `soffice`) |
 | `webFetch` | `allowlist`, `blocklist` (Domains inkl. Subdomains), `maxBytes`, `timeoutMs`, `maxRedirects` |
-| `quotas` | `tokensPerDayPerUser` (0 = unbegrenzt), `maxConcurrent`, `maxConcurrentBackground` (Standard: die Hälfte von `maxConcurrent`, mindestens 1), `maxConcurrentPerUser`, `maxQueue`, `maxWaitMs` |
-| `limits` | Größenlimits für Anfragen und Nutzerdaten |
+| `quotas` | `tokensPerDayPerUser` (0 = unbegrenzt), `maxConcurrent`, `maxConcurrentBackground` (Standard: die Hälfte von `maxConcurrent`, mindestens 1), `maxConcurrentPerUser`, `maxQueue`, `maxQueuePerUser` (wartende Anfragen je Nutzer, Standard 20), `maxWaitMs` |
+| `limits` | Größenlimits für Anfragen und Nutzerdaten; `officeHeldBytes`: Dokumente, die das Gateway für den Office-Editor zusammen im Arbeitsspeicher hält (Standard 512 MB) |
 | `static` | `webDir`, `officeDir`, `pyodideDir`, `fontsDir` (Hausschriften) |
 | `officeEditor` | `url` (aus Sicht des Browsers), `internalUrl` (aus Sicht des Gateways), `gatewayUrl` (Gateway aus Sicht des Editors), `secret` (mind. 32 Zeichen). Ohne `url` ist der Editor aus. Siehe Abschnitt „Office-Editor (Euro-Office)“ |
 | `cors.origins` | Standard leer (kein CORS). Nur füllen, wenn eine andere Herkunft zugreifen muss |
@@ -94,8 +92,8 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `feedback` | `casesEnabled`: Nutzer dürfen Fälle (Frage und Antwort) einreichen (Standard `false`; erst nach Freigabe durch Betriebsrat und Datenschutz einschalten, siehe Abschnitt 7). Das anonyme Zählen ist davon unabhängig immer an. `caseRetentionDays`: Tage, nach denen eingereichte Rückmeldefälle gelöscht werden (Standard 180, mindestens 1) |
 
 Umgebungsvariablen: `BH_CONFIG`, `BH_PORT`, `BH_HOST`, `BH_PUBLIC_URL`, `BH_DATA_DIR`, `BH_AUTH_MODE`, `BH_SESSION_SECRET`,
-`BH_OIDC_TYPE`, `BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_LIBREOFFICE`, `BH_PYODIDE_DIR`,
-`BH_FONTS_DIR`, `BH_OFFICE_URL`, `BH_OFFICE_INTERNAL_URL`, `BH_OFFICE_GATEWAY_URL`, `BH_OFFICE_JWT_SECRET`.
+`BH_OIDC_TYPE`, `BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_PYODIDE_DIR`,
+`BH_FONTS_DIR`, `BH_OFFICE_URL`, `BH_OFFICE_INTERNAL_URL`, `BH_OFFICE_GATEWAY_URL`, `BH_OFFICE_JWT_SECRET`, `BH_DEV_OFFEN`.
 
 Änderungen an der Konfigurationsdatei werden nach einem Neustart wirksam (`docker compose restart gateway`). Anweisungsdateien und
 Skills werden bei jeder Anfrage neu gelesen.
@@ -123,6 +121,18 @@ extensions/<erweiterung>/
 - Hooks laufen **nicht** im Gateway, sondern in der Sandbox im Browser des Nutzers. Das Gateway liefert nur die Definitionen.
 - Beispiele: `buero-grundlagen` (für alle) und `buchhaltung` (nur Abteilung „Buchhaltung“). Im Admin-Endpunkt `GET /api/admin/config` werden die Erweiterungen nur
   aufgelistet; geändert werden sie als Dateien.
+
+### Einstellungen, die in einem Ordner liegen
+
+Ein freigegebener Ordner kann unter `.harness/` oder `.claude/` eigene Regeln, Hooks, Befehle und Skills mitbringen. Wer in den Ordner
+schreiben darf, könnte darüber Rückfragen abschalten oder Skripte starten. Deshalb gilt:
+
+- **Verbote** aus dem Ordner gelten immer. **Erlaubnisse, Hooks** und Befehle mit eigenen Werkzeugrechten gelten erst, wenn der Nutzer
+  dem Ordner vertraut. Die Web-App zeigt sie dazu im Wortlaut. Ändern sie sich, fragt sie erneut. Die Entscheidung bleibt auf dem Rechner.
+- Befehle, Agenten und Skills aus dem Ordner ersetzen keine gleichnamigen der Firma oder des Nutzers.
+- Änderungen an diesen Einstellungsdateien fragt der Agent immer nach, auch im automatischen Modus.
+- Verbote für Pfade (`Read(Personal/**)`) gelten auch für Shell und Python. Eine Erlaubnis für die Shell (`Shell(ls *)`) gilt nur, wenn
+  jeder Teil eines zusammengesetzten Befehls erlaubt ist.
 - MCP-Server liefern zusätzlich Ressourcen und Prompts (`/api/mcp/:server/resources/list|read`, `prompts/list|get`).
 
 ## Assistenten, Ankündigungen, Bilder und Sprache
@@ -210,6 +220,14 @@ Plane das zusätzlich zum Gateway ein. Bei vielen gleichzeitigen Nutzern vorher 
 Schriften aus `deploy/schriften/` stehen im Editor, in der Live-Ansicht und bei der Umwandlung nach PDF bereit
 (siehe [schriften/README.md](schriften/README.md)). Nach Änderungen: `docker compose restart gateway office`.
 Alles kommt vom eigenen Server, Google Fonts wird nicht verwendet.
+
+### Als PDF speichern
+
+Mit eingerichtetem Editor speichert die App Word-, Excel- und PowerPoint-Dateien als PDF: über „Als PDF“ in der Vorschau oder auf
+Bitte des Agenten (Werkzeug `PdfExport`, auch für viele Dateien). Umgewandelt wird im Editor-Container, pro Datei dauert das meist etwa
+eine Sekunde. Jeder Nutzer kann zwei Dateien gleichzeitig umwandeln. Ein eigenes Programm wie LibreOffice braucht es dafür nicht.
+Ohne Editor erstellt der Agent PDFs weiterhin selbst aus Text; diese sehen einfacher aus.
+Alte Formate (`.doc`, `.ppt`) wandelt die App nicht um: in Office öffnen und neu speichern.
 
 ### Was mit den Dokumenten passiert
 
@@ -339,6 +357,9 @@ mehrere hundert MB je Tab. Plane je gleichzeitigem Nutzer bis zu 1 GB und miss m
   Seiten weisen ihn deshalb ab.
 - Damit niemand über Python im Browser an diesen Regeln vorbeikommt, hat Python in der Web-App keinen Netzzugriff.
 
+- **Zwischenablage:** Jede Sitzung hat ihre eigene. Seiten können sie nicht lesen; „Kopieren“-Knöpfe der Seiten und die mittlere
+  Maustaste wirken dort nicht.
+
 ### Grenzen
 
 - Herunterladen und Hochladen von Dateien geht noch nicht.
@@ -440,6 +461,16 @@ Bindestrich) und optional `label`. Die Umleitungs-URI ist für alle gleich.
 Nutzerkennungen weiterer Anbieter erhalten die `id` als Präfix (`partner:4711`), damit sich Konten nicht überschneiden. Dieselbe Person hat
 über zwei Anbieter also zwei getrennte Konten. Die `id` nicht nachträglich ändern, sonst fehlen den Nutzern ihre gespeicherten Daten.
 `adminGroup` und die Listen gelten je Anbieter und werden nicht vererbt.
+
+Nutzer weiterer Anbieter gelten als extern (Rolle `extern`):
+
+- Firmenweite Wissenssammlungen, Assistenten, Skills, Anweisungen, Ankündigungen und das Nutzerverzeichnis sehen sie nicht. Gehören sie
+  zur eigenen Firma, beim Anbieter `"companyAccess": true` setzen. Verbote und Hooks der Firma gelten immer.
+- Ihre Abteilung bekommt ebenfalls die `id` als Präfix (`partner:Einkauf`). So muss sie auch in `instructions.departments` und in
+  Erweiterungen stehen.
+- **Nicht** eingeschränkt sind Modelle, Websuche und MCP-Server. Liegt hinter einem MCP-Server Internes, etwa das Firmen-Wiki, sollten
+  Externe kein Konto auf diesem Gateway bekommen.
+- Mit gesetzter `adminGroup` können auch Nutzer eines weiteren Anbieters Administrator werden. Sie dort nur bewusst setzen.
 
 Prüfen: Anmelden und `https://ki.firma.example/api/me` aufrufen. Dort stehen Name, Abteilung und Rollen.
 
@@ -611,7 +642,9 @@ Sie über MCP-Server an, nicht über den Webabruf.
 
 ## 8. Updates, Sicherung, Betrieb
 
-- **Update:** neuen Stand holen, dann `docker compose up -d --build`. Die SQLite-Datenbank liegt im Volume `gateway-data` und bleibt erhalten;
+- **Update:** neuen Stand holen, dann `docker compose build --pull && docker compose up -d`. Das Image des Gateways beruht auf Node 26
+  (Alpine) und holt beim Bauen aktuelle Sicherheitsupdates; auch ohne neuen Stand alle paar Wochen neu bauen. SearXNG und Caddy stehen
+  mit fester Version in `docker-compose.yml`, diese regelmäßig anheben. Die SQLite-Datenbank liegt im Volume `gateway-data` und bleibt erhalten;
   neue Tabellen legt das Gateway beim Start selbst an.
 - **Vor größeren Updates:** Datenbank sichern, z. B. `docker compose exec gateway sh -c 'cp /data/gateway.db /data/gateway.db.bak'` oder das
   Volume sichern. Die Datei `gateway.db-wal` gehört dazu, solange das Gateway läuft. Sicherungen enthalten auch eingereichte
@@ -632,12 +665,13 @@ Sie über MCP-Server an, nicht über den Webabruf.
 | Rückruf scheitert (401) | Grund steht im Protokoll des Gateways. Häufig: Clientgeheimnis falsch, `clientAuth` passt nicht zur Anwendung, Umleitungs-URI nicht exakt eingetragen, Uhrzeit des Servers weicht ab (Toleranz 60 s), `issuer` ohne `/v2.0` bei Entra |
 | Nutzer ist kein Administrator | Gruppenanspruch fehlt im ID-Token oder `adminGroup` stimmt nicht exakt mit dem Wert im Token überein; Claim-Namen und Werte im ID-Token prüfen |
 | Antworten erscheinen erst am Ende | Ein Proxy puffert Server-Sent-Events. Im Caddyfile `flush_interval -1`; bei anderen Proxys Pufferung für `/v1/` abschalten |
-| 502 „Modellserver nicht erreichbar“ | `baseUrl` und Netz prüfen: `docker compose exec gateway curl -s http://vllm:8000/v1/models` |
+| 502 „Modellserver nicht erreichbar“ | `baseUrl` und Netz prüfen: `docker compose exec gateway wget -qO- http://vllm:8000/v1/models` |
 | 403 „Tageskontingent aufgebraucht“ | `quotas.tokensPerDayPerUser` anheben; Zähler gelten pro Kalendertag (Serverzeit, `TZ`) |
 | Lange Wartezeit, Position wird angezeigt | Das Gateway ist an `maxConcurrent` gesättigt. GPU-Auslastung prüfen, Wert anpassen |
 | Websuche liefert 501 | `searxngUrl` fehlt. 502: In SearXNG ist das Format `json` nicht aktiviert (`search.formats` in `settings.yml`) |
 | Webabruf liefert 403 „interne Adressen“ | Gewollt (SSRF-Schutz). Interne Quellen über MCP anbinden. Bei Freigabeliste: Domain in `webFetch.allowlist` aufnehmen |
-| Konvertierung liefert 501 | LibreOffice fehlt (außerhalb des Containers) oder `libreOfficePath` falsch |
+| „Als PDF“ fehlt | Der Office-Editor ist nicht eingerichtet (siehe „Office-Editor“) |
+| Start bricht ab: „Entwicklungsmodus“ | `auth.mode` steht auf `dev`, das Gateway ist aber von außen erreichbar. Anmeldung einrichten, nur für Tests `BH_DEV_OFFEN=1` |
 | Ordnerauswahl im Browser blockiert | Richtlinien prüfen (`edge://policy`), HTTPS-Zertifikat vertrauenswürdig?, Adresse in `FileSystem…AskForUrls` exakt |
 | Seite lädt, aber leer, Konsole zeigt CSP-Fehler | Die App versucht, Ressourcen von fremden Servern zu laden. Alle Bibliotheken müssen vom Gateway selbst kommen (CSP erlaubt nur `'self'`) |
 | Office-Add-in lädt nicht | Unter `/office/` muss `apps/office-addin/dist` existieren (Build). Skripte von `appsforoffice.microsoft.com` erlaubt `security.officeScriptSrc` |
@@ -655,7 +689,8 @@ Sie über MCP-Server an, nicht über den Webabruf.
 | `POST /api/feedback` | Rückmeldung zu einer Antwort (Zählung, auf Wunsch mit Fall) |
 | `GET /api/skills/:name` | Skill samt Zusatzdateien |
 | `GET /v1/models`, `POST /v1/chat/completions` | Modellzugang (OpenAI-kompatibel, Streaming, Warteschlange über `X-BH-Priority`) |
-| `POST /api/tools/web-search`, `web-fetch`, `ocr`, `embed`, `convert` | Server-Werkzeuge |
+| `POST /api/tools/web-search`, `web-fetch`, `ocr`, `embed` | Server-Werkzeuge |
+| `POST /api/office-editor/pdf?name=` | Word, Excel oder PowerPoint als PDF (nur mit Office-Editor) |
 | `POST /api/mcp/:server/tools/list`, `/tools/call` | MCP-Proxy |
 | `GET/PUT /api/user-data/:key`, `POST /api/events` | Nutzerdaten, Nutzungsereignisse (nur Metadaten) |
 | `/api/knowledge…`, `GET /api/users?q=` | Wissenssammlungen und Kollegensuche |

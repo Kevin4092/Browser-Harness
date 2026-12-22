@@ -1,6 +1,6 @@
 # Schriften
 
-Schriftdateien (`.ttf`, `.otf`) in diesem Ordner stehen im Office-Editor, in der Vorschau der Web-App und bei der Umwandlung nach PDF bereit.
+Schriftdateien (`.ttf`, `.otf`) in diesem Ordner stehen im Office-Editor, in der Vorschau der Web-App und beim Speichern als PDF bereit.
 Alles kommt vom eigenen Server, nichts wird von Google Fonts oder anderen fremden Servern geladen.
 
 Montserrat liegt in allen 18 Schnitten bei (Lizenz: SIL Open Font License, siehe `Montserrat-OFL.txt`).
