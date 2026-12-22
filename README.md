@@ -1,65 +1,126 @@
 # Browser Harness
 
-Ein KI-Agent im Browser für die ganze Firma: Mitarbeiter öffnen eine interne Webseite,
-geben einen Ordner auf ihrem Rechner frei und arbeiten mit dem firmeneigenen Modell
-(geplant: Qwen 4) an ihren Dateien — **ohne Installation**. Dazu kommen geteilte
-Wissenssammlungen und ein Office-Add-in für Word, Excel, PowerPoint und Outlook.
+**English** · [Deutsch](README.de.md)
 
-Konzept: [PLAN.md](PLAN.md) · Gestaltung: [DESIGN.md](DESIGN.md) (Designschema Kreide) · Betrieb: [deploy/BETRIEB.md](deploy/BETRIEB.md) ·
-Abgleich mit Claude Code: [docs/ABGLEICH-CLAUDE-CODE.md](docs/ABGLEICH-CLAUDE-CODE.md) · Ideen für später: [docs/IDEEN.md](docs/IDEEN.md)
+An AI agent for office work that runs in the browser. People open an internal web page, share a folder on their
+computer, and work on their files with a language model your organization hosts itself. **Nothing to install.**
+Shared knowledge collections and an Office add-in for Word, Excel, PowerPoint and Outlook are included.
 
-## Schnellstart (Entwicklung, ohne GPU)
+![Browser Harness asks for permission before changing a file and shows the change as a tracked edit](docs/images/approval.png)
+
+> **Language:** The user interface, the built-in prompts and the code comments are in German, and so are the detailed
+> docs. An English interface does not exist yet. Contributions are welcome.
+
+> **Status:** Early version (0.1). Read [Limitations](#limitations) before you roll it out.
+
+## How it works
+
+```
+Browser (Edge/Chrome)                              Your server
+┌──────────────────────────────────┐              ┌───────────────────────────────┐
+│ Web app + agent loop (worker)    │   HTTPS      │ Gateway: sign-in, quotas,     │      ┌──────────────┐
+│ Files, Python and shell run here │ ───────────► │ web search, OCR, knowledge    │ ───► │ Model server │
+│ Shared local folder              │              │ SQLite                        │      │ (OpenAI API) │
+└──────────────────────────────────┘              └───────────────────────────────┘      └──────────────┘
+```
+
+- **The agent loop runs in the browser.** What the agent reads goes through your gateway to the model server you
+  configure. The gateway does not store conversations or files, with the exceptions described in the
+  [operations manual](deploy/BETRIEB.md) (German, section 7): knowledge entries and personal data that users save
+  themselves, and optional feedback cases.
+- **You approve changes.** By default the agent asks before every change and shows a preview. Deleted files go to a
+  trash folder, and you can rewind to earlier steps.
+- **Any model with an OpenAI-compatible API** and tool calling, for example through vLLM or SGLang.
+
+## Quick start (no GPU needed)
+
+Requires Node.js 22 or later.
 
 ```bash
+git clone https://github.com/Kevin4092/Browser-Harness.git
+cd Browser-Harness
 npm install
-npm run dev:gateway      # Gateway auf http://localhost:8787 (Entwicklungs-Anmeldung, Testmodell)
-npm run dev:web          # Web-App auf http://localhost:5180
+npm run dev:gateway      # terminal 1: gateway on http://localhost:8787
+npm run dev:web          # terminal 2: web app on http://localhost:5180
 ```
 
-Dann <http://localhost:5180/?demo=1> öffnen — das bindet einen Beispielordner ein.
-Ohne echtes Modell antwortet das **Testmodell** im Gateway regelbasiert und löst echte
-Werkzeugaufrufe aus, z. B.: „liste die Dateien“, „lies notiz.txt“,
-„ersetze "Dienstag" durch "Mittwoch" in notiz.txt“, „python: print(1+1)“,
-„shell: ls -la“, „plane Umzug: A, B und C“, `/plan` und danach eine Aufgabe.
+Open <http://localhost:5180/?demo=1> in Chrome or Edge. This loads a sample folder.
 
-Ein echtes Modell (vLLM/SGLang mit OpenAI-API) wird in `apps/gateway/config.json`
-eingetragen (Vorlage: `apps/gateway/config.example.json`).
+Without a real model, a rule-based **test model** answers. It is not an AI and only understands a few German phrases,
+but it triggers real tool calls. Try:
 
-## Was drin ist
+- `liste die Dateien` (list the files)
+- `lies notiz.txt` (read a file)
+- `ersetze "Dienstag" durch "Mittwoch" in notiz.txt` (replace text)
+- `python: print(1+1)`
+- `shell: ls -la`
 
-| Teil | Ordner | Inhalt |
-|---|---|---|
-| Dateisystem | `packages/fs` | File System Access API (`BrowserFs`), mehrere Arbeitsordner (`MountFs`), Speicher- und Node-Variante, Glob |
-| Modell-Client | `packages/model-client` | OpenAI-kompatibel mit Streaming, Tool-Calls, Qwen-Denkmodus, Wiederholung, Warteschlange; Gateway-Vertrag, fängt versehentlich chinesische Stellen (Qwen) ab und lässt sie auf Deutsch neu schreiben |
-| Agent-Kern | `packages/agent-core` | Agent-Schleife, Berechtigungsmodi und Regeln (`Shell(ls *)`, `Write(Berichte/**)`), Hooks, eigene Befehle/Agenten/Ausgabestile (`.harness/` oder `.claude/`), Checkpoints/Zurückspulen, Papierkorb, Unteragenten, Planmodus, Einsteuern, Denkmodus, Hintergrundaufgaben, Kontext-Komprimierung, Skills, Gedächtnis, Slash-Befehle |
-| Werkzeuge | `packages/tools` | Read (auch Notebooks), Write, Edit, MultiEdit, NotebookEdit, List, Glob, Grep (auch in PDF/Word/Excel), Move, Mkdir, Delete, CreateDocument, OfficeEdit (Word, Excel und PowerPoint gezielt ändern, in Word auch mit Änderungsverfolgung und Kommentaren), PDF-Formulare, PdfPages (PDFs zusammenführen, aufteilen, umsortieren, stempeln), MailMerge (Serienbriefe aus Word- oder PDF-Vorlage und Tabelle), Compare (zwei Dokumentfassungen), Batch (eine Aufgabe für viele Dateien, mit Wiederaufnahme), InvoiceRead/InvoiceExport (E-Rechnungen: XRechnung, ZUGFeRD/Factur-X), PdfOcr (Scans durchsuchbar machen), Calendar (Termine und Fristen als .ics), Unpack (ZIP, E-Mail-Anhänge), Zip, Copy, Python, Shell (auch im Hintergrund), JobOutput/JobStop, Todo, Ask, Task, ExitPlanMode, ToolSearch, Skill, Memory, WebSearch, WebFetch, SemanticSearch, Knowledge*, MCP-Werkzeuge und -Ressourcen |
-| Dokumente | `packages/documents` | PDF, DOCX, XLSX/XLS/ODS/CSV, PPTX, ODT, E-Mail (eml/msg), Bilder; Erzeugen von DOCX/PDF/XLSX/PPTX |
-| Sandbox | `packages/sandbox` | Python (Pyodide, Web Worker) und simulierte Bash (just-bash) auf dem freigegebenen Ordner |
-| Gateway | `apps/gateway` | Anmeldung (OIDC, Zitadel, GitHub, OAuth 2.0; auch mehrere Anbieter), Modell-Proxy mit Warteschlange und Kontingenten, Testmodell, Websuche, Webabruf mit SSRF-Schutz, OCR, Embeddings, Konvertierung, MCP-Proxy, Wissenssammlungen (FTS5 + Embeddings), Assistenten, Ankündigungen, Rückmeldungen (Zählung ohne Personenbezug, freiwillige Fälle), eigenes Tageskontingent, Bild-/Sprachdienste (OpenAI-kompatibel), HTML-Sandbox, Erweiterungen je Abteilung, Admin-Statistik |
-| Web-App | `apps/web` | Hauptoberfläche (PWA), Agent im Web Worker, Rückfragen mit Vorschau, Live-Ansicht für Word, Excel und PowerPoint neben dem Chat (markiert Geändertes, rechnet Formeln nach, Auswahl in den Chat übernehmen), Wissen, Assistenten (eigene Systemprompts), Antworten neu erzeugen/bearbeiten mit Versionen, Quellenangaben, Sitzungsordner/Archiv/Volltextsuche, temporärer Chat, geplante Aufgaben (nur bei offenem Tab, Verpasstes wird nachgeholt), Dateien von außerhalb anhängen, Antwort als Word/PDF speichern und drucken, Sitzung als Datei weitergeben und importieren, Rückmeldung zu Antworten, eigenes Tageskontingent, Befehlspalette (Strg+K), Rundgang beim ersten Start, Mermaid/Formeln/HTML-Vorschau, Bildgenerierung, Spracheingabe und Vorlesen, Ankündigungsbanner, Einstellungen, Verwaltung |
-| Office-Editor | `deploy`, `apps/gateway` | Optional: Word, Excel und PowerPoint direkt neben dem Chat bearbeiten (Euro-Office, selbst betrieben). Markierte Stellen gehen mit der Nachricht mit, gespeichert wird in den freigegebenen Ordner. Einrichtung: [deploy/BETRIEB.md](deploy/BETRIEB.md), Abschnitt „Office-Editor (Euro-Office)“ |
-| Office-Add-in | `apps/office-addin` | Task Pane für Word/Excel/PowerPoint, Outlook-Add-in (nur Entwürfe, nie selbst senden) |
-| Headless | `apps/cli` | Agent ohne Oberfläche (wie `claude -p`), z. B. für automatische Läufe auf Netzlaufwerken |
-| Evaluationen | `evals` | 16 Büroaufgaben mit Musterlösungen zum Vergleich von Modellen |
-| Betrieb | `deploy` | Dockerfile, Compose (Gateway, SearXNG, Caddy, Office-Editor, vLLM-Beispiel), Browser-Gruppenrichtlinien, Betriebshandbuch |
+In development mode everyone is signed in as an administrator, and the gateway only listens on `127.0.0.1`. Never expose
+this mode to a network.
 
-## Befehle
+To use a real model, copy `apps/gateway/config.example.json` to `apps/gateway/config.json` and adjust it. The example is a
+production configuration: for local use set `auth.mode` to `dev`, remove `publicUrl`, and remove the services you do not run.
+
+## Running it for your organization
+
+`deploy/` contains a Docker Compose setup with the gateway, SearXNG for web search, Caddy for TLS, and an optional office
+editor. Sign-in works with OpenID Connect (Entra ID, Keycloak, Zitadel and others), GitHub, or OAuth 2.0.
 
 ```bash
-npm test                  # alle Tests (Vitest)
-npm run typecheck         # TypeScript
-npm run build             # Web-App und Office-Add-in bauen
-npm run bh -- -p "Fasse alle PDFs zusammen" --ordner ./ablage --base-url http://gpu:8000 --modell qwen4
-npm run evals -- --reference                          # Bewertungsgerüst mit Musterlösungen prüfen
-npm run evals -- --base-url http://gpu:8000 --model qwen4   # Modell messen
+cd deploy
+cp .env.example .env     # fill in host name, secrets and sign-in
+docker compose up -d --build
 ```
 
-## Grenzen
+The [operations manual](deploy/BETRIEB.md) (German) covers configuration, sign-in, models, capacity, privacy and
+troubleshooting.
 
-- Schreibzugriff auf lokale Ordner nur in Chromium-Browsern (Edge, Chrome); Firefox/Safari
-  im eingeschränkten Upload-Modus.
-- Keine echten Programme (kein git, npm, Systembefehle) — Python und Shell laufen simuliert
-  im Browser.
-- Das Office-Add-in ist gegen eine Office-Attrappe getestet, nicht in echtem Office.
-- Docker-Image, Pyodide-Offline-Download und LibreOffice-Konvertierung sind geschrieben,
-  aber noch nicht real durchgespielt.
+## What is in the box
+
+| Part | Folder | Contents |
+|---|---|---|
+| Web app | `apps/web` | Main interface (PWA): chat, file tree, previews, knowledge, assistants, scheduled tasks, administration |
+| Gateway | `apps/gateway` | Sign-in, model proxy with queue and quotas, web search and fetch, OCR, embeddings, MCP proxy, knowledge collections |
+| Office add-in | `apps/office-addin` | Task pane for Word, Excel, PowerPoint and Outlook. It drafts e-mails but never sends them |
+| Command line | `apps/cli` | The agent without an interface, for automated runs |
+| Agent core | `packages/agent-core` | Agent loop, permissions, hooks, sub-agents, plan mode, checkpoints, context compaction, skills |
+| Tools | `packages/tools` | Files, search, Office documents, PDF, e-invoices, mail merge, calendar, web, knowledge, MCP |
+| Documents | `packages/documents` | Reads PDF, Word, Excel, PowerPoint, ODF and e-mail; creates DOCX, XLSX, PPTX and PDF |
+| Sandbox | `packages/sandbox` | Python (Pyodide) and a simulated shell (just-bash) on the shared folder |
+| File system | `packages/fs` | File System Access API, in-memory and Node variants |
+| Model client | `packages/model-client` | OpenAI-compatible client with streaming and tool calls |
+| Evaluations | `evals` | 16 office tasks with reference solutions for comparing models |
+| Deployment | `deploy` | Dockerfile, Compose, browser policies, operations manual |
+
+## Limitations
+
+- Writing to local folders requires a Chromium browser (Edge, Chrome). Firefox and Safari work in a restricted upload mode.
+- The agent cannot start real programs (no git, npm or system commands). Python and the shell are sandboxed in the browser.
+- Scheduled tasks only run while the tab is open.
+- The Office add-in has been tested against a simulated Office, not against real Office.
+- Results depend on the model. Measure yours with the [evaluations](evals/README.md) first.
+- Files and web pages can contain text that tries to manipulate the agent (prompt injection). Approvals reduce the risk
+  but do not remove it.
+
+## Development
+
+```bash
+npm test                      # all tests
+npm run typecheck
+npm run build                 # web app and Office add-in
+npm run evals -- --reference  # check the evaluation framework without a model
+```
+
+More documentation (German): [concept and architecture](PLAN.md) · [interface design](DESIGN.md) ·
+[feature comparison with Claude Code](docs/ABGLEICH-CLAUDE-CODE.md) · [ideas](docs/IDEEN.md)
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute. Please report vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache License 2.0](LICENSE). Fonts and bundled libraries keep their own licenses, see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+This project is not related to [browser-use/browser-harness](https://github.com/browser-use/browser-harness), which
+lets coding agents control a Chrome browser. It is also not affiliated with Anthropic.

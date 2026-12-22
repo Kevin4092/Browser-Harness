@@ -1,6 +1,14 @@
 {
   "name": "browser-harness",
   "private": true,
+  "description": "An AI agent for office work that runs in the browser and works on local files with a self-hosted model",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kevin4092/Browser-Harness.git"
+  },
+  "bugs": "https://github.com/Kevin4092/Browser-Harness/issues",
+  "homepage": "https://github.com/Kevin4092/Browser-Harness#readme",
   "type": "module",
   "workspaces": [
     "packages/*",

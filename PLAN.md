@@ -14,7 +14,9 @@ Später soll daraus eine **Suite** werden (Office-Add-ins, Plugins für andere P
 Deshalb wird der Agent-Kern von Anfang an als eigenständiges Paket gebaut, das nicht
 an die Weboberfläche gebunden ist.
 
-> Stand: umgesetzt (siehe README.md). Konzept vom 11.11.2026, ergänzt um Wissenssammlungen.
+> Stand: umgesetzt (siehe [README.de.md](README.de.md)). Konzept vom 11.11.2026, ergänzt um Wissenssammlungen. Es erklärt,
+> warum das Projekt so gebaut ist; Zeitpläne, offene Fragen und Modellangaben stammen aus der Planungszeit. Was heute gilt,
+> steht im README und im [Betriebshandbuch](deploy/BETRIEB.md).
 
 ---
 

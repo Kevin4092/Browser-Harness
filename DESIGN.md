@@ -1,20 +1,26 @@
 # Browser Harness: Gestaltung
 
-Web-App und Office-Add-in folgen **Kreide**, Kevins Designschema für alle Apps
-(privates Repo `Kevin4092/design-system`, dort `DESIGN.md`). Die Regeln stehen dort und
-sind verbindlich. Diese Datei beschreibt nur, wie Kreide hier eingebaut ist und was
-für dieses Werkzeug dazukommt.
+Web-App und Office-Add-in folgen **Kreide**, einem Designschema, das in einem eigenen Projekt
+gepflegt wird. Alles, was man hier davon braucht, liegt in `packages/kreide`. Diese Datei beschreibt
+die wichtigsten Regeln, wie Kreide eingebaut ist und was für dieses Werkzeug dazukommt.
+
+## Grundregeln
+
+- Nur Graustufen. Die einzige Farbe ist Warnrot (`--danger`) für Löschen, Fehler und „läuft“.
+- Eine Schrift: Hanken Grotesk. Keine Serifen.
+- Flächen statt Rahmen und Schatten, wenig gerundete Buttons, je Ansicht höchstens ein gefüllter Button.
+- Wenig Text: nur erklären, was man sonst nicht versteht.
 
 ## Einbau
 
 - `packages/kreide/css/fonts.css` und `tokens.css` sind eine Kopie aus dem Designschema,
-  dazu die Schrift Hanken Grotesk in `packages/kreide/fonts/`. Nicht hier ändern, sondern im
-  Designschema, und dann neu kopieren.
+  dazu die Schrift Hanken Grotesk in `packages/kreide/fonts/`. Änderungen an den Tokens bitte erst
+  in einem Issue besprechen, weil sie auch im Designschema nachgezogen werden müssen.
 - Beide Apps binden diese zwei Dateien zuerst ein (`apps/web/src/main.tsx`,
   `apps/office-addin/src/main.tsx`), danach ihr eigenes CSS.
-- `kreide.css` aus dem Designschema wird **nicht** eingebunden, weil sich Klassennamen
-  überschneiden (`.dialog`, `.menu`, `.tab`, `.toast` …). Die Bausteine der App sind stattdessen
-  nach den Werten von `kreide.css` gebaut: gleiche Höhen, Rundungen, Schleier und Stärken.
+- Die fertigen Bausteine des Designschemas (`kreide.css`) werden **nicht** eingebunden, weil sich Klassennamen
+  überschneiden (`.dialog`, `.menu`, `.tab`, `.toast` …). Die App hat eigene Bausteine mit denselben
+  Höhen, Rundungen, Schleiern und Stärken.
 - Eigenes CSS verwendet nur Tokens (`--bg`, `--wash-1…3`, `--pop`, `--line`, `--line-2`,
   `--ink`, `--ink-2`, `--ink-3`, `--danger`, `--fs-*`, `--r-*`, `--h-*`, `--s-*`). Keine festen
   Farben. Ausnahme: weißer Grund hinter fremden Inhalten (Bilder, PDF-Seiten, HTML-Vorschau)

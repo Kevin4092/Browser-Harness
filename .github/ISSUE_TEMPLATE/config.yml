@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability / Sicherheitslücke melden
+    url: https://github.com/Kevin4092/Browser-Harness/security
+    about: Please report security problems privately, not as an issue.
