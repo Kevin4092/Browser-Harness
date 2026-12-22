@@ -271,7 +271,7 @@ export interface WorkerApi {
   officeOpen(arg: { path: string; dark: boolean }): Promise<OfficeSession>;
   /** copy = nach einem Konflikt als neue Datei neben dem Original sichern */
   officeSave(arg: { path: string; copy?: boolean; byAgent?: boolean }): Promise<{ result: OfficeSaveResult; path: string }>;
-  officeClose(arg: { path: string }): Promise<void>;
+  officeClose(arg: { path: string; id?: string }): Promise<void>;
   /** Prüft, ob offene Dokumente außerhalb geändert wurden */
   officeCheck(arg: Record<string, never>): Promise<void>;
 }
@@ -286,7 +286,11 @@ export interface HostApi {
   /** Ungesicherte Eingaben aus dem Office-Editor sichern; close = danach alle Dokumente schließen */
   officeFlush(arg: { close?: boolean }): Promise<void>;
   /** Skript im offenen Dokument ausführen; null = nicht offen bzw. Editor nicht nutzbar */
-  officeRun(arg: { path: string; code: string; open: boolean }): Promise<{ result: unknown } | null>;
+  officeRun(arg: { path: string; code: string; open: boolean }): Promise<{ result: unknown; changed: boolean } | null>;
+  /** Folie (ab 1) im offenen Editor zeigen */
+  officeShowSlide(arg: { path: string; slide: number }): Promise<void>;
+  /** SVG rendern (im Worker geht das nicht) */
+  drawSvg(arg: { svg: string; width: number; background?: string }): Promise<{ png: Uint8Array; preview: string; width: number; height: number }>;
 }
 
 export interface OfficeSession {

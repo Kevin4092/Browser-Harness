@@ -101,7 +101,7 @@ export function ToolLine({ entry }: { entry: ToolEntry }) {
       )}
       {r?.ok && r.display?.type === 'research' && <ResearchState research={r.display.ref} />}
       {open && r && <ToolDetails entry={entry} />}
-      {!open && r?.ok && entry.call?.name === 'GenerateImage' && r.display?.type === 'images' && <ImageStrip images={r.display.images} />}
+      {!open && r?.ok && ['GenerateImage', 'DrawImage'].includes(entry.call?.name ?? '') && r.display?.type === 'images' && <ImageStrip images={r.display.images} />}
     </div>
   );
 }

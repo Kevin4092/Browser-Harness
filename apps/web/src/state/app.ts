@@ -26,6 +26,7 @@ import {
 import type { FileStat } from '@bh/fs';
 import { type AssistantDef, type Announcement, type ContentPart, GatewayClient, type GatewayConfig, GatewayError, type GatewayUser, type KnowledgeBase, type OwnUsage, type SkillInfo } from '@bh/model-client';
 import { type OfficeDocState, OfficeEditors } from './office-editors';
+import { drawSvg } from './draw-svg';
 import { type OfficeContext, officeContextBlock } from './features/office-context';
 import { browserContextBlock } from './features/browser-context';
 import { type BrowserViewState, EMPTY_BROWSER, ServerBrowserView } from './server-browser';
@@ -113,8 +114,6 @@ export interface AppState {
   fileIndex: string[];
   skills: SkillInfo[];
   side: { open: boolean; tab: SideTab };
-  /** Dokumente im Seitenbereich schmal statt breit zeigen */
-  sideNarrow: boolean;
   previewPath: string | null;
   /** Browser auf dem Server neben dem Chat */
   browser: BrowserViewState;
@@ -236,7 +235,6 @@ export class AppController {
       fileIndex: [],
       skills: [],
       side: { open: true, tab: 'todos' },
-      sideNarrow: false,
       office: {},
       browser: EMPTY_BROWSER,
       officeContextOff: null,
@@ -393,8 +391,10 @@ export class AppController {
       approvePlan: (a, ctx) => this.enqueue<PlanApproval>((resolve, id) => ({ id, type: 'plan', plan: a.plan, resolve }), ctx.signal),
       approveResearch: (req, ctx) => this.enqueue<ResearchPlanDecision>((resolve, id) => ({ id, type: 'research', req, resolve }), ctx.signal),
       trustWorkspace: (req, ctx) => this.enqueue<boolean>((resolve, id) => ({ id, type: 'trust', req, resolve }), ctx.signal),
+      drawSvg: (a) => drawSvg(a.svg, a),
       officeFlush: (a) => this.officeEditors.flush(a.close),
       officeRun: (a) => this.officeEditors.run(a.path, a.code, a.open && this.state.settings.liveView),
+      officeShowSlide: async (a) => this.officeEditors.showSlide(a.path, a.slide),
     });
     this.peer = peer;
     peer.onEvent((e) => this.onWorkerEvent(e));
@@ -600,10 +600,6 @@ export class AppController {
     if (patch.open !== undefined && patch.open !== this.state.settings.sidePanelOpen) void this.updateSettings({ sidePanelOpen: patch.open });
   }
 
-  setSideNarrow(sideNarrow: boolean): void {
-    this.set({ sideNarrow });
-  }
-
   openDialog(d: Dialog | null): void {
     this.set({ dialog: d });
   }
@@ -652,7 +648,7 @@ export class AppController {
   readonly officeEditors = new OfficeEditors({
     open: (path) => this.call('officeOpen', { path, dark: document.documentElement.dataset.theme === 'dark' }),
     save: (path, opts) => this.call('officeSave', { path, ...opts }),
-    close: (path) => this.call('officeClose', { path }),
+    close: (path, id) => this.call('officeClose', { path, id }),
     changed: (office) => this.set({ office }),
     notice: (text) => this.toast(text, 'warning'),
     dark: () => document.documentElement.dataset.theme === 'dark',
@@ -916,7 +912,7 @@ export class AppController {
       this.liveFollowed = false;
     } else if (e.type === 'tool_start') {
       // Beim Lesen nur die erste Datei zeigen, sonst blättert die Ansicht bei einer Suche durch den ganzen Ordner
-      if (e.call.name === 'OfficeEdit' || e.call.name === 'OfficeScript' || (e.call.name === 'Read' && !this.liveFollowed)) this.follow(e.call.input.path);
+      if (['OfficeEdit', 'OfficeScript', 'SlidesEdit'].includes(e.call.name) || (e.call.name === 'Read' && !this.liveFollowed)) this.follow(e.call.input.path);
     } else if (e.type === 'tool_end' && e.result.ok && this.state.session.tools[e.id]?.call?.name === 'CreateDocument') {
       this.follow(this.state.session.tools[e.id]!.call!.input.path);
     }
@@ -1099,6 +1095,11 @@ export class AppController {
 
   async saveAnnouncements(list: Announcement[]): Promise<void> {
     await this.gateway.setAnnouncements(list);
+    await this.reloadConfig();
+  }
+
+  /** Nach Änderungen in der Verwaltung, damit sie auch in dieser Sitzung gelten */
+  async reloadConfig(): Promise<void> {
     const config = await this.gateway.config();
     this.set({ config });
   }

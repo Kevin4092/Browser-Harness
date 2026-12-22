@@ -155,8 +155,74 @@ export function imagesToParts(images: string[]): ContentPart[] {
   return images.map((url) => ({ type: 'image_url', image_url: { url } }));
 }
 
+/**
+ * Lokale Modelle schicken verschachtelte Listen gern als Text, oft mit kleinen Fehlern (Komma zu viel, Klammer am Ende
+ * vergessen, Zeilenumbruch im Text). undefined = nicht zu retten.
+ */
+export function looseJson(text: string): unknown {
+  const attempt = (s: string) => {
+    try {
+      return { v: JSON.parse(s) as unknown };
+    } catch {
+      return null;
+    }
+  };
+  const direct = attempt(text);
+  if (direct) return direct.v;
+  let out = '';
+  let quoted = false;
+  const open: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quoted) {
+      if (c === '\\') {
+        out += c + (text[++i] ?? '');
+        continue;
+      }
+      if (c === '"') {
+        // Anführungszeichen mitten im Satz: Ein echtes Ende steht vor , : } ] oder dem Textende
+        if (/^\s*([,:}\]]|$)/.test(text.slice(i + 1, i + 20))) quoted = false;
+        else {
+          out += '\\"';
+          continue;
+        }
+      }
+      out += c === '\n' ? '\\n' : c === '\r' ? '' : c === '\t' ? '\\t' : c;
+      continue;
+    }
+    if (c === '"') quoted = true;
+    else if (c === '{' || c === '[') open.push(c === '{' ? '}' : ']');
+    else if (c === '}' || c === ']') {
+      out = out.replace(/,\s*$/, '');
+      // fehlende innere Klammern ergänzen, überzählige weglassen
+      if (!open.includes(c)) continue;
+      while (open.at(-1) !== c) out += open.pop();
+      open.pop();
+    }
+    out += c;
+  }
+  if (quoted) out += '"';
+  return attempt(out.replace(/,\s*$/, '') + open.reverse().join(''))?.v;
+}
+
+/** Listen und Objekte, die als Text kamen, auch innerhalb der Felder auspacken */
+function unpack(schema: JsonSchema, v: unknown): unknown {
+  const types = Array.isArray(schema.type) ? schema.type : schema.type ? [schema.type] : [];
+  if (typeof v === 'string' && !types.includes('string') && /^\s*[[{]/.test(v)) {
+    const parsed = looseJson(v);
+    if (types.includes(Array.isArray(parsed) ? 'array' : 'object') && parsed && typeof parsed === 'object') v = parsed;
+  }
+  if (Array.isArray(v)) return schema.items ? v.map((x) => unpack(schema.items!, x)) : v;
+  if (v && typeof v === 'object' && schema.properties) {
+    const o = v as Record<string, unknown>;
+    for (const [k, s] of Object.entries(schema.properties)) if (k in o) o[k] = unpack(s, o[k]);
+  }
+  return v;
+}
+
 /** Prüft Pflichtfelder und Grundtypen nach dem JSON-Schema (bewusst einfach) */
 export function validateAgainstSchema(schema: JsonSchema, input: Record<string, unknown>): string | null {
+  unpack(schema, input);
   for (const key of schema.required ?? []) {
     if (input[key] === undefined || input[key] === null) return `Pflichtparameter "${key}" fehlt.`;
   }
@@ -178,16 +244,13 @@ export function validateAgainstSchema(schema: JsonSchema, input: Record<string, 
         continue;
       }
       if (types.includes('array') && typeof v === 'string') {
-        try {
-          const parsed = JSON.parse(v);
-          if (Array.isArray(parsed)) {
-            input[key] = parsed;
-            continue;
-          }
-        } catch {
+        // Ein einzelner Text ist eine Liste mit einem Eintrag, außer die Liste soll Objekte enthalten
+        const items = prop.items?.type;
+        if (!items || items === 'string' || (Array.isArray(items) && items.includes('string'))) {
           input[key] = [v];
           continue;
         }
+        return `Parameter "${key}" kam als Text an und ist kein gültiges JSON. Übergib eine echte Liste, nicht einen Text mit JSON darin.`;
       }
       return `Parameter "${key}" hat den falschen Typ (erwartet ${types.join('/')}, erhalten ${actual}).`;
     }

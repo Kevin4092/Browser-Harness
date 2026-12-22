@@ -44,11 +44,107 @@ export interface ExtractOptions {
 /** Zellwert; { v, z } = Zahl mit Excel-Zahlenformat, z. B. ein Datum als { v: 46380, z: 'dd.mm.yyyy' } */
 export type SheetCell = string | number | boolean | null | { v: number; z: string } | { /** Formel ohne „=“, englische Funktionsnamen */ f: string };
 
+export type DesignName = 'nacht' | 'klar' | 'wald' | 'koralle' | 'graphit' | 'sachlich';
+/** Gestaltung neuer Office-Dateien */
+export interface DesignChoice {
+  name?: DesignName;
+  /** Hausfarbe, z. B. „#E30613“ */
+  accent?: string;
+  font?: string;
+}
+
+export interface ChartSpec {
+  type: 'column' | 'bar' | 'line' | 'area' | 'pie' | 'doughnut';
+  title?: string;
+  categories: string[];
+  series: { name: string; values: number[] }[];
+  /** Einheit hinter den Werten, z. B. „%“ oder „Mio. €“ */
+  unit?: string;
+  stacked?: boolean;
+  /** Kategorie, die hervorgehoben wird; die anderen treten zurück */
+  highlight?: string;
+}
+
+export type SlideLayout = 'title' | 'section' | 'bullets' | 'cards' | 'steps' | 'stats' | 'compare' | 'chart' | 'table' | 'quote' | 'image' | 'closing';
+export interface SlideItem {
+  title?: string;
+  text?: string;
+  /** Symbol, siehe slideIcons */
+  icon?: string;
+  /** Kennzahl oder Datum, z. B. „+38 %“ */
+  value?: string;
+}
+/** Inhalt einer Folie; Anordnung, Schriftgrößen und Farben ergeben sich daraus */
+export interface SlideSpec {
+  layout?: SlideLayout;
+  title: string;
+  subtitle?: string;
+  /** Einleitender Satz bzw. Text neben Diagramm, Tabelle oder Bild */
+  text?: string;
+  bullets?: string[];
+  items?: SlideItem[];
+  columns?: { title: string; bullets: string[]; icon?: string }[];
+  chart?: ChartSpec;
+  table?: { header: string[]; rows: (string | number | null)[][] };
+  quote?: string;
+  author?: string;
+  /** Schlüssel in DeckSpec.images */
+  image?: string;
+  /** Quellenangabe klein am unteren Rand */
+  source?: string;
+  notes?: string;
+}
+
+export interface DeckOptions {
+  design?: DesignChoice;
+  /** Text in der Fußzeile */
+  footer?: string;
+  /** Bilder (PNG, JPEG) zu SlideSpec.image */
+  images?: Record<string, Uint8Array>;
+}
+
+/** Änderungen an einer Präsentation; Foliennummern beziehen sich auf den Stand davor (ab 1) */
+export interface DeckChanges extends DeckOptions {
+  replace?: (SlideSpec & { slide: number })[];
+  /** after: 0 = ganz vorn, ohne Angabe ans Ende */
+  insert?: (SlideSpec & { after?: number })[];
+  delete?: number[];
+  /** Neue Reihenfolge der bisherigen Folien */
+  order?: number[];
+  /** Gestaltung aus dieser Vorlage übernehmen (statt design) */
+  template?: Uint8Array;
+}
+
+export interface DeckResult {
+  bytes: Uint8Array;
+  /** Nummern der neuen und ersetzten Folien im Ergebnis */
+  changed: number[];
+  /** Was nicht passt, z. B. zu viel Text */
+  warnings: string[];
+}
+
+/** Auffälligkeit auf einer Folie: zu kleine Schrift, zu wenig Kontrast, Text läuft über … */
+export interface DeckProblem {
+  slide: number;
+  text: string;
+}
+
 export type CreateDocumentSpec =
-  | { format: 'docx'; markdown: string; title?: string }
+  | { format: 'docx'; markdown: string; title?: string; subtitle?: string; design?: DesignChoice; template?: Uint8Array; images?: Record<string, Uint8Array> }
   | { format: 'pdf'; markdown: string; title?: string }
-  | { format: 'xlsx'; sheets: { name: string; rows: SheetCell[][] }[] }
-  | { format: 'pptx'; slides: { title: string; bullets?: string[]; notes?: string }[]; title?: string };
+  | { format: 'xlsx'; sheets: { name: string; rows: SheetCell[][]; charts?: SheetChart[] }[]; design?: DesignChoice }
+  | ({ format: 'pptx'; slides: SlideSpec[]; title?: string; template?: Uint8Array } & DeckOptions);
+
+/** Diagramm in einer neuen Excel-Datei; die Zahlen kommen aus dem Blatt */
+export interface SheetChart {
+  type: ChartSpec['type'];
+  title?: string;
+  /** Überschrift der Spalte mit den Kategorien (Standard: erste Spalte) */
+  category?: string;
+  /** Überschriften der Spalten mit den Werten (Standard: alle Zahlenspalten) */
+  values?: string[];
+  stacked?: boolean;
+}
 
 export interface PdfFormField {
   name: string;
@@ -236,8 +332,19 @@ export interface DocumentService {
   extract(bytes: Uint8Array, path: string, options?: ExtractOptions): Promise<ExtractedDocument>;
   /** PDF-Seiten als PNG-Data-URLs rendern (für OCR oder Bildverständnis). Nur im Browser verfügbar. */
   renderPdfPages?(bytes: Uint8Array, pages: number[], scale?: number): Promise<{ page: number; dataUrl: string }[]>;
+  /** Mehrere PDF-Seiten verkleinert und nummeriert auf einem Bild. Nur im Browser verfügbar. */
+  renderPdfSheet?(bytes: Uint8Array, opts: { pages?: number[]; max?: number }): Promise<{ images: string[]; shown: number[]; pageCount: number }>;
   /** Neues Dokument erzeugen */
   create(spec: CreateDocumentSpec): Promise<Uint8Array>;
+  /** Wie create für PowerPoint, dazu Hinweise auf Folien mit zu viel Inhalt */
+  createDeck?(spec: Extract<CreateDocumentSpec, { format: 'pptx' }>): Promise<DeckResult>;
+  /** Folien ersetzen, einfügen, löschen, umstellen oder die Gestaltung wechseln */
+  changeDeck?(bytes: Uint8Array, changes: DeckChanges): Promise<DeckResult>;
+  /** Lesbarkeit prüfen: Schriftgröße, Kontrast, Überlauf */
+  checkDeck?(bytes: Uint8Array): Promise<DeckProblem[]>;
+  /** Nummern der Folien, die sich zwischen zwei Fassungen unterscheiden */
+  imageSize?(bytes: Uint8Array): { width: number; height: number; type: string } | undefined;
+  changedSlides?(before: Uint8Array, after: Uint8Array): Promise<number[]>;
   listPdfFormFields(bytes: Uint8Array): Promise<PdfFormField[]>;
   fillPdfForm(bytes: Uint8Array, values: Record<string, string | boolean>, flatten?: boolean): Promise<Uint8Array>;
   /** Bestehende .docx/.xlsx/.pptx gezielt ändern; wirft bei nicht gefundenem oder mehrdeutigem Text */
@@ -374,9 +481,12 @@ export class MemoryVectorStore implements VectorStore {
 export interface LiveOfficeService {
   /**
    * Führt ein Skript im geöffneten Dokument aus und speichert die Datei.
-   * null = Editor nicht nutzbar bzw. Datei nicht offen (open: false); bytes fehlt, wenn sich nichts geändert hat.
+   * null = Editor nicht nutzbar bzw. Datei nicht offen (open: false); bytes fehlt, wenn sich nichts geändert hat
+   * oder der Editor trotz Änderung keine neue Fassung geliefert hat (unsaved).
    */
-  run(path: string, code: string, opts: { open: boolean }): Promise<{ result: unknown; bytes?: Uint8Array } | null>;
+  run(path: string, code: string, opts: { open: boolean }): Promise<{ result: unknown; bytes?: Uint8Array; unsaved?: boolean } | null>;
+  /** Folie (ab 1) in der Ansicht des Nutzers nach vorn holen, falls die Datei offen ist */
+  showSlide?(path: string, slide: number): void;
 }
 
 /** Browser auf dem Server, den der Nutzer neben dem Chat sieht (Gateway prüft die Sicherheitsregeln) */
@@ -389,13 +499,23 @@ export interface BrowserService {
   write(req: BrowserWriteRequest & { ticket?: string }, signal?: AbortSignal): Promise<BrowserReply>;
 }
 
+/** Zentral hinterlegte Word- und PowerPoint-Vorlagen der Firma */
+export interface OfficeTemplates {
+  /** standard = gilt für neue Dateien ohne weitere Angabe */
+  list(): Promise<{ id: string; name: string; kind: 'docx' | 'pptx'; description?: string; standard: boolean }[]>;
+  load(id: string): Promise<Uint8Array>;
+}
+
 export interface Services {
+  templates?: OfficeTemplates;
   /** Tiefe Recherche: background = Host zeigt Hintergrundaufgaben und ihr Ergebnis; parallel = gleichzeitige Modellanfragen (1 oder 2) */
   research?: { background?: boolean; parallel?: number };
   browser?: BrowserService;
   liveOffice?: LiveOfficeService;
   /** Word, Excel oder PowerPoint in PDF umwandeln (Office-Editor auf dem Server) */
   officePdf?: (bytes: Uint8Array, name: string, signal?: AbortSignal) => Promise<Uint8Array>;
+  /** SVG in ein PNG rendern (nur im Browser); preview = verkleinerte Data-URL zum Ansehen */
+  drawSvg?: (svg: string, opts: { width: number; background?: string; signal?: AbortSignal }) => Promise<{ png: Uint8Array; preview: string; width: number; height: number }>;
   documents?: DocumentService;
   python?: PythonService;
   shell?: ShellService;

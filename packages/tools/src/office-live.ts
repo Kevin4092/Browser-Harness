@@ -1,9 +1,12 @@
 /**
  * Arbeiten im geöffneten Dokument: Skripte für den Office-Editor (Euro-Office, Document Builder API) und das Werkzeug OfficeScript.
  */
-import { errorResult, type OfficeEditSpec, type Tool } from '@bh/agent-core';
+import { errorResult, type OfficeEditSpec, type Tool, type ToolContext } from '@bh/agent-core';
 import { basename, extname, normalizePath } from '@bh/fs';
 import { diffLines } from 'diff';
+import { deckProblems, lookAt, rangeText } from './office-look.js';
+import { loadImages } from './slides.js';
+import { bytesToBase64 } from './util.js';
 
 export type LiveKind = 'docx' | 'xlsx' | 'pptx';
 
@@ -18,38 +21,108 @@ const HIDDEN = [
   'Worker', 'SharedWorker', 'Image', 'open', 'postMessage', 'indexedDB', 'localStorage', 'sessionStorage', 'caches', 'setTimeout', 'setInterval', 'Asc', 'AscCommon', 'AscDesktopEditor', 'editor', 'Common', '$', 'jQuery', 'require',
 ];
 
-/** Kurze Wege für häufige Aufgaben (im Skript: bh.…), damit auch kleinere Modelle ohne Umwege zum Ziel kommen. Maße in cm, Schriftgrößen in pt. */
+/**
+ * Farben überall als "#RRGGBB" zulassen. Ohne das nimmt der Editor Zahlen und Farbobjekte an den falschen Stellen
+ * kommentarlos hin und färbt schwarz; ein abgelehnter Hintergrund bliebe unbemerkt.
+ */
+const COLORS = `(function(){
+  if (Api.__bh || typeof Api.CreateRGBColor !== 'function') return;
+  Api.__bh = true;
+  var rgb = function (v) {
+    if (v && v.__rgb) return v.__rgb;
+    if (typeof v === 'string') { var m = /^#?([0-9a-f]{6})$/i.exec(v.trim()); if (!m) throw new Error('Farbe „' + v + '“ gibt es nicht. Schreib sie als "#RRGGBB".'); v = parseInt(m[1], 16); }
+    return typeof v === 'number' ? [v >> 16 & 255, v >> 8 & 255, v & 255] : null;
+  };
+  var mark = function (o, r, g, b) { if (o) o.__rgb = [r, g, b]; return o; };
+  var make = Api.CreateRGBColor, solid = Api.CreateSolidFill, cell = Api.CreateColorFromRGB;
+  Api.CreateRGBColor = function (r, g, b) { return mark(make.call(Api, r, g, b), r, g, b); };
+  var fill = function (v) { if (v && v.GetClassType && v.GetClassType() === 'fill') return v; var c = rgb(v); return c ? solid.call(Api, make.call(Api, c[0], c[1], c[2])) : v && v.GetClassType ? solid.call(Api, v) : v; };
+  if (solid) Api.CreateSolidFill = fill;
+  if (cell) Api.CreateColorFromRGB = function (r, g, b) { return mark(cell.call(Api, r, g, b), r, g, b); };
+  else Api.CreateColorFromRGB = Api.CreateRGBColor;
+  var wrap = function (p, n, f) { var o = p && p[n]; if (typeof o !== 'function' || o.__bh) return; p[n] = function () { return f(o, this, [].slice.call(arguments)); }; p[n].__bh = true; };
+  var one = function (o, self, a) { var c = a.length === 1 && rgb(a[0]); return o.apply(self, c || a); };
+  var paint = function (n) { return function (o, self, a) { a[0] = fill(a[0]); var r = o.apply(self, a); if (r === false) throw new Error(n + ' hat nicht geklappt. Gib die Farbe als "#RRGGBB" an.'); return r; }; };
+  ['CreateShape', 'CreateStroke'].forEach(function (n) { wrap(Api, n, function (o, self, a) { for (var i = 1; i < a.length; i++) if (typeof a[i] === 'string') a[i] = fill(a[i]); return o.apply(self, a); }); });
+  var B = typeof AscBuilder === 'undefined' ? {} : AscBuilder;
+  for (var k in B) { var p = B[k] && B[k].prototype; if (!p) continue; wrap(p, 'SetColor', one); ['SetFill', 'SetTextFill', 'SetBackground'].forEach(function (n) { wrap(p, n, paint(n)); }); }
+  try { wrap(Object.getPrototypeOf(Api.GetPresentation().GetSlideByIndex(0)), 'SetBackground', paint('SetBackground')); } catch (e) {}
+  try { var r = Object.getPrototypeOf(Api.GetActiveSheet().GetRange('A1')); ['SetFillColor', 'SetFontColor'].forEach(function (n) { wrap(r, n, function (o, self, a) { var c = rgb(a[0]); if (c) a[0] = cell.call(Api, c[0], c[1], c[2]); return o.apply(self, a); }); }); } catch (e) {}
+})();`;
+
+/** Für alle Arten: Methoden nachschlagen, Bild aus dem Ordner */
+const COMMON = `methods: function (o) { var r = []; for (var k in o) if (/^[A-Z]/.test(k) && typeof o[k] === 'function') r.push(k); return r.join(' '); },
+    _img: function (path, w, h) { var i = __images[path]; if (!i) throw new Error('Bild „' + path + '“ fehlt. Gib den Pfad auch im Feld images an.'); if (!w && !h) w = 12; return [i.url, Math.round((w || h * i.width / i.height) * 360000), Math.round((h || w * i.height / i.width) * 360000)]; },`;
+
+/** Word und PowerPoint: Text und Form in einem Aufruf gestalten */
+const FORMAT = `format: function (o, f) {
+      var self = this, t = o && o.GetClassType ? o.GetClassType() : '';
+      if (Array.isArray(o)) { o.forEach(function (x) { self.format(x, f); }); return o; }
+      if (!t) throw new Error('bh.format braucht einen Absatz, eine Form, eine Tabelle oder eine Liste davon.');
+      if (t === 'table') { for (var r = 0; r < o.GetRowsCount(); r++) for (var k = 0; k < o.GetRow(r).GetCellsCount(); k++) self.format(o.GetRow(r).GetCell(k).GetContent().GetAllParagraphs(), f); return o; }
+      if (o.GetDocContent) { if (f.fill) o.SetFill(f.fill === 'keine' ? Api.CreateNoFill() : f.fill); if (f.line) o.SetLine(f.line === 'keine' ? Api.CreateStroke(0, Api.CreateNoFill()) : Api.CreateStroke((f.lineWidth || 1) * 12700, f.line)); var c = o.GetDocContent(); if (c) self.format(c.GetAllParagraphs(), f); return o; }
+      if (f.pt) o.SetFontSize(f.pt * 2);
+      if (f.color) o.SetColor(f.color);
+      if (f.bold !== undefined) o.SetBold(f.bold);
+      if (f.italic !== undefined) o.SetItalic(f.italic);
+      if (f.font) o.SetFontFamily(f.font);
+      if (f.align && o.SetJc) o.SetJc(f.align === 'block' ? 'both' : f.align);
+      return o;
+    },`;
+
+/** Kurze Wege für häufige Aufgaben (im Skript: bh.…), damit auch kleinere Modelle ohne Umwege zum Ziel kommen. Maße in cm, Schriftgrößen in pt, Folien ab 1. */
 const HELPERS: Record<LiveKind, string> = {
   docx: `{
+    ${COMMON}
+    ${FORMAT}
     outline: function () { var d = Api.GetDocument(), o = []; for (var i = 0; i < d.GetElementsCount(); i++) { var e = d.GetElement(i), t = e.GetClassType(); o.push(i + ' ' + t + (t === 'paragraph' ? ' [' + (e.GetStyle() ? e.GetStyle().GetName() : '') + '] ' + e.GetText().trim() : '')); } return o.join('\\n'); },
     font: function (name) { var d = Api.GetDocument(); d.GetDefaultTextPr().SetFontFamily(name); d.GetAllStyles().forEach(function (s) { if (s.GetTextPr) s.GetTextPr().SetFontFamily(name); }); d.GetAllParagraphs().forEach(function (p) { p.SetFontFamily(name); }); },
     paragraph: function (text, style, at) { var d = Api.GetDocument(), p = Api.CreateParagraph(); p.AddText(text); if (style) { var s = d.GetStyle(style); if (!s || s.GetName().toLowerCase() !== style.toLowerCase()) throw new Error('Formatvorlage „' + style + '“ gibt es nicht. Vorhanden: ' + d.GetAllStyles().filter(function (x) { return !x.GetType || x.GetType() === 'paragraph'; }).map(function (x) { return x.GetName(); }).slice(0, 40).join(', ')); p.SetStyle(s); } if (at === undefined) d.Push(p); else d.AddElement(at, p); return p; },
-    table: function (rows, at) { var d = Api.GetDocument(), t = Api.CreateTable(rows[0].length, rows.length); t.SetWidth('percent', 100); var s = d.GetStyle('Table Grid'); if (s) t.SetStyle(s); rows.forEach(function (r, i) { r.forEach(function (v, j) { var p = t.GetCell(i, j).GetContent().GetElement(0); p.AddText(String(v)); if (!i) p.SetBold(true); }); }); if (at === undefined) d.Push(t); else d.AddElement(at, t); return t; }
+    table: function (rows, at) { var d = Api.GetDocument(), t = Api.CreateTable(rows[0].length, rows.length); t.SetWidth('percent', 100); var s = d.GetStyle('Table Grid'); if (s) t.SetStyle(s); rows.forEach(function (r, i) { r.forEach(function (v, j) { var p = t.GetCell(i, j).GetContent().GetElement(0); p.AddText(String(v)); if (!i) p.SetBold(true); }); }); if (at === undefined) d.Push(t); else d.AddElement(at, t); return t; },
+    image: function (path, w, at) { var d = Api.GetDocument(), i = this._img(path, w || 16), p = Api.CreateParagraph(); p.AddDrawing(Api.CreateImage(i[0], i[1], i[2])); if (at === undefined) d.Push(p); else d.AddElement(at, p); return p; }
   }`,
   xlsx: `{
+    ${COMMON}
+    format: function (r, f) { if (typeof r === 'string') r = Api.GetActiveSheet().GetRange(r); if (f.fill) r.SetFillColor(f.fill); if (f.color) r.SetFontColor(f.color); if (f.bold !== undefined) r.SetBold(f.bold); if (f.pt) r.SetFontSize(f.pt); if (f.font) r.SetFontName(f.font); if (f.align) r.SetAlignHorizontal(f.align); if (f.number) r.SetNumberFormat(f.number); return r; },
+    image: function (path, col, row, w, h) { var i = this._img(path, w, h); Api.GetActiveSheet().AddImage(i[0], i[1], i[2], col || 0, 0, row || 0, 0); },
     font: function (name) { Api.GetSheets().forEach(function (s) { s.GetUsedRange().SetFontName(name); }); },
     chart: function (range, type, title, col, row, w, h) { var s = Api.GetActiveSheet(); if (range.indexOf('!') < 0) range = "'" + s.GetName().replace(/'/g, "''") + "'!" + range; var m = range.lastIndexOf('!'); range = range.slice(0, m + 1) + range.slice(m + 1).replace(/\\$/g, '').replace(/([A-Z]+)([0-9]+)/g, '$$$1$$$2'); var c = s.AddChart(range, false, type || 'bar', 2, (w || 14) * 360000, (h || 8) * 360000, col === undefined ? 5 : col, 0, row === undefined ? 1 : row, 0); if (!c) throw new Error('Diagramm nicht möglich, Bereich prüfen'); if (title) c.SetTitle(title, 13); return c; }
   }`,
   pptx: `{
-    outline: function () { var p = Api.GetPresentation(), o = [], cm = function (v) { return Math.round(v / 36000) / 10; }; for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).GetAllDrawings().forEach(function (s, k) { var c = s.GetDocContent && s.GetDocContent(); o.push({ slide: i, shape: k, type: s.GetClassType(), x: cm(s.GetPosX()), y: cm(s.GetPosY()), w: cm(s.GetWidth()), h: cm(s.GetHeight()), text: c ? c.GetText().trim() : undefined }); }); return { width: cm(p.GetWidth()), height: cm(p.GetHeight()), shapes: o }; },
+    ${COMMON}
+    ${FORMAT}
+    slide: function (n) { if (n && n.GetClassType) return n; var p = Api.GetPresentation(), s = typeof n === 'number' && n > 0 ? p.GetSlideByIndex(n - 1) : null; if (!s) throw new Error('Folie ' + n + ' gibt es nicht (vorhanden: 1 bis ' + p.GetSlidesCount() + ').'); return s; },
+    shape: function (slide, k) { var l = this.slide(slide).GetAllDrawings(), s = typeof k === 'number' ? l[k] : l.filter(function (d) { var c = d.GetDocContent && d.GetDocContent(); return d.GetName() === k || (c && c.GetText().indexOf(k) >= 0); })[0]; if (!s) throw new Error('Form „' + k + '“ gibt es auf dieser Folie nicht. bh.outline() zeigt alle.'); return s; },
+    outline: function () { var p = Api.GetPresentation(), o = [], cm = function (v) { return Math.round(v / 36000) / 10; }; for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).GetAllDrawings().forEach(function (s, k) { var c = s.GetDocContent && s.GetDocContent(); o.push({ slide: i + 1, shape: k, type: s.GetClassType(), x: cm(s.GetPosX()), y: cm(s.GetPosY()), w: cm(s.GetWidth()), h: cm(s.GetHeight()), text: c ? c.GetText().trim() : undefined }); }); return { width: cm(p.GetWidth()), height: cm(p.GetHeight()), shapes: o }; },
+    background: function (n, color) { var p = Api.GetPresentation(); if (n === 'alle') for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).SetBackground(color); else this.slide(n).SetBackground(color); },
+    notes: function (n, text) { var s = this.slide(n), g = s.GetNotesPage && s.GetNotesPage(), b = g && g.GetBodyShape && g.GetBodyShape(); if (b) this.text(b, String(text).split('\\n')); else s.AddNotesText(String(text)); },
     font: function (name) { var p = Api.GetPresentation(); for (var i = 0; i < p.GetSlidesCount(); i++) { p.GetSlideByIndex(i).GetAllShapes().forEach(function (s) { var c = s.GetDocContent(); if (c) c.GetAllParagraphs().forEach(function (q) { q.SetFontFamily(name); }); }); p.GetSlideByIndex(i).GetAllTables().forEach(function (t) { for (var r = 0; r < t.GetRowsCount(); r++) for (var k = 0; k < t.GetRow(r).GetCellsCount(); k++) t.GetRow(r).GetCell(k).GetContent().GetAllParagraphs().forEach(function (q) { q.SetFontFamily(name); }); }); } },
     text: function (shape, lines) { var c = shape.GetDocContent(), f = c.GetElement(0); lines = [].concat(lines); while (c.GetElementsCount() > lines.length) c.RemoveElement(c.GetElementsCount() - 1); lines.forEach(function (t, i) { var q = i < c.GetElementsCount() ? c.GetElement(i) : null; if (!q) { q = f.Copy(); c.Push(q); } var r = null; for (var k = q.GetElementsCount() - 1; k >= 0; k--) { var e = q.GetElement(k); if (e.GetClassType() === 'run') { if (r) r.Delete(); r = e; } } if (r) { r.ClearContent(); r.AddText(t); } else q.AddText(t); }); },
-    addSlide: function (like, title, bullets) { var p = Api.GetPresentation(), src = p.GetSlideByIndex(like || 0), n = src.Duplicate(), self = this; n.MoveTo(p.GetSlidesCount() - 1); n = p.GetSlideByIndex(p.GetSlidesCount() - 1); var sh = n.GetAllShapes().filter(function (s) { return s.GetDocContent(); }).sort(function (a, b) { return a.GetPosY() - b.GetPosY(); }); n.GetAllDrawings().forEach(function (d) { if (d.GetClassType() !== 'shape') d.Delete(); }); if (sh[0]) self.text(sh[0], title); sh.slice(1).forEach(function (s, i) { if (i === 0 && bullets && bullets.length) self.text(s, bullets); else s.Delete(); }); var np = n.GetNotesPage && n.GetNotesPage(), nb = np && np.GetBodyShape && np.GetBodyShape(); if (nb) self.text(nb, ''); return n; },
-    textbox: function (slide, text, x, y, w, h, pt) { var s = Api.CreateShape('rect', w * 360000, h * 360000, Api.CreateNoFill(), Api.CreateStroke(0, Api.CreateNoFill())); s.SetPosition(x * 360000, y * 360000); var q = s.GetDocContent().GetElement(0); q.AddText(text); q.SetFontSize((pt || 18) * 2); q.SetColor(0, 0, 0); q.SetJc('left'); s.SetVerticalTextAlign('top'); slide.AddObject(s); return s; },
-    chart: function (slide, type, categories, series, x, y, w, h, title) { var names = Object.keys(series), c = Api.CreateChart(type || 'bar', names.map(function (k) { return series[k]; }), names, categories, w * 360000, h * 360000, 24); c.SetPosition(x * 360000, y * 360000); if (title) c.SetTitle(title, 14); slide.AddObject(c); return c; }
+    addSlide: function (like, title, bullets) { var p = Api.GetPresentation(), n = this.slide(like || 1).Duplicate(), self = this; n.MoveTo(p.GetSlidesCount() - 1); n = p.GetSlideByIndex(p.GetSlidesCount() - 1); var sh = n.GetAllShapes().filter(function (s) { return s.GetDocContent(); }).sort(function (a, b) { return a.GetPosY() - b.GetPosY(); }); n.GetAllDrawings().forEach(function (d) { if (d.GetClassType() !== 'shape') d.Delete(); }); if (sh[0]) self.text(sh[0], title); sh.slice(1).forEach(function (s, i) { if (i === 0 && bullets && bullets.length) self.text(s, bullets); else s.Delete(); }); if (n.GetNotesPage) self.notes(n, ''); return n; },
+    ink: function (fill) { var v = parseInt(String(fill).replace('#', ''), 16); return ((v >> 16 & 255) * 0.3 + (v >> 8 & 255) * 0.59 + (v & 255) * 0.11) > 150 ? '#1B1F27' : '#FFFFFF'; },
+    box: function (n, f) { var slide = this.slide(n), none = Api.CreateNoFill(), s = Api.CreateShape(f.form || (f.round ? 'roundRect' : 'rect'), f.w * 360000, f.h * 360000, f.fill ? Api.CreateSolidFill(f.fill) : none, f.line ? Api.CreateStroke((f.lineWidth || 1) * 12700, f.line) : Api.CreateStroke(0, none)); s.SetPosition(f.x * 360000, f.y * 360000); if (f.text) { var color = f.color || (f.fill && this.ink(f.fill)), c = s.GetDocContent(); [].concat(f.text).forEach(function (t, i) { var q = i ? Api.CreateParagraph() : c.GetElement(0), r = Api.CreateRun(); r.AddText(String(t)); if (!color) r.SetFill(Api.CreateSolidFill(Api.CreateSchemeColor('tx1'))); q.AddElement(r); if (i) c.Push(q); }); this.format(c.GetAllParagraphs(), { pt: f.pt || 18, color: color, bold: !!f.bold, font: f.font, align: f.align || (f.fill ? 'center' : 'left') }); s.SetVerticalTextAlign(f.fill ? 'center' : 'top'); } slide.AddObject(s); return s; },
+    textbox: function (slide, text, x, y, w, h, pt, color) { return this.box(slide, { text: text, x: x, y: y, w: w, h: h, pt: pt, color: color }); },
+    image: function (n, path, x, y, w, h) { var i = this._img(path, w, h), d = Api.CreateImage(i[0], i[1], i[2]); d.SetPosition((x || 0) * 360000, (y || 0) * 360000); this.slide(n).AddObject(d); return d; },
+    chart: function (slide, type, categories, series, x, y, w, h, title) { var names = Object.keys(series), c = Api.CreateChart(type || 'bar', names.map(function (k) { return series[k]; }), names, categories, w * 360000, h * 360000, 24); c.SetPosition(x * 360000, y * 360000); if (title) c.SetTitle(title, 14); var none = Api.CreateNoFill(); if (c.SetFill) c.SetFill(none); if (c.SetOutLine) c.SetOutLine(Api.CreateStroke(0, none)); if (c.SetMajorHorizontalGridlines) c.SetMajorHorizontalGridlines(Api.CreateStroke(6350, '#8A93A3')); this.slide(slide).AddObject(c); return c; }
   }`,
 };
+
+export interface ScriptImage {
+  url: string;
+  width: number;
+  height: number;
+}
 
 /**
  * Verpackt ein Skript: Rückgabe als JSON {ok} oder {error}. Bei einem Syntaxfehler kommt vom Editor gar nichts zurück.
  * In Excel gelten währenddessen Punkt und Komma wie im Englischen; sonst würde 150.5 stillschweigend zu Text.
  */
-export function wrapScript(code: string, kind: LiveKind, { helpers = false, readOnly = false } = {}): string {
+export function wrapScript(code: string, kind: LiveKind, { helpers = false, readOnly = false, images = {} as Record<string, ScriptImage> } = {}): string {
   // Englische Schreibweise für Zahlen und Formeln. Excel hält schon das Umstellen für eine Änderung, deshalb beim reinen Mitlesen ohne.
   const cell = kind === 'xlsx' && !readOnly;
   // Der Editor lehnt jedes Skript mit „import “ ab, auch wenn das Wort nur in einem Text steht
   code = code.replace(/\bimport(?=[\s(])/g, 'impor\\u0074');
-  return `(function(${HIDDEN.join(',')}){${cell ? 'var __l=Api.GetLocale();Api.SetLocale(1033);' : ''}try{${helpers ? `var bh=${HELPERS[kind]};` : ''}var __r=(function(){\n${code}\n})();if(__r&&__r.GetClassType)__r=null;return JSON.stringify({ok:__r===undefined?null:__r})}catch(e){return JSON.stringify({error:String(e&&e.message||e)})}${cell ? 'finally{Api.SetLocale(__l)}' : ''}})()`;
+  return `(function(${HIDDEN.join(',')}){${cell ? 'var __l=Api.GetLocale();Api.SetLocale(1033);' : ''}try{${helpers ? `${COLORS}var __images=${JSON.stringify(images)},bh=${HELPERS[kind]};` : ''}var __r=(function(){\n${code}\n})();if(__r&&__r.GetClassType)__r=null;return JSON.stringify({ok:__r===undefined?null:__r})}catch(e){return JSON.stringify({error:String(e&&e.message||e)})}${cell ? 'finally{Api.SetLocale(__l)}' : ''}})()`;
 }
 
 /** Ergebnis aus wrapScript lesen */
@@ -158,6 +231,7 @@ return { where: 'Blatt ' + Api.GetActiveSheet().GetName() + ', ' + a, text: t.sl
 interface OfficeScriptInput {
   path: string;
   code: string;
+  images?: string[];
   description?: string;
 }
 
@@ -165,38 +239,40 @@ export const OfficeScriptTool: Tool<OfficeScriptInput> = {
   name: 'OfficeScript',
   label: 'Im Dokument arbeiten',
   kind: 'write',
-  description: `Arbeitet live im Office-Editor neben dem Chat an einer .docx-, .xlsx- oder .pptx-Datei: JavaScript mit der Document-Builder-API (globales Objekt Api). Der Nutzer sieht die Änderung sofort und kann sie mit Strg+Z zurücknehmen; gespeichert wird von selbst. Nutze es für alles, was OfficeEdit nicht kann: neue Absätze, Tabellen, Diagramme, Formatierung, Zeilen, Folien. Für reines Ersetzen von Text oder Zellwerten nimm OfficeEdit. Nimm für bestehende Office-Dateien nicht Python. Lies die Datei vorher mit Read.
-Der Code ist ein Funktionsrumpf, synchron, ohne import und ohne Netz. Mit return gibst du Werte zurück, z. B. um erst etwas nachzusehen. Farben als Api.CreateColorFromRGB(r,g,b) in Excel, sonst SetColor(r,g,b). Längen in PowerPoint/Diagrammen in EMU (1 cm = 360000), Schriftgröße in Word/PowerPoint in halben Punkt (24 = 12 pt), in Excel in Punkt.
-Nimm zuerst die Helfer bh.… (Maße in cm, Schrift in pt), sonst die API.
+  description: `Arbeitet live im Office-Editor neben dem Chat an einer .docx-, .xlsx- oder .pptx-Datei: JavaScript mit der Document-Builder-API (globales Objekt Api). Der Nutzer sieht die Änderung sofort und kann sie mit Strg+Z zurücknehmen; gespeichert wird von selbst. Nutze es für gezielte Änderungen, die OfficeEdit nicht kann: Formatierung, neue Absätze, Tabellen, Diagramme, einzelne Formen. Text oder Zellwerte ersetzen: OfficeEdit. Ganze Folien neu gestalten, einfügen, umsortieren: SlidesEdit. Lies die Datei vorher mit Read; nimm für bestehende Office-Dateien nicht Python.
+Der Code ist ein Funktionsrumpf, synchron, ohne import und ohne Netz. return gibt Werte zurück, z. B. um erst etwas nachzusehen. Farben immer als "#RRGGBB".
+Nimm zuerst die Helfer bh.… (Maße in cm, Schrift in pt). Direkt in der API gelten EMU (1 cm = 360000), in Word und PowerPoint halbe Punkt (SetFontSize(24) = 12 pt) und Nummern ab 0. return bh.methods(objekt) nennt alle Methoden eines Objekts; rate keine Namen.
+bh.format(ziel, {pt, color, bold, italic, font, align}) gestaltet Text; ziel in Word: Absatz, Fundstelle oder Tabelle, in PowerPoint: Form oder Tabelle (dort auch fill, line), in Excel: Bereich "A1:C1" (auch fill, number). Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
 Word:
   return bh.outline() // Übersicht mit Positionen und Formatvorlagen
-  bh.paragraph("§ 4 Schluss", "Heading 2"); bh.paragraph("Text"); bh.table([["Artikel","Preis"],["Schraube","0,45 €"]]); // ans Ende, mit Position als letztem Wert dort; bh.font("Montserrat") für das ganze Dokument
-  var d = Api.GetDocument(); var p = Api.CreateParagraph(); p.AddText("Text"); d.Push(p);
-  d.AddElement(3, p); // an Position 3; d.GetElementsCount(), d.GetElement(i).GetText(), d.RemoveElement(i)
-  d.Search("Text", true)[0].SetBold(true); // auch SetColor, SetHighlight("yellow"), SetFontSize, SetFontFamily, AddComment(text, autor), Delete
+  bh.paragraph("§ 4 Schluss", "Heading 2"); bh.paragraph("Text"); bh.table([["Artikel","Preis"],["Schraube","0,45 €"]]); bh.image("bilder/plan.png", 16); // ans Ende, mit Position als letztem Wert dort; bh.font("Montserrat") für das ganze Dokument
+  var d = Api.GetDocument(); bh.format(d.GetElement(3), {pt: 14, color: "#1F4E79", bold: true}); d.RemoveElement(5);
+  d.Search("Text", true)[0].SetBold(true); // auch SetColor("#C00000"), SetHighlight("yellow"), AddComment(text, autor), Delete
   d.SetTrackRevisions(true) schaltet die Änderungsverfolgung ein (am Ende wieder aus).
 Excel:
-  bh.chart("A1:B5", "bar", "Umsatz", 4, 1); /* Bereich, Typ bar|line|pie|area|scatter, Titel, Spalte und Zeile der Ecke ab 0 */ bh.font("Montserrat");
+  bh.format("A1:C1", {fill: "#1F4E79", color: "#FFFFFF", bold: true}); bh.format("B2:B9", {number: "#,##0.00 €"});
+  bh.chart("A1:B5", "bar", "Umsatz", 4, 1); /* Bereich, Typ bar|line|pie|area|scatter, Titel, Spalte und Zeile der Ecke ab 0 */ bh.image("bilder/logo.png", 6, 0, 4); /* Spalte, Zeile, Breite */ bh.font("Montserrat");
   var s = Api.GetActiveSheet(); /* oder Api.GetSheet("Name"), Api.AddSheet("Neu") */ s.GetRange("B2").SetValue(12.5); s.GetRange("B9").SetValue("=SUM(B2:B8)"); s.GetRange("A1:C2").SetValue([["a","b",1],["c","d",2]]);
-  s.GetRange("A1:C1").SetBold(true); .SetFillColor(farbe); .SetNumberFormat("#,##0.00 €"); .SetAlignHorizontal("center"); s.GetRange("A5:C5").Insert("down"); .Delete("up"); s.SetColumnWidth(0, 20); s.GetUsedRange().GetValue()
-PowerPoint (Folien und Formen ab 0):
+  s.GetRange("A5:C5").Insert("down"); .Delete("up"); s.SetColumnWidth(0, 20); s.GetUsedRange().GetValue()
+PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein Bild der geänderten Folien):
   return bh.outline() // alle Formen mit Text, Lage und Größe
-  bh.font("Montserrat"); // alle Folien
-  var n = bh.addSlide(1, "Titel", ["Punkt eins", "Punkt zwei"]); // neue Folie am Ende im Stil von Folie 1; ohne Punkte bleibt nur der Titel
-  bh.chart(n, "bar", ["Q1","Q2"], {"Umsatz": [120, 140]}, 2, 4.5, 21, 12); /* x, y, Breite, Höhe */ bh.textbox(n, "Text", 2, 17, 10, 1, 14);
-  bh.text(form, ["Zeile 1", "Zeile 2"]) ersetzt den Text einer Form, Gestaltung bleibt.
-  var f = Api.GetPresentation().GetSlideByIndex(0); f.GetAllShapes()[0].GetDocContent().GetElement(0).SetBold(true); f.Duplicate(); f.MoveTo(2); f.Delete(); form.SetPosition(x, y); form.SetSize(b, h); // EMU`,
+  bh.format(bh.shape(2, 0), {pt: 32, color: "#FFFFFF", fill: "#123456"}); // Form 0 auf Folie 2; statt der Nummer geht auch ein Stück Text der Form
+  bh.background(2, "#0B1220"); /* oder "alle" */ bh.text(bh.shape(2, 1), ["Zeile 1", "Zeile 2"]); /* Text ersetzen, Gestaltung bleibt */ bh.notes(2, "Notiz");
+  bh.box(2, {x: 2, y: 5, w: 8, h: 3, fill: "#E30613", color: "#FFFFFF", text: "Kasten", pt: 18, round: true}); // ohne fill: freier Text
+  bh.image(2, "bilder/schloss.png", 20, 4, 10); /* x, y, Breite */ bh.chart(2, "bar", ["Q1","Q2"], {"Umsatz": [120, 140]}, 2, 4.5, 21, 12); /* x, y, Breite, Höhe */ bh.font("Montserrat");
+  var f = bh.slide(1); f.Duplicate(); f.Delete(); var s = bh.shape(1, 0); s.SetPosition(x, y); s.SetSize(b, h); s.Delete(); // EMU`,
   parameters: {
     type: 'object',
     properties: {
       path: { type: 'string', description: 'Die .docx-, .xlsx- oder .pptx-Datei; sie wird bei Bedarf geöffnet' },
       code: { type: 'string', description: 'JavaScript mit der Document-Builder-API' },
+      images: { type: 'array', items: { type: 'string' }, description: 'Pfade der Bilder, die das Skript mit bh.image einfügt' },
       description: { type: 'string', description: 'Was sich ändert, in wenigen Worten auf Deutsch' },
     },
     required: ['path', 'code'],
   },
   isEnabled: ({ services, isSubagent }) => !!services.liveOffice && !isSubagent,
-  paths: (i) => [i.path],
+  paths: (i) => [i.path, ...(i.images ?? [])],
   title: (i) => i.description || basename(i.path),
   async validate(i, ctx) {
     const p = normalizePath(i.path);
@@ -208,21 +284,61 @@ PowerPoint (Folien und Formen ab 0):
   preview: async (i) => ({ type: 'code', language: 'javascript', code: i.code, description: i.description }),
   async run(i, ctx) {
     const p = normalizePath(i.path);
-    const text = async (b: Uint8Array) => (await ctx.services.documents!.extract(b, p, { maxChars: 400_000 })).text;
-    const before = await text(await ctx.fs.readFile(p));
-    const r = await ctx.services.liveOffice!.run(p, wrapScript(i.code, liveKind(p)!, { helpers: true }), { open: true });
-    if (!r) return errorResult(`Der Office-Editor konnte ${p} nicht öffnen. Nutze OfficeEdit oder Python.`);
+    const kind = liveKind(p)!;
+    const docs = ctx.services.documents!;
+    const text = async (b: Uint8Array) => (await docs.extract(b, p, { maxChars: 400_000 })).text;
+    const original = await ctx.fs.readFile(p);
+    let images: Record<string, ScriptImage>;
+    try {
+      images = await scriptImages(ctx, i.images);
+    } catch (e) {
+      return errorResult((e as Error).message);
+    }
+    const r = await ctx.services.liveOffice!.run(p, wrapScript(i.code, kind, { helpers: true, images }), { open: true });
+    if (!r) return errorResult(`Der Office-Editor konnte ${p} nicht öffnen. Nutze ${kind === 'pptx' ? 'SlidesEdit' : 'OfficeEdit'} oder Python.`);
     const { value, error } = readScriptResult(r.result);
+    const before = await text(original);
     const after = r.bytes ? await text(r.bytes) : before;
     const changed = diffLines(before, after)
       .filter((c) => c.added || c.removed)
       .map((c) => c.value.replace(/\n$/, '').replace(/^/gm, c.added ? '+ ' : '- '))
       .join('\n');
     const out: string[] = [];
-    if (error) out.push(`Fehler im Skript: ${error}`, ...(r.bytes ? ['Was davor lief, steht schon im Dokument.'] : []));
+    if (error) out.push(`Fehler im Skript: ${error}${hint(error)}`, ...(r.bytes ? ['Was davor lief, steht schon im Dokument.'] : []));
     if (value !== null && value !== undefined) out.push(`Rückgabe: ${(typeof value === 'string' ? value : JSON.stringify(value)).slice(0, 20_000)}`);
-    if (r.bytes) out.push(changed ? `${p} geändert und gespeichert. Textänderungen:\n${changed.slice(0, 6000)}` : `${p} geändert und gespeichert (nur Gestaltung oder Objekte, kein Text).`);
-    else if (!error) out.push('Am Dokument hat sich nichts geändert.');
-    return { content: out.join('\n'), isError: !!error || undefined, ...(changed ? { display: { type: 'diff' as const, path: p, before, after } } : {}) };
+    if (r.unsaved) out.push('Die Änderung ist im offenen Dokument, aber noch nicht in der Datei: Der Editor hat keine neue Fassung geliefert. Sag dem Nutzer nicht, dass sie gespeichert ist; lies die Datei gleich noch einmal.');
+    else if (!r.bytes && !error) out.push('Am Dokument hat sich nichts geändert.');
+    let look: string[] | undefined;
+    if (r.bytes) {
+      out.push(changed ? `${p} geändert und gespeichert. Textänderungen:\n${changed.slice(0, 6000)}` : `${p} geändert und gespeichert (nur Gestaltung oder Objekte, kein Text).`);
+      if (kind === 'pptx') {
+        const slides = ((await docs.changedSlides?.(original, r.bytes).catch(() => [])) ?? []).slice(0, 18);
+        if (slides.length) {
+          ctx.services.liveOffice!.showSlide?.(p, slides[0]!);
+          const problems = await deckProblems(ctx, r.bytes, slides);
+          const seen = await lookAt(ctx, p, r.bytes, { pages: slides });
+          out.push(`Geändert: Folie ${rangeText(slides)}.`, ...(problems.length ? ['Nachbessern:', ...problems] : []), seen.text);
+          look = seen.images;
+        }
+      } else if (!changed) out.push('Wie es aussieht, zeigt dir DocumentView.');
+    }
+    return { content: out.join('\n'), images: look, isError: !!error || undefined, ...(changed ? { display: { type: 'diff' as const, path: p, before, after } } : {}) };
   },
 };
+
+/** Was kleineren Modellen nach den häufigsten Fehlern weiterhilft */
+function hint(error: string): string {
+  if (/is not a function/.test(error)) return '. Diese Methode gibt es nicht; return bh.methods(objekt) nennt die vorhandenen.';
+  if (/(null|undefined).*(reading|properties)|Cannot read/.test(error)) return '. Das Objekt gibt es nicht; return bh.outline() zeigt, was da ist.';
+  return '';
+}
+
+async function scriptImages(ctx: ToolContext, paths: string[] = []): Promise<Record<string, ScriptImage>> {
+  const out: Record<string, ScriptImage> = {};
+  for (const [path, bytes] of Object.entries(await loadImages(ctx, paths))) {
+    const size = ctx.services.documents?.imageSize?.(bytes);
+    if (!size || !/^(PNG|JPEG|GIF)$/.test(size.type)) throw new Error(`${path} ist kein Bild, das Office kennt (PNG, JPEG oder GIF).`);
+    out[path] = { url: `data:image/${size.type.toLowerCase()};base64,${bytesToBase64(bytes)}`, width: size.width, height: size.height };
+  }
+  return out;
+}

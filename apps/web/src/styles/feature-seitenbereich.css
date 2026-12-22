@@ -1,0 +1,158 @@
+/* Breite des Seitenbereichs: von selbst breit für Dokumente, per Griff einstellbar, „Groß ansehen“ über die ganze Arbeitsfläche.
+   Die Grenzen (Bereich ≥ 300 px, Gespräch ≥ 420 px) stehen auch in state/features/side-width.ts. */
+
+.work {
+  position: relative;
+}
+
+.sidepanel {
+  position: relative;
+}
+
+.side-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.side-grip::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--line);
+  transition: width var(--t-fast) ease;
+}
+
+.side-grip:hover::after,
+.side-grip:focus-visible::after,
+body.zieht-breite .side-grip::after {
+  width: 3px;
+  background: var(--line-2);
+}
+
+.side-grip:focus-visible {
+  outline: none;
+}
+
+body.zieht-breite {
+  cursor: col-resize;
+  user-select: none;
+}
+
+body.zieht-breite iframe,
+body.zieht-breite .office-layer {
+  pointer-events: none;
+}
+
+@media (min-width: 981px) {
+  .work.has-side.is-wide {
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 60%, calc(100% - 420px));
+  }
+  /* Eigene Wahl gilt für alle Reiter und Dateien */
+  .work.has-side[data-own] {
+    grid-template-columns: minmax(0, 1fr) clamp(300px, var(--side-own), calc(100% - 420px));
+  }
+  .work.is-big > .sidepanel {
+    position: absolute;
+    inset: 0;
+    height: auto;
+  }
+}
+
+@media (max-width: 980px) {
+  /* Hier liegt der Bereich über dem Gespräch; ziehen gibt es nicht */
+  .side-grip {
+    display: none;
+  }
+  .sidepanel {
+    position: fixed;
+  }
+  .work.is-wide .sidepanel {
+    width: min(760px, 96vw);
+  }
+  .work.is-big > .sidepanel {
+    width: 100%;
+  }
+}
+
+/* Nur unsichtbar, nicht entfernt: Rollstand und Eingabe im Gespräch bleiben */
+.work.is-big > .chat {
+  visibility: hidden;
+}
+
+.work.is-big .side-grip {
+  display: none;
+}
+
+/* ───────── Kopf der Vorschau: in einer Zeile, wenn Platz ist ───────── */
+
+.preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 1rem;
+}
+
+.preview-name {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.preview-name p {
+  margin-bottom: 0.15rem;
+}
+
+.preview-head > p {
+  flex-basis: 100%;
+}
+
+.preview-title {
+  font-size: var(--fs-18);
+}
+
+/* ───────── Lesebreite: Fließtext etwa 75 Zeichen, Tabellen und Code dürfen breiter ───────── */
+
+.preview {
+  --lesebreite: 38rem;
+}
+
+.preview-doc:not(.is-xlsx, .is-odf) .md-part > :is(p, ul, ol, h1, h2, h3, h4, h5, h6, blockquote, hr),
+.preview-plain {
+  max-width: var(--lesebreite);
+  margin-inline: auto;
+}
+
+.preview-doc:not(.is-xlsx, .is-odf) .md-part > :is(table, pre) {
+  width: fit-content;
+  min-width: min(100%, var(--lesebreite));
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.lines.is-prose {
+  max-width: calc(var(--lesebreite) + 4rem);
+  margin-inline: auto;
+}
+
+.preview-image {
+  display: block;
+  margin-inline: auto;
+}
+
+.preview-pdf figure {
+  width: 100%;
+  max-width: 56rem;
+  margin-inline: auto;
+}
+
+.work.is-big .preview-frame {
+  height: calc(100dvh - 12rem);
+}

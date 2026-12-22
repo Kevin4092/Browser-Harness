@@ -35,6 +35,7 @@ export function HelpView() {
   const commands = useApp((s) => s.extensions.commands);
   const editor = useApp((s) => !!s.config?.features.officeEditor);
   const hasBrowser = useApp((s) => !!s.config?.features.serverBrowser);
+  const hasTemplate = useApp((s) => !!s.config?.templates?.some((t) => t.standard));
   const main = MAIN_COMMANDS.map((n) => BUILTIN_COMMANDS.find((c) => c.name === n)).filter((c) => !!c);
   return (
     <main className="page help" aria-labelledby="hilfe-h">
@@ -45,6 +46,7 @@ export function HelpView() {
         <h2 className="section-title">So funktioniert es</h2>
         <p>Du gibst einen Ordner frei. Ich lese, durchsuche und bearbeite die Dateien darin – Word, Excel, PDF und PowerPoint.</p>
         <p>Vor jeder Änderung zeige ich dir, was sich ändert, wie „Änderungen nachverfolgen“ in Word. Mit „Hierhin zurück“ machst du jeden Schritt rückgängig.</p>
+        {hasTemplate && <p>Neue Word- und PowerPoint-Dateien bekommen die Vorlage, die deine Administratoren hinterlegt haben.</p>}
         <p>Bringt ein Ordner eigene Erlaubnisse oder Skripte mit, zeige ich sie dir und frage, ob du ihm vertraust. Auch bevor ich eine Internetadresse öffne, die ich weder von dir noch aus einer Suche habe, frage ich.</p>
         <p>Liegt im Ordner eine Datei <strong>ANWEISUNGEN.md</strong>, halte ich mich daran. Mit /init lege ich sie an.</p>
         <p>

@@ -162,6 +162,17 @@ export function parsePageRange(s: string | undefined): [number, number] | undefi
   return [Math.min(a, b), Math.max(a, b)];
 }
 
+/** "3", "1-6" oder "2, 4-5" → einzelne Nummern; undefined = nicht lesbar */
+export function parsePageList(s: string, max = 100): number[] | undefined {
+  const out = new Set<number>();
+  for (const part of s.split(/[,;\s]+(?![-–])/).filter((x) => x && !/^(und|,)$/.test(x))) {
+    const r = parsePageRange(part);
+    if (!r) return undefined;
+    for (let n = r[0]; n <= r[1] && out.size < max; n++) out.add(n);
+  }
+  return out.size ? [...out].sort((a, b) => a - b) : undefined;
+}
+
 /** Freier Dateiname: "a.pdf", sonst "a (2).pdf" …; taken = in diesem Lauf schon vergebene Namen */
 export async function freePath(ctx: ToolContext, path: string, taken = new Set<string>()): Promise<string> {
   const p = normalizePath(path);

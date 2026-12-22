@@ -26,6 +26,7 @@ import { PriorityLimiter } from './queue.js';
 import { listSkills, loadSkill } from './skills.js';
 import { SANDBOX_CSP, SANDBOX_HTML } from './sandbox-page.js';
 import { serveFile } from './static.js';
+import { listTemplates, templateAdminRoutes, templateRoutes } from './templates.js';
 import { toolRoutes } from './tools.js';
 
 export const VERSION = '0.1.0';
@@ -245,6 +246,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
       skills: uniqueByName([...(company ? listSkills(config.skillsDir) : []), ...extSkills]),
       announcements: company ? activeAnnouncements(ctx) : [],
       assistants: listAssistants(ctx, user),
+      templates: listTemplates(ctx, user),
       commands,
       agents,
       outputStyles,
@@ -294,6 +296,8 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   app.route('/api/admin', adminRoutes(ctx));
   // nach /api/admin, damit dessen Rollenprüfung zuerst greift
   app.route('/api/admin/feedback', feedbackAdminRoutes(ctx));
+  app.route('/api/admin/templates', templateAdminRoutes(ctx));
+  app.route('/api/templates', templateRoutes(ctx));
   app.route('/api/me/usage', usageRoutes(ctx));
   app.route('/api/feedback', feedbackRoutes(ctx));
   app.route('/api/knowledge', knowledgeRoutes(ctx));

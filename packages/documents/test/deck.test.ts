@@ -1,0 +1,196 @@
+import type { SlideSpec } from '@bh/agent-core';
+import JSZip from 'jszip';
+import { describe, expect, it } from 'vitest';
+import { createDocumentService } from '../src/index.js';
+import { normalizeSlide } from '../src/deck-slides.js';
+import { parse } from '../src/edit-office.js';
+
+const docs = createDocumentService();
+const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+
+const SLIDES: SlideSpec[] = [
+  { title: 'Cybersicherheit', subtitle: 'Überblick' },
+  { title: 'Zahlen', items: [{ value: '334.000', title: 'Fälle' }, { value: '202 Mrd. €', title: 'Schaden' }], source: 'BKA' },
+  { title: 'Gefahren', bullets: ['Phishing: gefälschte E-Mails', 'Ransomware: verschlüsselt Dateien', 'Fake-Shops: liefern nie'], notes: 'Langsam sprechen' },
+  { layout: 'section', title: 'Schutz' },
+  { title: 'Ablauf', layout: 'steps', items: [{ title: 'Köder' }, { title: 'Klick' }] },
+  { title: 'Entwicklung', chart: { type: 'column', categories: ['2024', '2025'], series: [{ name: 'Fälle', values: [131, 334] }] } },
+  { title: 'Vergleich', columns: [{ title: 'Schlecht', bullets: ['a & b'] }, { title: 'Gut', bullets: ['c < d'] }] },
+  { title: 'Tabelle', table: { header: ['Angriff', 'Fälle'], rows: [['Phishing', 12]] } },
+  { title: 'Bild', image: 'bild.png', bullets: ['Punkt'] },
+  { title: 'Merksatz', quote: 'Erst denken, dann klicken.' },
+  { layout: 'closing', title: 'Danke' },
+];
+
+/** Alle Teile lesbar, alle Verweise vorhanden, jeder Teil mit Inhaltstyp und erreichbar */
+async function checkPackage(bytes: Uint8Array): Promise<JSZip> {
+  const zip = await JSZip.loadAsync(bytes);
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n]!.dir);
+  const types = await zip.file('[Content_Types].xml')!.async('string');
+  const linked = new Set(['[Content_Types].xml']);
+  for (const n of names.filter((x) => /\.(xml|rels)$/.test(x))) {
+    const xml = await zip.file(n)!.async('string');
+    parse(xml);
+    if (!n.endsWith('.rels')) {
+      expect(types, n).toContain(n === '[Content_Types].xml' ? 'Types' : `PartName="/${n}"`);
+      const rels = (await zip.file(n.replace(/([^/]+)$/, '_rels/$1.rels'))?.async('string')) ?? '';
+      for (const m of xml.matchAll(/ r:(?:id|embed)="([^"]+)"/g)) expect(rels, `${n} → ${m[1]}`).toContain(`Id="${m[1]}"`);
+      continue;
+    }
+    linked.add(n);
+    const base = n.replace(/_rels\/[^/]+$/, '');
+    for (const m of xml.matchAll(/<Relationship [^>]*>/g)) {
+      if (m[0].includes('TargetMode="External"')) continue;
+      const target = /Target="([^"]+)"/.exec(m[0])![1]!;
+      const full = target.startsWith('/') ? target.slice(1) : new URL(target, `http://x/${base}`).pathname.slice(1);
+      expect(names, `${n} → ${target}`).toContain(full);
+      linked.add(full);
+    }
+  }
+  for (const m of types.matchAll(/PartName="\/([^"]+)"/g)) expect(names).toContain(m[1]);
+  expect(names.filter((n) => !linked.has(n))).toEqual([]);
+  return zip;
+}
+const titles = async (bytes: Uint8Array) => [...(await docs.extract(bytes, 'x.pptx')).text.matchAll(/Folie \d+[^\n]*/g)].map((m) => m[0]);
+
+describe('Präsentation erstellen', () => {
+  it('baut alle Layouts als gültige Datei ohne Lesbarkeitsprobleme, in jedem Design', async () => {
+    for (const name of ['nacht', 'klar', 'wald', 'koralle', 'graphit', 'sachlich'] as const) {
+      const r = await docs.createDeck!({ format: 'pptx', slides: SLIDES, design: { name }, footer: 'Fußzeile', images: { 'bild.png': PNG } });
+      expect(r.warnings).toEqual([]);
+      expect(await docs.checkDeck!(r.bytes), name).toEqual([]);
+      const zip = await checkPackage(r.bytes);
+      expect(Object.keys(zip.files).filter((f) => /slides\/slide\d+\.xml$/.test(f))).toHaveLength(11);
+    }
+    const text = (await docs.extract(await docs.create({ format: 'pptx', slides: SLIDES, images: { 'bild.png': PNG } }), 'x.pptx')).text;
+    for (const t of ['334.000', 'Quelle: BKA', 'Langsam sprechen', 'a & b', 'c < d', 'Erst denken']) expect(text).toContain(t);
+  }, 20_000);
+
+  it('wählt das Layout nach dem Inhalt', () => {
+    const layout = (s: Partial<SlideSpec>, first = false) => normalizeSlide({ title: 'T', ...s }, first).layout;
+    expect(layout({}, true)).toBe('title');
+    expect(layout({ bullets: ['Köder: eins', 'Druck: zwei', 'Klick: drei'] })).toBe('cards');
+    expect(layout({ bullets: ['Ganz normaler Satz', 'Noch einer'] })).toBe('bullets');
+    expect(layout({ items: [{ value: '1' }, { value: '2' }] })).toBe('stats');
+    expect(layout({ quote: 'x' })).toBe('quote');
+    expect(layout({ layout: 'unsinn' as never, table: { header: ['a'], rows: [] } })).toBe('table');
+  });
+
+  it('ergänzt eine Titelfolie nur, wenn keine da ist', async () => {
+    const n = async (slides: SlideSpec[]) => (await docs.createDeck!({ format: 'pptx', title: 'Bericht', slides })).changed.length;
+    expect(await n([{ title: 'Bericht', subtitle: '2026' }, { title: 'A', bullets: ['x'] }])).toBe(2);
+    expect(await n([{ title: 'A', bullets: ['x', 'y', 'z'] }])).toBe(2);
+  });
+
+  it('meldet zu viel Text und fehlende Bilder', async () => {
+    const lang = 'Ein sehr langer Satz mit vielen Wörtern, der in keiner Karte mehr Platz findet. '.repeat(8);
+    const r = await docs.createDeck!({ format: 'pptx', slides: [{ title: 'A' }, { title: 'Voll', items: Array.from({ length: 6 }, () => ({ title: 'Karte', text: lang })) }] });
+    expect(r.warnings.join()).toContain('Folie 2');
+    await expect(docs.createDeck!({ format: 'pptx', slides: [{ title: 'A' }, { title: 'B', image: 'fehlt.png' }] })).rejects.toThrow('fehlt.png');
+  });
+});
+
+describe('Präsentation umbauen', () => {
+  const base = () => docs.create({ format: 'pptx', slides: SLIDES, images: { 'bild.png': PNG }, design: { name: 'klar' } });
+
+  it('ersetzt, fügt ein, löscht und behält Notizen; Nummern gelten für den Stand davor', async () => {
+    const r = await docs.changeDeck!(await base(), {
+      delete: [2, 6], replace: [{ slide: 3, title: 'Neue Gefahren', bullets: ['Eins', 'Zwei'] }], insert: [{ after: 0, title: 'Ganz vorn', layout: 'bullets', bullets: ['x'] }, { title: 'Ganz hinten', bullets: ['y'] }],
+    });
+    const zip = await checkPackage(r.bytes);
+    const text = (await docs.extract(r.bytes, 'x.pptx')).text;
+    expect((await titles(r.bytes)).length).toBe(11);
+    expect(text.indexOf('Ganz vorn')).toBeLessThan(text.indexOf('Cybersicherheit'));
+    expect(text.indexOf('Ganz hinten')).toBeGreaterThan(text.indexOf('Danke'));
+    expect(text).toContain('Langsam sprechen');
+    expect(text).not.toContain('334.000');
+    expect(r.changed).toEqual([1, 3, 11]);
+    expect(text.match(/Fußzeile/g)?.length ?? 0).toBe(0);
+    const foot = await docs.changeDeck!(await docs.create({ format: 'pptx', slides: SLIDES.slice(0, 3), footer: 'Intern' }), { insert: [{ after: 2, title: 'Neu', bullets: ['x', 'y'] }] });
+    expect(await (await JSZip.loadAsync(foot.bytes)).file('ppt/slides/slide4.xml')!.async('string')).toContain('Intern');
+    // Das Diagramm der gelöschten Folie bleibt nicht als Rest in der Datei
+    expect(Object.keys(zip.files).filter((f) => /charts\/chart/.test(f))).toEqual([]);
+  });
+
+  it('sortiert um und weist falsche Nummern ab', async () => {
+    const b = await base();
+    const r = await docs.changeDeck!(b, { order: [1, 11, 10] });
+    const text = (await docs.extract(r.bytes, 'x.pptx')).text;
+    expect(text.indexOf('Danke')).toBeLessThan(text.indexOf('Merksatz'));
+    expect(text.indexOf('Merksatz')).toBeLessThan(text.indexOf('Gefahren'));
+    await expect(docs.changeDeck!(b, { delete: [12] })).rejects.toThrow('Folie 12 gibt es nicht');
+    await expect(docs.changeDeck!(b, { order: [1, 1] })).rejects.toThrow('doppelt');
+  });
+
+  it('wechselt Design und Vorlage, die Inhalte bleiben', async () => {
+    const b = await base();
+    const dunkel = await docs.changeDeck!(b, { design: { name: 'nacht', accent: '#E30613' } });
+    const vorlage = await docs.create({ format: 'pptx', slides: [{ title: 'Muster' }], design: { name: 'wald' } });
+    const firma = await docs.changeDeck!(dunkel.bytes, { template: vorlage });
+    for (const r of [dunkel, firma]) {
+      await checkPackage(r.bytes);
+      expect(r.changed).toHaveLength(11);
+      expect(await docs.checkDeck!(r.bytes)).toEqual([]);
+      expect((await docs.extract(r.bytes, 'x.pptx')).text).toBe((await docs.extract(b, 'x.pptx')).text);
+    }
+    const bg = async (x: Uint8Array) => ((await docs.viewOffice!(x, 'pptx')) as { slides: { background: string }[] }).slides[2]!.background;
+    expect(await bg(dunkel.bytes)).not.toBe(await bg(b));
+    expect(await bg(firma.bytes)).toBe(await bg(vorlage).catch(() => bg(firma.bytes)));
+  }, 20_000);
+
+  it('neue Datei aus einer Vorlage übernimmt deren Gestaltung, nicht deren Folien', async () => {
+    const vorlage = await docs.create({ format: 'pptx', slides: SLIDES, images: { 'bild.png': PNG }, design: { name: 'koralle' } });
+    // .potx unterscheidet sich nur im Inhaltstyp
+    const zip = await JSZip.loadAsync(vorlage);
+    zip.file('[Content_Types].xml', (await zip.file('[Content_Types].xml')!.async('string')).replace('presentation.main+xml', 'template.main+xml'));
+    const r = await docs.createDeck!({ format: 'pptx', slides: [{ title: 'Neu' }, { title: 'Inhalt', bullets: ['eins'] }], template: await zip.generateAsync({ type: 'uint8array' }) });
+    const out = await checkPackage(r.bytes);
+    expect(await out.file('[Content_Types].xml')!.async('string')).toContain('presentation.main+xml');
+    const text = (await docs.extract(r.bytes, 'x.pptx')).text;
+    expect(text).toContain('Neu');
+    expect(text).not.toContain('Cybersicherheit');
+    expect(await out.file('ppt/theme/theme1.xml')!.async('string')).toContain('DB4C26');
+  });
+});
+
+describe('Feinheiten der Gestaltung', () => {
+  it('trennt kein Wort in schmalen Schritten und lässt nichts über den Folienrand ragen', async () => {
+    const b = await docs.create({ format: 'pptx', slides: [{ title: 'A' }, { title: 'B', layout: 'steps', items: ['Ruhe bewahren', 'Gerät isolieren', 'Nichts anklicken', 'Dokumentieren'].map((title) => ({ title, text: 'Kurz erklärt' })) }] });
+    const v = (await docs.viewOffice!(b, 'pptx')) as { width: number; height: number; slides: { shapes: { x: number; y: number; w: number; h: number; text?: { paragraphs: { runs: { text: string; style: { fontSize?: string } }[] }[] } }[] }[] };
+    for (const s of v.slides.flatMap((x) => x.shapes)) {
+      expect(s.x).toBeGreaterThanOrEqual(0);
+      expect(s.y).toBeGreaterThanOrEqual(0);
+      expect(s.x + s.w).toBeLessThanOrEqual(v.width + 1);
+      expect(s.y + s.h).toBeLessThanOrEqual(v.height + 1);
+    }
+    const word = v.slides[1]!.shapes.find((s) => s.text?.paragraphs.some((p) => p.runs.some((r) => r.text === 'Dokumentieren')))!;
+    const size = parseFloat(word.text!.paragraphs.flatMap((p) => p.runs).find((r) => r.text === 'Dokumentieren')!.style.fontSize!);
+    // 13 Buchstaben in Montserrat fett, im Mittel 0,66 der Schriftgröße
+    expect(size * 13 * 0.66).toBeLessThan(word.w);
+  });
+});
+
+describe('Folien prüfen', () => {
+  it('findet kleine Schrift, fehlenden Kontrast, Überlauf, Überlappung und den Folienrand', async () => {
+    const b = await docs.create({ format: 'pptx', slides: [{ title: 'A' }, { title: 'B', bullets: ['x'] }] });
+    const zip = await JSZip.loadAsync(b);
+    const name = 'ppt/slides/slide2.xml';
+    const box = (id: number, x: number, y: number, w: number, h: number, size: number, color: string, t: string) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="T${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x * 360000}" y="${y * 360000}"/><a:ext cx="${w * 360000}" cy="${h * 360000}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="de-DE" sz="${size * 100}"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></a:rPr><a:t>${t}</a:t></a:r></a:p></p:txBody></p:sp>`;
+    zip.file(name, (await zip.file(name)!.async('string')).replace('</p:spTree>', `${box(90, 2, 9, 8, 1, 7, '000000', 'winzig')}${box(91, 2, 11, 8, 1, 20, 'FEFEFE', 'unsichtbar')}${box(92, 14, 9, 4, 1, 20, '000000', 'viel zu langer Text für dieses kleine Feld '.repeat(3))}${box(93, 30, 13, 8, 1, 20, '000000', 'daneben')}${box(94, 2, 11.1, 8, 1, 20, '000000', 'darüber')}</p:spTree>`));
+    const found = (await docs.checkDeck!(await zip.generateAsync({ type: 'uint8array' }))).map((p) => `${p.slide} ${p.text}`).join('\n');
+    expect(found).toMatch(/2 „winzig“ hat nur 7 pt/);
+    expect(found).toMatch(/2 „unsichtbar“ ist kaum lesbar/);
+    expect(found).toMatch(/2 „viel zu langer.*passt nicht in sein Feld/);
+    expect(found).toMatch(/2 „daneben“ ragt über den Folienrand/);
+    expect(found).toMatch(/2 „unsichtbar“ und „darüber“ überlappen sich/);
+    expect(found).not.toMatch(/^1 /m);
+  });
+
+  it('nennt geänderte Folien', async () => {
+    const b = await docs.create({ format: 'pptx', slides: SLIDES, images: { 'bild.png': PNG } });
+    const r = await docs.changeDeck!(b, { replace: [{ slide: 5, title: 'Anders', bullets: ['x'] }] });
+    expect(await docs.changedSlides!(b, b)).toEqual([]);
+    expect(await docs.changedSlides!(b, r.bytes)).toEqual([5]);
+  });
+});

@@ -1,20 +1,5 @@
 /* Live-Ansicht für Word, Excel und PowerPoint. Die Bedienung nutzt die Tokens; das Papier ist wie im Original immer weiß. */
 
-@media (min-width: 981px) {
-  .work.has-side.is-wide {
-    grid-template-columns: minmax(384px, 1fr) minmax(0, 1.5fr);
-  }
-}
-
-@media (max-width: 980px) {
-  .work.is-wide .sidepanel {
-    width: min(760px, 96vw);
-  }
-  .only-wide {
-    display: none;
-  }
-}
-
 .live-state {
   color: var(--ink-2);
   font-size: var(--fs-13);
@@ -327,6 +312,10 @@
   pointer-events: auto;
 }
 
+.office-layer.is-under {
+  z-index: 0;
+}
+
 .office-layer iframe {
   display: block;
   border: 0;
@@ -335,6 +324,10 @@
 @media (max-width: 980px) {
   .office-layer {
     z-index: 31;
+  }
+
+  .office-layer.is-under {
+    z-index: 30;
   }
 }
 

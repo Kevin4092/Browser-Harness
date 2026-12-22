@@ -1,0 +1,94 @@
+/** Office-Dateien ansehen: Seiten als Bild für Modelle, die sehen können, dazu eine Prüfung der Folien für alle. */
+import { errorResult, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
+import { basename, extname, normalizePath } from '@bh/fs';
+import { parsePageList } from './util.js';
+
+const KINDS = new Set(['docx', 'xlsx', 'pptx']);
+
+export interface Look {
+  images?: string[];
+  text: string;
+}
+
+/** Bilder der Seiten; ohne Editor auf dem Server oder Bildverständnis steht im Text, dass niemand hingesehen hat */
+export async function lookAt(ctx: ToolContext, path: string, bytes: Uint8Array, opts: { pages?: number[]; max?: number } = {}): Promise<Look> {
+  const { services, profile } = ctx;
+  const kind = extname(path);
+  const what = kind === 'pptx' ? ['Folie', 'Folien'] : ['Seite', 'Seiten'];
+  const blind = (why: string) => ({ text: `Nicht angesehen (${why}). Behaupte nicht, wie das Ergebnis aussieht; bitte den Nutzer, einen Blick darauf zu werfen.` });
+  if (!profile.vision) return blind('das Modell kann keine Bilder sehen');
+  if (!services.documents?.renderPdfSheet || (kind !== 'pdf' && !services.officePdf)) return blind('dafür fehlt der Office-Editor auf dem Server');
+  try {
+    ctx.emit({ type: 'status', text: 'Sieht sich das Ergebnis an …' });
+    const pdf = kind === 'pdf' ? bytes : await services.officePdf!(bytes, basename(path), ctx.signal);
+    const r = await services.documents.renderPdfSheet(pdf, opts);
+    if (!r.images.length) return blind('es gibt keine passenden Seiten');
+    const rest = r.pageCount - r.shown.length;
+    return {
+      images: r.images,
+      text: `Das Bild zeigt ${r.shown.length === 1 ? `${what[0]} ${r.shown[0]}` : `${what[1]} ${rangeText(r.shown)}`} von ${r.pageCount}${rest > 0 && !opts.pages ? ' (weitere mit DocumentView und pages)' : ''}.`,
+    };
+  } catch (e) {
+    ctx.signal.throwIfAborted();
+    return blind((e as Error).message.replace(/\.$/, ''));
+  }
+}
+
+/** 1, 2, 3, 7 → „1–3, 7“ */
+export function rangeText(n: number[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < n.length; i++) {
+    const from = i;
+    while (n[i + 1] === n[i]! + 1) i++;
+    out.push(from === i ? String(n[i]) : `${n[from]}–${n[i]}`);
+  }
+  return out.join(', ');
+}
+
+/** Auffälligkeiten der genannten Folien (ohne Angabe: aller) */
+export async function deckProblems(ctx: ToolContext, bytes: Uint8Array, slides?: number[]): Promise<string[]> {
+  const found = (await ctx.services.documents?.checkDeck?.(bytes).catch(() => [])) ?? [];
+  const mine = slides ? found.filter((p) => slides.includes(p.slide)) : found;
+  return mine.slice(0, 12).map((p) => `- Folie ${p.slide}: ${p.text}`);
+}
+
+interface ViewInput {
+  path: string;
+  pages?: string;
+}
+
+export const DocumentViewTool: Tool<ViewInput> = {
+  name: 'DocumentView',
+  label: 'Dokument ansehen',
+  kind: 'read',
+  description: `Zeigt dir eine PowerPoint-, Word-, Excel- oder PDF-Datei als Bild, so wie der Nutzer sie sieht (Read liefert nur Text). Nutze es, um Gestaltung zu beurteilen: nach eigenen Änderungen, vor dem Verbessern einer fremden Präsentation, oder wenn der Nutzer sagt, dass etwas nicht gut aussieht. Bei PowerPoint kommen Hinweise zu schlecht lesbarem oder überlappendem Text dazu. pages wählt Seiten oder Folien, z. B. "3" (groß), "1-6" oder "4, 9"; ohne Angabe die ersten.`,
+  parameters: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: '.pptx, .docx, .xlsx oder .pdf' },
+      pages: { type: 'string', description: 'Seiten oder Folien, z. B. "3", "1-6" oder "4, 9"' },
+    },
+    required: ['path'],
+  },
+  isEnabled: ({ services }) => !!services.documents?.renderPdfSheet || !!services.documents?.checkDeck,
+  paths: (i) => [i.path],
+  title: (i) => basename(i.path),
+  async validate(i, ctx) {
+    const kind = extname(i.path);
+    if (kind !== 'pdf' && !KINDS.has(kind)) return 'DocumentView zeigt nur .pptx, .docx, .xlsx und .pdf. Bilder und andere Dateien zeigt Read.';
+    return (await ctx.fs.stat(normalizePath(i.path))) ? null : `${i.path} gibt es nicht.`;
+  },
+  async run(i, ctx): Promise<ToolResult> {
+    const p = normalizePath(i.path);
+    const bytes = await ctx.fs.readFile(p);
+    const pages = i.pages ? parsePageList(String(i.pages).replace(/\s*([-–])\s*/g, '$1'), 18) : undefined;
+    if (i.pages && !pages) return errorResult(`„${i.pages}“ ist kein Seitenbereich. Beispiele: "3", "1-6" oder "4, 9".`);
+    const look = await lookAt(ctx, p, bytes, { pages });
+    const problems = extname(p) === 'pptx' ? await deckProblems(ctx, bytes, pages) : [];
+    return {
+      content: [`${p}: ${look.text}`, ...(problems.length ? ['Auffällig:', ...problems] : [])].join('\n'),
+      images: look.images,
+      ...(look.images ? { display: { type: 'images' as const, images: look.images } } : {}),
+    };
+  },
+};

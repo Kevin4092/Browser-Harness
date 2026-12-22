@@ -25,7 +25,7 @@ export const PythonTool: Tool<PythonInput> = {
   readOnlyCapable: true,
   description: `Führt Python 3 im Browser aus (Pyodide). Der Arbeitsordner liegt unter /work (aktuelles Verzeichnis); dort gelesene und geschriebene Dateien sind die echten Dateien des Nutzers.
 - Verfügbar: pandas, numpy, matplotlib, openpyxl (Excel mit Formatierung), python-docx (Word), python-pptx (PowerPoint), XlsxWriter, Standardbibliothek. Kein Internet, keine Systemprogramme.
-- Ideal für: Auswertungen und Berechnungen, Tabellen zusammenführen, viele Dateien umbenennen/umwandeln, Word/Excel ändern ohne Formatverlust, Diagramme (plt.show() bzw. offene Figuren werden angezeigt).
+- Ideal für: Auswertungen und Berechnungen, Tabellen zusammenführen, viele Dateien umbenennen/umwandeln, Word/Excel ändern ohne Formatverlust, Diagramme (plt.show() bzw. offene Figuren werden angezeigt; als Datei gespeicherte Bilder siehst du erst mit Read).
 - Gib Ergebnisse mit print() aus. Jeder Aufruf startet frisch (keine Variablen aus früheren Aufrufen).
 - Gelöschte Dateien landen im Papierkorb; alle Änderungen lassen sich zurückspulen.
 - Lange Läufe (z. B. hunderte Dateien verarbeiten) mit run_in_background: true starten; Ausgabe dann mit JobOutput abholen, Abbruch mit JobStop.`,

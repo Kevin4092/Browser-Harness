@@ -50,7 +50,7 @@ describe('PowerPoint ändern', () => {
     const r = await docs.editOffice!(before, 'pptx', { replacements: [{ find: '2025', replace: '2026', all: true }] });
     expect(await text(r.bytes)).toBe((await text(before)).replaceAll('2025', '2026'));
     expect(r.changes.map((c) => c.where)).toEqual(expect.arrayContaining(['Folie 1', 'Folie 1 (Notizen)']));
-    const strip = (x: string) => x.replace(/<a:t>[^<]*<\/a:t>/g, '').replace(/<([\w:]+)([^<>]*)><\/\1>/g, '<$1$2/>').replace(/\s*\/>/g, '/>');
+    const strip = (x: string) => x.replace(/<a:t>[^<]*<\/a:t>/g, '').replace(/<([\w:]+)((?:\s[^<>]*)?)><\/\1>/g, '<$1$2/>').replace(/\s*\/>/g, '/>');
     expect(strip(await part(r.bytes, 'ppt/slides/slide1.xml'))).toBe(strip(await part(before, 'ppt/slides/slide1.xml')));
   });
 

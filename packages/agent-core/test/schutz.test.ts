@@ -1,3 +1,4 @@
+import { looseJson, validateAgainstSchema } from '../src/tool.js';
 import { MemoryFs, MountFs } from '@bh/fs';
 import { type PolicyRule, profileFor, ScriptedModel } from '@bh/model-client';
 import { createShellService } from '@bh/sandbox';
@@ -269,5 +270,31 @@ describe('Webadressen', () => {
     expect(fetched).toEqual(['https://treffer.example/a', 'https://weiter.example/b']);
     const ruled = await run({}, [calls[0]!], { services: { gateway }, rules: { user: { allow: ['WebFetch(domain:evil.example)'] } } });
     expect(ruled.asked).toHaveLength(0);
+  });
+});
+
+describe('Verschachtelte Eingaben, die als Text ankommen', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      slides: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, bullets: { type: 'array', items: { type: 'string' } }, items: { type: 'array', items: { type: 'object' } } } } },
+      design: { type: 'object' },
+      tags: { type: 'array', items: { type: 'string' } },
+      code: { type: 'string' },
+    },
+  };
+  const check = (input: Record<string, unknown>) => ({ error: validateAgainstSchema(schema, input), input });
+
+  it('packt sie aus, auch innen, und repariert kleine Fehler', () => {
+    expect(check({ slides: '[{"title":"A","items":"[{\\"title\\":\\"x\\"}]"}]', design: '{"name":"nacht"}', code: '[1]' })).toEqual({ error: null, input: { slides: [{ title: 'A', items: [{ title: 'x' }] }], design: { name: 'nacht' }, code: '[1]' } });
+    for (const s of ['[{"title":"Sag "Nein" immer",},]', '[{"title":"Sag \\"Nein\\" immer"}', '[{"title":"Sag \\"Nein\\" immer"]', '[{"title":"Sag \\"Nein\\" immer"}}]'])
+      expect(check({ slides: s }).input.slides, s).toEqual([{ title: 'Sag "Nein" immer' }]);
+    expect(looseJson('["a\nb"]')).toEqual(['a\nb']);
+    expect(looseJson('Hallo')).toBeUndefined();
+  });
+
+  it('sagt, was falsch ist, statt später abzustürzen', () => {
+    expect(check({ slides: 'drei Folien bitte' }).error).toContain('Übergib eine echte Liste');
+    expect(check({ tags: 'eins' })).toEqual({ error: null, input: { tags: ['eins'] } });
   });
 });

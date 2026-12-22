@@ -88,7 +88,7 @@ async function makeBook(): Promise<Uint8Array> {
   const bytes = await svc.create({ format: 'xlsx', sheets: [{ name: 'Umsatz', rows: [['Monat', 'Betrag'], ['Januar', 100], ['Februar', 200]] }, { name: 'Notizen', rows: [['x']] }] });
   const zip = await JSZip.loadAsync(bytes);
   let sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
-  sheet = sheet.replace(/<c r="B2"([^>]*)>/, '<c r="B2" s="1"$1>').replace(/<\/sheetData>/, '<row r="4"><c r="B4"><f>SUM(B2:B3)</f><v>300</v></c></row></sheetData>');
+  sheet = sheet.replace(/<c r="B2"(?: s="\d+")?([^>]*)>/, '<c r="B2" s="1"$1>').replace(/<\/sheetData>/, '<row r="4"><c r="B4"><f>SUM(B2:B3)</f><v>300</v></c></row></sheetData>');
   zip.file('xl/worksheets/sheet1.xml', sheet);
   zip.file('xl/calcChain.xml', '<?xml version="1.0"?><calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><c r="B4" i="1"/></calcChain>');
   return zip.generateAsync({ type: 'uint8array' });

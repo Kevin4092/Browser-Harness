@@ -2,7 +2,7 @@
  * Reiter „Browser“: Livebild auf einer Zeichenfläche, Maus und Tastatur gehen an den Browser auf dem
  * Server. Text kommt über ein verstecktes Eingabefeld, damit Umlaute, Tottasten und IME funktionieren.
  */
-import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowsInLineHorizontal, ArrowsOutLineHorizontal, Plus, Power, X } from '@phosphor-icons/react';
+import { ArrowClockwise, ArrowLeft, ArrowRight, Plus, Power, X } from '@phosphor-icons/react';
 import type { BrowserInput } from '@bh/model-client';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { app } from '../state/app';
@@ -20,7 +20,6 @@ export function BrowserView() {
   const browser = app.serverBrowser;
   const state = useApp((s) => s.browser);
   const running = useApp((s) => s.live.running);
-  const narrow = useApp((s) => s.sideNarrow);
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
@@ -210,10 +209,6 @@ export function BrowserView() {
             </button>
           )}
         </div>
-        <button type="button" className="quiet-btn only-wide" onClick={() => app.setSideNarrow(!narrow)}>
-          {narrow ? <ArrowsOutLineHorizontal size={15} aria-hidden /> : <ArrowsInLineHorizontal size={15} aria-hidden />}
-          {narrow ? 'Breiter' : 'Schmaler'}
-        </button>
       </div>
       <div className="browser-bar">
         <button type="button" className="icon-btn" aria-label="Zurück" disabled={!tab?.canGoBack} onClick={() => browser.send({ type: 'back' })}>

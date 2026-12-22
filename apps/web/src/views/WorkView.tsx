@@ -1,10 +1,11 @@
 import { EyeSlash, FolderOpen, SidebarSimple } from '@phosphor-icons/react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { textOf } from '../state/conversation';
 import { AssistantIcon } from '../ui/assistant-icons';
 import { MenuSelect } from '../ui/Menu';
 import { speak, useSpeechMode } from '../ui/speech';
-import { app, isLiveDocument } from '../state/app';
+import { app } from '../state/app';
+import { readWidth, writeWidth } from '../state/features/side-width';
 import { Composer } from '../ui/Composer';
 import { QuotaBanner } from '../ui/features/QuotaMeter';
 import { Conversation } from '../ui/Conversation';
@@ -19,14 +20,19 @@ export function WorkView() {
   const empty = useApp((s) => s.session.messages.length === 0 && !s.live.running && s.notices.length === 0);
   const pending = useApp((s) => s.pending);
   const sideOpen = useApp((s) => s.side.open);
-  const wide = useApp(
-    (s) => s.side.open && !s.sideNarrow && (s.side.tab === 'browser' || (s.side.tab === 'preview' && !!s.previewPath && (isLiveDocument(s.previewPath) || /\.pdf$/i.test(s.previewPath)))),
-  );
+  // Dokumente und der Browser bekommen von selbst mehr Platz, für alle Dateien gleich viel
+  const wide = useApp((s) => s.side.open && (s.side.tab === 'browser' || (s.side.tab === 'preview' && !!s.previewPath)));
+  const side = useSideWidth();
+  const big = useBigPreview();
   const temporary = useApp((s) => !!s.session.temporary);
   useVoiceModeReadAloud();
 
   return (
-    <div className={`work${sideOpen ? ' has-side' : ''}${wide ? ' is-wide' : ''}`}>
+    <div
+      className={`work${sideOpen ? ' has-side' : ''}${wide ? ' is-wide' : ''}${big.on ? ' is-big' : ''}`}
+      data-own={side.own === null ? undefined : ''}
+      style={side.own === null ? undefined : ({ '--side-own': `${side.own}px` } as CSSProperties)}
+    >
       <main className="chat" aria-label="Gespräch">
         {temporary && (
           <p className="temp-banner" role="status">
@@ -54,9 +60,42 @@ export function WorkView() {
           <StatusBar />
         </div>
       </main>
-      <SidePanel />
+      <SidePanel big={big.on} onBig={big.set} onWidth={side.set} />
     </div>
   );
+}
+
+/** Selbst gewählte Breite des Seitenbereichs */
+function useSideWidth() {
+  const userId = useApp((s) => s.user?.id ?? '');
+  const [own, setOwn] = useState(() => readWidth(userId));
+  const set = (width: number | null) => {
+    setOwn(width);
+    writeWidth(userId, width);
+  };
+  return { own, set };
+}
+
+/** „Groß ansehen“: endet von selbst, sobald es nichts anzusehen gibt oder ich im Gespräch eine Rückfrage habe */
+function useBigPreview() {
+  const possible = useApp((s) => s.side.open && s.side.tab === 'preview' && !!s.previewPath && !s.pending.length);
+  const sessionId = useApp((s) => s.session.id);
+  const [wanted, set] = useState(false);
+  const on = wanted && possible;
+  useEffect(() => set(false), [possible, sessionId]);
+  useEffect(() => {
+    if (!on) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open], [role="menu"], [role="listbox"]:not(.completion)')) return;
+      // Vor der App drankommen: Escape soll hier nur verkleinern, nicht den laufenden Auftrag abbrechen
+      e.preventDefault();
+      set(false);
+      document.querySelector<HTMLElement>('[data-big-toggle]')?.focus();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [on]);
+  return { on, set };
 }
 
 function AssistantPicker() {

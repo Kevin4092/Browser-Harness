@@ -234,7 +234,7 @@ describe('PPTX', () => {
       ],
     });
     const zip = await JSZip.loadAsync(bytes);
-    for (const p of ['[Content_Types].xml', '_rels/.rels', 'ppt/presentation.xml', 'ppt/slideMasters/slideMaster1.xml', 'ppt/slideLayouts/slideLayout1.xml', 'ppt/theme/theme1.xml', 'ppt/slides/slide3.xml', 'ppt/notesSlides/notesSlide2.xml']) {
+    for (const p of ['[Content_Types].xml', '_rels/.rels', 'ppt/presentation.xml', 'ppt/slideMasters/slideMaster1.xml', 'ppt/slideLayouts/slideLayout1.xml', 'ppt/theme/theme1.xml', 'ppt/slides/slide3.xml', 'ppt/notesSlides/notesSlide1.xml']) {
       expect(zip.file(p), p).toBeTruthy();
     }
     const r = await svc.extract(bytes, 'p.pptx');

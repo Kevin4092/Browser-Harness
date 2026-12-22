@@ -163,6 +163,18 @@ export interface McpToolInfo {
   inputSchema: Record<string, unknown>;
 }
 
+/** Zentral hochgeladene Word-/PowerPoint-Vorlage */
+export interface OfficeTemplate {
+  id: string;
+  name: string;
+  kind: 'docx' | 'pptx';
+  description?: string;
+  /** wird ohne weitere Angabe verwendet */
+  standard: boolean;
+  size: number;
+  updated: number;
+}
+
 export interface GatewayConfig {
   user: GatewayUser;
   models: { id: string; label: string; profile: ModelProfile }[];
@@ -197,6 +209,8 @@ export interface GatewayConfig {
   announcements?: Announcement[];
   /** Firmen-/Abteilungsassistenten (vollständig, da klein) */
   assistants?: AssistantDef[];
+  /** Zentrale Office-Vorlagen (ohne Bytes; diese über officeTemplate(id)) */
+  templates?: OfficeTemplate[];
   /** Eigene Befehle, Agenten, Ausgabestile der Firma/Abteilung (Inhalte per /api/commands/:name usw.) */
   commands?: { name: string; description: string; argumentHint?: string }[];
   agents?: { name: string; description: string }[];
@@ -600,6 +614,45 @@ export class GatewayClient {
 
   setAnnouncements(announcements: Announcement[]): Promise<{ ok: true }> {
     return this.request('PUT', '/api/admin/announcements', { announcements });
+  }
+
+  // ───────────── Office-Vorlagen ─────────────
+
+  officeTemplates(signal?: AbortSignal): Promise<{ templates: OfficeTemplate[] }> {
+    return this.request('GET', '/api/templates', undefined, signal);
+  }
+
+  /** Die Datei, wie sie hochgeladen wurde (auch .dotx/.potx) */
+  async officeTemplate(id: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const f = this.opts.fetchImpl ?? fetch;
+    const res = await f(`${this.baseUrl}/api/templates/${encodeURIComponent(id)}/file`, { headers: this.authHeaders(), credentials: 'include', signal });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as any;
+      throw this.failure(data?.error?.message ?? res.statusText, res.status, data);
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /** Verwaltung: name = Dateiname mit Endung; gleicher Name und gleiche Art ersetzen die Datei */
+  async uploadOfficeTemplate(name: string, bytes: Uint8Array): Promise<OfficeTemplate> {
+    const f = this.opts.fetchImpl ?? fetch;
+    const res = await f(`${this.baseUrl}/api/admin/templates?name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', ...this.authHeaders() },
+      body: bytes as BodyInit,
+      credentials: 'include',
+    });
+    const data = (await res.json().catch(() => null)) as any;
+    if (!res.ok) throw this.failure(data?.error?.message ?? res.statusText, res.status, data);
+    return data as OfficeTemplate;
+  }
+
+  updateOfficeTemplate(id: string, patch: { name?: string; description?: string; standard?: boolean }): Promise<OfficeTemplate> {
+    return this.request('PATCH', `/api/admin/templates/${encodeURIComponent(id)}`, patch);
+  }
+
+  deleteOfficeTemplate(id: string): Promise<{ ok: true }> {
+    return this.request('DELETE', `/api/admin/templates/${encodeURIComponent(id)}`);
   }
 
   // ───────────── Bilder und Sprache ─────────────

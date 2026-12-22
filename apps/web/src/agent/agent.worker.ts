@@ -62,7 +62,8 @@ peer.handle({
         approveResearch: (req, signal) => peer.call('approveResearch', req, { signal }),
         trustWorkspace: (req, signal) => peer.call('trustWorkspace', req, { signal }),
       },
-      office: { flush: (close) => peer.call('officeFlush', { close }), run: (a) => peer.call('officeRun', a) },
+      drawSvg: (svg, { signal, ...opts }) => peer.call('drawSvg', { svg, ...opts }, { signal }),
+      office: { flush: (close) => peer.call('officeFlush', { close }), run: (a) => peer.call('officeRun', a), showSlide: (a) => peer.call('officeShowSlide', a) },
       emit: (e) => peer.emit(e),
     });
     return runtime.init(args);
@@ -138,6 +139,6 @@ peer.handle({
   importSession: (a) => rt().importSession(a.json),
   officeOpen: (a) => rt().office!.open(a.path, a.dark),
   officeSave: (a) => rt().office!.save(a.path, a),
-  officeClose: (a) => rt().office!.close(a.path),
+  officeClose: (a) => rt().office!.close(a.path, a.id),
   officeCheck: () => rt().office!.check(),
 });

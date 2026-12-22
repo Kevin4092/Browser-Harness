@@ -41,7 +41,9 @@ function cellText(cell: XLSX.CellObject | undefined): string {
   if (cell?.t === 'z') return cell.f ? `(=${cell.f.replace(/\|/g, '\\|')}, noch nicht berechnet)` : '';
   if (!cell || cell.v === undefined || cell.v === null) return '';
   let s: string;
-  if (cell.w !== undefined) s = cell.w;
+  // Englische Tausendertrennung („1,234.50 €“) liest sich im Deutschen falsch: dann die reine Zahl mit Einheit
+  if (typeof cell.v === 'number' && /^-?\d{1,3}(,\d{3})+(\.\d+)?(\s?€)?$/.test(cell.w ?? '')) s = cell.w!.endsWith('€') ? `${cell.v} €` : String(cell.v);
+  else if (cell.w !== undefined) s = cell.w;
   else if (cell.v instanceof Date) s = cell.v.toISOString().slice(0, 10);
   else s = String(cell.v);
   s = s.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');

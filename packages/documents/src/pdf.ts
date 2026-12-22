@@ -292,3 +292,60 @@ export async function renderPdfPages(
   }
   return result;
 }
+
+/** Je Bild höchstens so breit: genug zum Lesen, ohne viele Bild-Token zu kosten */
+const SHEET_WIDTH = 1280;
+
+/** Seiten als nummerierte Übersicht zum Ansehen: zwei nebeneinander, eine einzelne in voller Breite */
+export async function renderPdfSheet(bytes: Uint8Array, opts: { pages?: number[]; max?: number } = {}): Promise<{ images: string[]; shown: number[]; pageCount: number }> {
+  if (typeof OffscreenCanvas === 'undefined') throw new Error('Seiten ansehen geht nur im Browser.');
+  const doc = await openPdf(bytes, { CanvasFactory: OffscreenCanvasFactory, isOffscreenCanvasSupported: true });
+  try {
+    const wanted = [...new Set(opts.pages?.length ? opts.pages : Array.from({ length: doc.numPages }, (_, i) => i + 1))].filter((n) => n >= 1 && n <= doc.numPages);
+    const images: string[] = [];
+    const shown: number[] = [];
+    for (let i = 0; i < wanted.length && images.length < (opts.max ?? 3); ) {
+      const first = (await doc.getPage(wanted[i]!)).getViewport({ scale: 1 });
+      const wide = first.width > first.height;
+      const batch = wanted.slice(i, i + (wide ? 6 : 2));
+      i += batch.length;
+      const cols = batch.length === 1 ? 1 : 2;
+      const gap = 8;
+      const cell = cols === 1 ? (wide ? SHEET_WIDTH : 900) : (SHEET_WIDTH - gap) / 2;
+      const cellH = Math.ceil((cell * first.height) / first.width);
+      const rows = Math.ceil(batch.length / cols);
+      const sheet = new OffscreenCanvas(Math.ceil(cols * cell + (cols - 1) * gap), rows * cellH + (rows - 1) * gap);
+      const ctx = sheet.getContext('2d', { alpha: false })!;
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, sheet.width, sheet.height);
+      for (const [k, n] of batch.entries()) {
+        const page = await doc.getPage(n);
+        const size = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: Math.min(cell / size.width, cellH / size.height) });
+        const canvas = new OffscreenCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+        const c = canvas.getContext('2d', { alpha: false })!;
+        c.fillStyle = '#ffffff';
+        c.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: c, canvas, viewport }).promise;
+        const [x, y] = [(k % cols) * (cell + gap), Math.floor(k / cols) * (cellH + gap)];
+        ctx.drawImage(canvas, x, y);
+        // Nummer in die Ecke, damit das Modell die Seiten auseinanderhält
+        if (wanted.length > 1) {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(x, y, 34, 24);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 16px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(String(n), x + 17, y + 18);
+        }
+        shown.push(n);
+        page.cleanup?.();
+      }
+      const blob = await sheet.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+      images.push(`data:image/jpeg;base64,${toDataUrlBase64(new Uint8Array(await blob.arrayBuffer()))}`);
+    }
+    return { images, shown, pageCount: doc.numPages };
+  } finally {
+    void doc.destroy?.();
+  }
+}

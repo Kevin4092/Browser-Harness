@@ -80,7 +80,7 @@ troubleshooting.
 | Part | Folder | Contents |
 |---|---|---|
 | Web app | `apps/web` | Main interface (PWA): chat, file tree, previews, knowledge, assistants, scheduled tasks, administration |
-| Gateway | `apps/gateway` | Sign-in, model proxy with queue and quotas, web search and fetch, OCR, embeddings, MCP proxy, knowledge collections, browser sessions |
+| Gateway | `apps/gateway` | Sign-in, model proxy with queue and quotas, web search and fetch, OCR, embeddings, MCP proxy, knowledge collections, central Word and PowerPoint templates, browser sessions |
 | Deep research | `packages/tools/src/research` | `/recherche <question>`: you approve a plan, then a fixed flow searches the web, files, knowledge and open browser tabs. Every quote is checked against its source |
 | Browser next to the chat | `deploy/browser`, `apps/gateway` | Optional: a Chromium on your server that people see live and operate themselves. The agent reads and fills in pages of allowed sites and asks before anything is submitted |
 | Office add-in | `apps/office-addin` | Task pane for Word, Excel, PowerPoint and Outlook. It drafts e-mails but never sends them |

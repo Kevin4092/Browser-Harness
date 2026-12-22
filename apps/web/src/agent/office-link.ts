@@ -9,7 +9,8 @@ import type { OfficeSaveResult, OfficeSession } from './protocol';
 
 export interface OfficeHost {
   flush(close?: boolean): Promise<void>;
-  run(arg: { path: string; code: string; open: boolean }): Promise<{ result: unknown } | null>;
+  run(arg: { path: string; code: string; open: boolean }): Promise<{ result: unknown; changed: boolean } | null>;
+  showSlide(arg: { path: string; slide: number }): Promise<void>;
 }
 
 interface Doc {
@@ -21,6 +22,9 @@ interface Doc {
   /** Zugriffe auf dieselbe Datei nacheinander */
   queue: Promise<unknown>;
 }
+
+const SAVE_TRIES = 8;
+const SAVE_AGAIN_MS = 400;
 
 const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -43,10 +47,10 @@ export class OfficeLink implements LiveOfficeService {
     return { ...s, selection: wrapScript(selectionScript(kind), kind, { readOnly: true }) };
   }
 
-  async close(path: string): Promise<void> {
-    const doc = this.docs.get(path);
-    this.docs.delete(path);
-    if (doc) await this.o.gateway.officeClose(doc.id).catch(() => undefined);
+  /** @param id Sitzung; ist die Datei inzwischen neu geöffnet, bleibt die neue bestehen */
+  async close(path: string, id = this.docs.get(path)?.id): Promise<void> {
+    if (this.docs.get(path)?.id === id) this.docs.delete(path);
+    if (id) await this.o.gateway.officeClose(id).catch(() => undefined);
   }
 
   /** @param byAgent Änderung des Agenten: gehört zum laufenden Zug und lässt sich zurückspulen */
@@ -83,12 +87,21 @@ export class OfficeLink implements LiveOfficeService {
     }
   }
 
-  async run(path: string, code: string, opts: { open: boolean }): Promise<{ result: unknown; bytes?: Uint8Array } | null> {
+  async run(path: string, code: string, opts: { open: boolean }): Promise<{ result: unknown; bytes?: Uint8Array; unsaved?: boolean } | null> {
     const r = await this.o.host.run({ path, code, open: opts.open });
     if (!r) return null;
-    const saved = await this.save(path, { byAgent: true });
+    let saved = await this.save(path, { byAgent: true });
+    // Der Editor hat die Änderung, sein Server vielleicht noch nicht
+    for (let i = 0; r.changed && saved.result === 'unchanged' && i < SAVE_TRIES; i++) {
+      await new Promise((ok) => setTimeout(ok, SAVE_AGAIN_MS));
+      saved = await this.save(path, { byAgent: true });
+    }
     if (saved.result === 'conflict') throw new Error(`${path} wurde inzwischen von einem anderen Programm geändert. Bitte neu lesen.`);
-    return { result: r.result, bytes: saved.result === 'saved' ? this.docs.get(path)?.base : undefined };
+    return { result: r.result, bytes: saved.result === 'saved' ? this.docs.get(path)?.base : undefined, unsaved: (r.changed && saved.result === 'unchanged') || undefined };
+  }
+
+  showSlide(path: string, slide: number): void {
+    if (this.docs.has(path)) void this.o.host.showSlide({ path, slide }).catch(() => undefined);
   }
 
   /** Meldet offene Dateien, deren Inhalt nicht mehr dem des Editors entspricht */

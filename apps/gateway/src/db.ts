@@ -76,6 +76,12 @@ export function openDb(dataDir: string): Db {
       question TEXT NOT NULL, answer TEXT NOT NULL, tools TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'neu'
     );
     CREATE INDEX IF NOT EXISTS feedback_cases_day ON feedback_cases(day);
+    -- Zentrale Word-/PowerPoint-Vorlagen (templates.ts); ext = Endung der hochgeladenen Datei
+    CREATE TABLE IF NOT EXISTS office_templates (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, ext TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+      standard INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL, data BLOB NOT NULL, updated INTEGER NOT NULL,
+      UNIQUE (kind, name)
+    );
   `);
   return db;
 }

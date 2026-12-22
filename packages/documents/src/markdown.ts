@@ -14,6 +14,7 @@ export type Block =
   | { type: 'table'; header: Run[][]; rows: Run[][][] }
   | { type: 'code'; lines: string[] }
   | { type: 'hr' }
+  | { type: 'image'; alt: string; src: string }
   | { type: 'quote'; runs: Run[] };
 
 /** Inline-Formatierung: ***fett kursiv***, **fett**, *kursiv*, _kursiv_, `code`, [Text](url). */
@@ -116,7 +117,11 @@ function splitRow(line: string): string[] {
 
 const isSeparator = (l: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(l) && l.includes('-');
 
-export function parseMarkdown(md: string): Block[] {
+/** Zeile, die nur aus Bildern besteht: ![Text](pfad) */
+const IMAGE = /!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
+
+/** images: Zeilen mit Bildern werden zu eigenen Blöcken; sonst bleiben sie Text */
+export function parseMarkdown(md: string, opts: { images?: boolean } = {}): Block[] {
   const lines = md.replace(/\r\n?/g, '\n').split('\n');
   const blocks: Block[] = [];
   let i = 0;
@@ -142,6 +147,12 @@ export function parseMarkdown(md: string): Block[] {
     }
     if (!line.trim()) {
       flushPara();
+      i++;
+      continue;
+    }
+    if (opts.images && line.trim().startsWith('![') && !line.replace(IMAGE, '').trim()) {
+      flushPara();
+      for (const m of line.matchAll(IMAGE)) blocks.push({ type: 'image', alt: m[1]!, src: m[2]!.replace(/^<|>$/g, '') });
       i++;
       continue;
     }

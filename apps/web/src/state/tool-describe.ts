@@ -62,6 +62,12 @@ export function describeTool(entry: ToolEntry): ToolDescription {
     }
     case 'CreateDocument':
       return { icon: 'document', verb: 'Erstellt', object: base(i.path) };
+    case 'SlidesEdit': {
+      const n = [i.replace, i.insert, i.delete].reduce((sum: number, l) => sum + (Array.isArray(l) ? l.length : 0), 0);
+      return { icon: 'document', verb: i.design || i.template ? 'Gestaltet um:' : 'Baut um:', object: base(i.path), suffix: n ? `· ${plural(n, 'Folie', 'Folien')}` : undefined };
+    }
+    case 'DocumentView':
+      return { icon: 'read', verb: 'Sieht sich an:', object: base(i.path), suffix: i.pages ? `· Seite ${str(i.pages)}` : undefined };
     case 'OfficeScript':
       return { icon: 'document', verb: 'Arbeitet in', object: base(i.path), suffix: i.description ? `· ${str(i.description)}` : undefined };
     case 'OfficeEdit':
@@ -104,6 +110,8 @@ export function describeTool(entry: ToolEntry): ToolDescription {
       return { icon: 'shell', verb: i.run_in_background ? 'Befehl im Hintergrund:' : 'Befehl:', object: str(i.description) || str(i.command).slice(0, 60) || '…' };
     case 'GenerateImage':
       return { icon: 'image', verb: 'Erzeugt das Bild', object: base(i.path ?? 'bild.png'), suffix: i.prompt ? `„${str(i.prompt).slice(0, 50)}“` : undefined };
+    case 'DrawImage':
+      return { icon: 'image', verb: 'Zeichnet die Grafik', object: base(i.path) };
     case 'ToolSearch':
       return { icon: 'toolsearch', verb: 'Lädt Werkzeuge für', object: str(i.query) || '…' };
     case 'JobOutput':

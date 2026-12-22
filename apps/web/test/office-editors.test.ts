@@ -47,6 +47,8 @@ interface Frame {
   iframe: El;
   commands: Command[];
   destroyed: boolean;
+  /** Einträge im Verlauf */
+  mark: number;
   /** Antwort des Plugins je Skript; HOLD = keine */
   answer(code: string): unknown;
   send(data: Record<string, unknown>, over?: { origin?: string; parent?: object }): void;
@@ -55,6 +57,8 @@ interface Frame {
 
 const isLockdown = (code: string) => code.includes('RTCPeerConnection');
 const isTheme = (code: string) => code.includes('currentThemeId');
+const isMark = (code: string) => code.includes('AscCommon.History');
+const isView = (code: string) => code.includes('m_dScrollY');
 const isRepaint = (code: string) => code.includes('OnRePaintAttack');
 const defaultAnswer = (code: string): unknown => (isLockdown(code) ? 'undefined' : isTheme(code) ? false : 'ok');
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
@@ -113,7 +117,8 @@ function setup() {
         postMessage: (m: Command, origin: string) => {
           expect(origin).toBe(ORIGIN);
           frame.commands.push(m);
-          const result = frame.answer(m.code);
+          const answer = frame.answer(m.code);
+          const result = isMark(m.code) && answer === 'ok' ? String(frame.mark) : answer;
           if (result !== HOLD) queueMicrotask(() => frame.send({ id: m.id, result }));
         },
       };
@@ -122,10 +127,11 @@ function setup() {
         iframe,
         commands: [],
         destroyed: false,
+        mark: 0,
         answer: defaultAnswer,
         send: (data, over = {}) =>
           onMessage({ data: { bhOffice: true, ...data }, origin: over.origin ?? ORIGIN, source: over.parent ? { parent: over.parent, postMessage: plugin.postMessage } : plugin }),
-        busy: (b) => config.events.onDocumentStateChange({ data: b }),
+        busy: (b) => (b && frame.mark++, config.events.onDocumentStateChange({ data: b })),
       });
       frames.set(frame.path, frame);
       created.push(frame.path);
@@ -238,7 +244,7 @@ describe('Office-Editoren: Öffnen', () => {
 
     f.send({ ready: true });
     await tick();
-    f.answer = () => HOLD;
+    f.answer = (code) => (isMark(code) ? '0/1' : HOLD);
     let result: unknown;
     void m.editors.run('a.docx', 'skript', false).then((r) => (result = r));
     await tick();
@@ -249,7 +255,8 @@ describe('Office-Editoren: Öffnen', () => {
     expect(result).toBeUndefined();
     f.send({ id, result: 'echt' });
     await tick(200);
-    expect(result).toEqual({ result: 'echt' });
+    await tick(200);
+    expect(result).toEqual({ result: 'echt', changed: false });
   });
 });
 
@@ -319,8 +326,10 @@ describe('Office-Editoren: Sichern', () => {
     expect(m.status('b.docx')).toBe('conflict');
     m.editors.fileChanged('a.docx');
     await tick();
-    expect(a.destroyed).toBe(true);
     expect(m.frames.get('a.docx')).not.toBe(a);
+    m.frames.get('a.docx')!.send({ ready: true });
+    await tick(1000);
+    expect(a.destroyed).toBe(true);
     await tick(5000);
     expect(m.saves()).toEqual([]);
   });
@@ -361,6 +370,7 @@ describe('Office-Editoren: Skripte', () => {
     const f = await m.openReady('a.docx');
     m.type(f);
     f.answer = (code) => {
+      if (isMark(code)) return '0/1';
       expect(m.saves()).toEqual([['a.docx', user]]);
       f.busy(true);
       f.busy(false);
@@ -368,7 +378,7 @@ describe('Office-Editoren: Skripte', () => {
     };
     const run = m.editors.run('a.docx', 'skript', false);
     await tick(500);
-    expect(await run).toEqual({ result: 'Ergebnis von skript' });
+    expect(await run).toEqual({ result: 'Ergebnis von skript', changed: false });
     await tick(5000);
     expect(m.saves()).toHaveLength(1);
 
@@ -385,7 +395,7 @@ describe('Office-Editoren: Skripte', () => {
     expect(m.created).toEqual([]);
 
     const f = await m.openReady('a.docx');
-    f.answer = () => HOLD;
+    f.answer = (code) => (isMark(code) ? '0/1' : HOLD);
     const one = m.editors.run('a.docx', 'eins', true);
     const two = m.editors.run('a.docx', 'zwei', true);
     await tick();
@@ -393,7 +403,7 @@ describe('Office-Editoren: Skripte', () => {
     f.send({ id: b!.id, result: b!.code });
     f.send({ id: a!.id, result: a!.code });
     await tick(500);
-    expect(await Promise.all([one, two])).toEqual([{ result: 'eins' }, { result: 'zwei' }]);
+    expect(await Promise.all([one, two])).toEqual([{ result: 'eins', changed: false }, { result: 'zwei', changed: false }]);
   });
 
   // FEHLER in office-editors.ts (run): nach save() wird der Status nicht erneut geprüft; unsaved = false verwirft die
@@ -422,6 +432,111 @@ describe('Office-Editoren: Skripte', () => {
     m.editors.reload('a.docx');
     await tick(2000);
     expect(done).toBe(true);
+  });
+});
+
+describe('Office-Editoren: neuer Stand ohne Neuaufbau', () => {
+  const shown = async () => {
+    const m = setup();
+    m.editors.show('a.pptx', new El('div') as unknown as HTMLElement);
+    return { ...m, old: await m.openReady('a.pptx') };
+  };
+  const layers = () => body.children.map((l) => ['is-shown', 'is-under'].filter((c) => l.classList.contains(c)).join(' '));
+
+  it('lässt den alten Stand stehen, bis der neue fertig ist, und stellt die Stelle wieder her', async () => {
+    const m = await shown();
+    m.old.answer = (code) => (isView(code) ? '{"page":4,"y":0}' : defaultAnswer(code));
+    m.editors.fileChanged('a.pptx');
+    await tick();
+    expect(m.old.destroyed).toBe(false);
+    expect(layers()).toEqual(['is-shown', 'is-shown is-under']);
+    expect(m.states()['a.pptx']).toMatchObject({ status: 'ready', refreshing: true });
+    // Eingaben in den alten Stand gingen verloren
+    expect((body.children[0] as unknown as HTMLElement).inert).toBe(true);
+    m.old.busy(true);
+    m.old.busy(false);
+
+    const next = m.frames.get('a.pptx')!;
+    next.send({ ready: true });
+    await tick(1000);
+    expect(m.old.destroyed).toBe(true);
+    expect(layers()).toEqual(['is-shown']);
+    expect(m.states()['a.pptx']!.refreshing).toBeUndefined();
+    expect(next.commands.some((c) => isView(c.code) && c.code.includes('"page":4'))).toBe(true);
+    await tick(5000);
+    expect(m.saves()).toEqual([]);
+  });
+
+  it('mehrere Änderungen kurz nacheinander: sichtbar bleibt der letzte fertige Stand, halb Geladenes wird verworfen', async () => {
+    const m = await shown();
+    m.editors.fileChanged('a.pptx');
+    await tick();
+    const half = m.frames.get('a.pptx')!;
+    m.editors.fileChanged('a.pptx');
+    m.editors.showSlide('a.pptx', 3);
+    await tick();
+    expect([m.old.destroyed, half.destroyed]).toEqual([false, true]);
+    const run = m.editors.run('a.pptx', 'skript', true);
+    m.editors.fileChanged('a.pptx');
+    await tick();
+    const last = m.frames.get('a.pptx')!;
+    last.send({ ready: true });
+    await tick(1000);
+    expect((await run)?.result).toBe('ok');
+    expect([m.created.length, m.old.destroyed, last.destroyed, body.children.length]).toEqual([4, true, false, 1]);
+    expect(last.commands.some((c) => c.code.includes('"page":2'))).toBe(true);
+  });
+
+  it('nicht sichtbare Dokumente lädt es erst beim nächsten Gebrauch', async () => {
+    const m = await shown();
+    const b = await m.openReady('b.docx');
+    m.editors.fileChanged('b.docx');
+    await tick();
+    expect(b.destroyed).toBe(true);
+    expect(m.created).toEqual(['a.pptx', 'b.docx']);
+  });
+});
+
+describe('Office-Editoren: Übertragung', () => {
+  it('Blättern ist keine Änderung: kein Warten, kein Sichern, kein Konflikt', async () => {
+    const m = setup();
+    m.editors.show('a.pptx', new El('div') as unknown as HTMLElement);
+    const f = await m.openReady('a.pptx');
+    focus = f.iframe;
+    const flip = () => {
+      f.mark--;
+      f.busy(true);
+    };
+    flip();
+    let done: unknown;
+    void m.editors.run('a.pptx', 'lesen', false).then((r) => (done = r));
+    await tick(300);
+    expect(done).toEqual({ result: 'ok', changed: false });
+    flip();
+    await tick(5000);
+    m.editors.fileChanged('a.pptx');
+    expect(m.states()['a.pptx']!.refreshing).toBe(true);
+    expect(m.saves()).toEqual([]);
+  });
+
+
+  it('wartet nach einem ändernden Skript, bis der Editor übertragen hat, sonst nicht', async () => {
+    const m = setup();
+    const f = await m.openReady('a.docx');
+    let mark = 0;
+    f.answer = (code) => (isMark(code) ? String(mark) : code === 'ändern' ? (mark++, 'ok') : 'ok');
+    let done: unknown;
+    void m.editors.run('a.docx', 'ändern', false).then((r) => (done = r));
+    await tick(900);
+    f.busy(true);
+    await tick(500);
+    expect(done).toBeUndefined();
+    f.busy(false);
+    await tick(300);
+    expect(done).toEqual({ result: 'ok', changed: true });
+    void m.editors.run('a.docx', 'lesen', false).then((r) => (done = r));
+    await tick(200);
+    expect(done).toEqual({ result: 'ok', changed: false });
   });
 });
 

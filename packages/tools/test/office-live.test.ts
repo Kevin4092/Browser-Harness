@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Agent, autoHost, MemoryTextCache, type LiveOfficeService, type Tool } from '@bh/agent-core';
 import { createDocumentService } from '@bh/documents';
 import { MemoryFs } from '@bh/fs';
@@ -78,6 +78,49 @@ describe('wrapScript', () => {
     const api = { ...localeApi(), GetActiveSheet: () => ({ GetName: () => "Anna's", AddChart: (r: string) => (ranges.push(r), {}) }) };
     evaluate(wrapScript('bh.chart("A1:B5")', 'xlsx', { helpers: true }), api);
     expect(ranges).toEqual(["'Anna''s'!$A$1:$B$5"]);
+  });
+});
+
+describe('Farben im Skript', () => {
+  /** Verhält sich wie der Editor: SetColor will drei Zahlen, SetFill ein Füllobjekt; anderes wird still falsch */
+  const setup = () => {
+    const seen: unknown[] = [];
+    class Paragraph {
+      GetClassType = () => 'paragraph';
+      SetColor(...a: unknown[]) { seen.push(['Farbe', ...a]); }
+      SetFontSize(n: number) { seen.push(['Größe', n]); }
+    }
+    class Shape {
+      GetClassType = () => 'shape';
+      SetFill(f: any) { return f?.GetClassType?.() === 'fill' && (seen.push(['Füllung', f.color.v]), true); }
+    }
+    vi.stubGlobal('AscBuilder', { ApiParagraph: Paragraph, ApiShape: Shape });
+    const Api: any = {
+      p: new Paragraph(), s: new Shape(),
+      CreateRGBColor: (...v: number[]) => ({ GetClassType: () => 'rgbColor', v }),
+      CreateSolidFill: (color: unknown) => ({ GetClassType: () => 'fill', color }),
+    };
+    return { seen, go: (code: string) => readScriptResult(evaluate(wrapScript(code, 'docx', { helpers: true }), Api)) };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('nimmt "#RRGGBB", Zahl, Farbobjekt und drei Zahlen und meint immer dieselbe Farbe', () => {
+    const { seen, go } = setup();
+    expect(go('[["#C80304"], [0xC80304], [Api.CreateRGBColor(200,3,4)], [200,3,4], [Api.CreateColorFromRGB(200,3,4)]].forEach(function (a) { Api.p.SetColor.apply(Api.p, a) })').error).toBeUndefined();
+    expect(seen).toEqual(Array.from({ length: 5 }, () => ['Farbe', 200, 3, 4]));
+    seen.length = 0;
+    // Das zweite Skript im selben Dokument darf die Umrechnung nicht noch einmal darüberlegen
+    expect(go('["#C80304", 0xC80304, Api.CreateRGBColor(200,3,4), Api.CreateSolidFill("#C80304")].forEach(function (c) { Api.s.SetFill(c) })').error).toBeUndefined();
+    expect(seen).toEqual(Array.from({ length: 4 }, () => ['Füllung', [200, 3, 4]]));
+  });
+
+  it('meldet, was der Editor stillschweigend verwirft', () => {
+    const { go, seen } = setup();
+    expect(go('Api.p.SetColor("rot")').error).toContain('#RRGGBB');
+    expect(go('Api.s.SetFill({})').error).toContain('hat nicht geklappt');
+    expect(go('bh.format(Api.p, { pt: 14, color: "#000001" }); return bh.methods(Api.p)')).toEqual({ value: 'GetClassType' });
+    expect(seen.slice(-2)).toEqual([['Größe', 28], ['Farbe', 0, 0, 1]]);
+    expect(go('bh._img("x.png")').error).toContain('Feld images');
   });
 });
 
@@ -246,7 +289,7 @@ describe('OfficeScript', () => {
     expect(out).toContain('Rückgabe: {"n":2}');
     expect(out).toContain('- Stand alt');
     expect(out).toContain('+ Stand neu');
-    expect(l.calls[0]!.code).toContain('var bh=');
+    expect(l.calls[0]!.code).toContain('bh={');
   });
 
   it('meldet Fehler, unveränderte Dokumente und einen nicht nutzbaren Editor', async () => {
@@ -256,6 +299,14 @@ describe('OfficeScript', () => {
     expect(failed).toContain('Fehler im Skript: kaputt');
     expect(failed).toContain('steht schon im Dokument');
     expect(await out(null)).toContain('konnte a.docx nicht öffnen');
+  });
+
+  it('behauptet nichts, wenn der Editor keine neue Fassung liefert, und hilft bei erfundenen Methoden', async () => {
+    const out = async (answer: { result: unknown; bytes?: Uint8Array; unsaved?: boolean }) => agentRun(await folder(), script(), live(async () => answer).service);
+    const late = await out({ result: '{"ok":null}', unsaved: true });
+    expect(late).toContain('noch nicht in der Datei');
+    expect(late).not.toContain('nichts geändert');
+    expect(await out({ result: '{"error":"s.SetTitle is not a function"}' })).toContain('bh.methods');
   });
 
   it('ist nur mit Editor und nicht in Teilaufgaben verfügbar', () => {

@@ -1,0 +1,197 @@
+/** Folien: Beschreibung für das Modell, Bilder und Vorlagen laden, bestehende Präsentationen umbauen. */
+import { type DeckChanges, type DesignChoice, errorResult, type SlideSpec, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
+import { basename, extname, normalizePath } from '@bh/fs';
+import { deckProblems, lookAt, rangeText } from './office-look.js';
+
+export const DESIGNS = ['nacht', 'klar', 'wald', 'koralle', 'graphit', 'sachlich'];
+const LAYOUTS = ['title', 'section', 'bullets', 'cards', 'steps', 'stats', 'compare', 'chart', 'table', 'quote', 'image', 'closing'];
+
+const text = (description?: string) => ({ type: 'string', ...(description ? { description } : {}) });
+const texts = (description?: string) => ({ type: 'array', items: { type: 'string' }, ...(description ? { description } : {}) });
+
+export const CHART_SCHEMA = {
+  type: 'object',
+  properties: {
+    type: { type: 'string', enum: ['column', 'bar', 'line', 'area', 'pie', 'doughnut'] },
+    categories: texts(),
+    series: { type: 'array', items: { type: 'object', properties: { name: text(), values: { type: 'array', items: { type: 'number' } } }, required: ['name', 'values'] } },
+    unit: text('z. B. "%" oder "Mio. €"'),
+    highlight: text('hervorgehobene Kategorie'),
+    stacked: { type: 'boolean' },
+  },
+  required: ['type', 'categories', 'series'],
+};
+
+export const DESIGN_SCHEMA = {
+  type: 'object',
+  description: 'Eingebaute Gestaltung, wenn es keine Vorlage gibt. nacht = dunkel modern, klar = hell blau, wald = grün, koralle = warm, graphit = dunkelgrau, sachlich = nüchtern',
+  properties: { name: { type: 'string', enum: DESIGNS }, accent: text('Hausfarbe, z. B. "#E30613"'), font: text('Standard: Montserrat') },
+};
+
+export const SLIDE_PROPERTIES = {
+  layout: { type: 'string', enum: LAYOUTS, description: 'ergibt sich sonst aus dem Inhalt' },
+  title: text('kurze Aussage, höchstens etwa 50 Zeichen'),
+  subtitle: text(),
+  text: text('einleitender Satz, oder Text neben Diagramm/Tabelle/Bild'),
+  bullets: texts('höchstens 6 kurze Punkte; **fett** geht'),
+  items: { type: 'array', description: 'für cards, steps, stats', items: { type: 'object', properties: { title: text(), text: text(), icon: text(), value: text('Kennzahl oder Datum') } } },
+  columns: { type: 'array', description: 'für compare: 2 bis 3 Spalten', items: { type: 'object', properties: { title: text(), icon: text(), bullets: texts() }, required: ['title', 'bullets'] } },
+  chart: CHART_SCHEMA,
+  table: { type: 'object', properties: { header: texts(), rows: { type: 'array', items: { type: 'array' } } }, required: ['header', 'rows'] },
+  quote: text(),
+  author: text(),
+  image: text('Pfad zu PNG oder JPEG im Arbeitsordner'),
+  source: text('Quellenangabe'),
+  notes: text('Sprechernotizen'),
+};
+
+export const SLIDE_HELP = `Folien beschreibst du nur nach Inhalt; Anordnung, Schriftgrößen und Farben entstehen von selbst. layout:
+  title, section (Zwischentitel), closing · bullets · cards (items mit title, text, icon) · steps (Ablauf oder Zeitstrahl, items; value = Datum) · stats (große Zahlen, items mit value, title, text) · compare (columns) · chart (echtes Diagramm) · table · quote · image (Bild aus dem Ordner, z. B. mit DrawImage gezeichnet). Neben chart, table und image passen bullets, items oder text.
+  icon: shield lock key password mail phishing bug virus skull warning robot brain user team phone laptop globe cloud database shop cart money euro bank building factory truck home chart growth pie target trophy idea rocket gear tools clock calendar check cross question info chat megaphone handshake document search eye leaf sun energy location education health law backup. Eigene Symbole: DrawImage.
+  Gute Folien: eine Aussage je Folie als Titel, wenig Text, verschiedene Layouts statt lauter Stichpunkte, Zahlen als chart oder stats, Einzelheiten in notes.`;
+
+/** Zentrale Vorlagen dieser Art; ohne Verbindung leer */
+async function central(ctx: ToolContext, kind: 'docx' | 'pptx') {
+  return ((await ctx.services.templates?.list().catch(() => [])) ?? []).filter((t) => t.kind === kind);
+}
+
+const isNone = (t: string) => /^(keine|ohne|none|-)$/i.test(t.trim());
+
+/**
+ * Vorlage bestimmen: Datei im Ordner, Name einer zentralen Vorlage oder (bei neuen Dateien ohne Angabe) die zentrale Standardvorlage.
+ * Wirft mit einer Liste der vorhandenen Vorlagen, wenn es die genannte nicht gibt.
+ */
+export async function findTemplate(ctx: ToolContext, kind: 'docx' | 'pptx', wanted: string | undefined, useStandard: boolean): Promise<{ bytes: Uint8Array; name: string; central: boolean } | undefined> {
+  if (wanted && isNone(wanted)) return undefined;
+  if (wanted) {
+    const allowed = kind === 'pptx' ? ['pptx', 'potx'] : ['docx', 'dotx'];
+    const p = normalizePath(wanted);
+    const st = await ctx.fs.stat(p);
+    if (st?.kind === 'file') {
+      if (!allowed.includes(extname(p))) throw new Error(`Als Vorlage gehen hier nur ${allowed.map((a) => `.${a}`).join(' und ')}.`);
+      return { bytes: await ctx.fs.readFile(p), name: p, central: false };
+    }
+    const all = await central(ctx, kind);
+    const key = basename(wanted).replace(/\.\w{4}$/, '').toLowerCase().trim();
+    const hit = all.find((t) => t.name.toLowerCase() === key) ?? all.find((t) => t.name.toLowerCase().includes(key));
+    if (!hit) throw new Error(`Die Vorlage „${wanted}“ gibt es weder im Ordner noch zentral.${all.length ? ` Zentral vorhanden: ${all.map((t) => t.name).join(', ')}.` : ''}`);
+    return { bytes: await ctx.services.templates!.load(hit.id), name: hit.name, central: true };
+  }
+  const standard = useStandard ? (await central(ctx, kind)).find((t) => t.standard) : undefined;
+  return standard && { bytes: await ctx.services.templates!.load(standard.id), name: standard.name, central: true };
+}
+
+/** Bilder aus dem Arbeitsordner, Schlüssel = Angabe des Modells */
+export async function loadImages(ctx: ToolContext, paths: (string | undefined)[]): Promise<Record<string, Uint8Array>> {
+  const out: Record<string, Uint8Array> = {};
+  for (const p of new Set(paths.filter((x): x is string => !!x))) {
+    const st = await ctx.fs.stat(normalizePath(p)).catch(() => null);
+    if (st?.kind !== 'file') throw new Error(`Das Bild ${p} gibt es nicht. Erst mit DrawImage zeichnen oder den Pfad prüfen.`);
+    if (st.size > 20 * 1024 * 1024) throw new Error(`Das Bild ${p} ist größer als 20 MB.`);
+    out[p] = await ctx.fs.readFile(normalizePath(p));
+  }
+  return out;
+}
+
+/** Gemeinsamer Schluss für neue und geänderte Präsentationen: Hinweise, Prüfung, Bild */
+export async function deckReport(ctx: ToolContext, path: string, bytes: Uint8Array, warnings: string[], slides?: number[]): Promise<ToolResult> {
+  const problems = await deckProblems(ctx, bytes, slides);
+  const look = await lookAt(ctx, path, bytes, { pages: slides });
+  const open = warnings.length + problems.length > 0;
+  return {
+    content: [
+      ...(open ? ['Nachbessern:', ...warnings.map((w) => `- ${w}`), ...problems] : []),
+      look.text,
+      look.images ? 'Sieh genau hin: Text vollständig, lesbar und nicht gedrängt, Bilder passend, Gesamtbild stimmig? Einzelne Folien besserst du mit SlidesEdit nach, statt alles neu zu erstellen.' : '',
+    ].filter(Boolean).join('\n'),
+    images: look.images,
+  };
+}
+
+interface SlidesEditInput {
+  path: string;
+  replace?: (SlideSpec & { slide: number })[];
+  insert?: (SlideSpec & { after?: number })[];
+  delete?: number[];
+  order?: number[];
+  design?: DesignChoice;
+  template?: string;
+  footer?: string;
+}
+
+async function changesOf(i: SlidesEditInput, ctx: ToolContext): Promise<{ changes: DeckChanges; template?: string }> {
+  const template = i.template ? await findTemplate(ctx, 'pptx', i.template, false) : undefined;
+  return {
+    changes: {
+      replace: i.replace, insert: i.insert, delete: i.delete, order: i.order, footer: i.footer,
+      ...(template ? { template: template.bytes } : i.design ? { design: i.design } : {}),
+      images: await loadImages(ctx, [...(i.replace ?? []), ...(i.insert ?? [])].map((s) => s.image)),
+    },
+    template: template?.name,
+  };
+}
+
+export const SlidesEditTool: Tool<SlidesEditInput> = {
+  name: 'SlidesEdit',
+  label: 'Folien ändern',
+  kind: 'write',
+  description: `Baut eine bestehende PowerPoint-Datei um und zeigt dir danach die geänderten Folien. Übrige Folien bleiben, wie sie sind. Foliennummern ab 1, immer auf den Stand vor diesem Aufruf bezogen.
+- replace: Folien neu gestalten, mit slide und dem vollständigen neuen Inhalt (Notizen bleiben ohne Angabe erhalten).
+- insert: neue Folien nach der Folie after (0 = ganz vorn, ohne Angabe ans Ende). delete, order: löschen, umsortieren.
+- design: ganze Präsentation umgestalten, z. B. {"name":"nacht"}; template: auf eine Vorlage umstellen (Pfad oder Name einer zentralen Vorlage).
+Nur einzelne Wörter ersetzen: OfficeEdit. Einzelne Formen verschieben oder einfärben: OfficeScript.
+${SLIDE_HELP}`,
+  parameters: {
+    type: 'object',
+    properties: {
+      path: text('Die .pptx-Datei'),
+      replace: { type: 'array', items: { type: 'object', properties: { slide: { type: 'integer' }, ...SLIDE_PROPERTIES }, required: ['slide', 'title'] } },
+      insert: { type: 'array', description: 'Felder wie bei replace', items: { type: 'object', properties: { after: { type: 'integer' }, title: text() }, required: ['title'] } },
+      delete: { type: 'array', items: { type: 'integer' } },
+      order: { type: 'array', items: { type: 'integer' }, description: 'neue Reihenfolge der bisherigen Nummern' },
+      design: DESIGN_SCHEMA,
+      template: text('.potx/.pptx im Ordner oder Name einer zentralen Vorlage'),
+      footer: text(),
+    },
+    required: ['path'],
+  },
+  isEnabled: ({ services }) => !!services.documents?.changeDeck,
+  paths: (i) => [i.path, ...[...(i.replace ?? []), ...(i.insert ?? [])].flatMap((s) => (s.image ? [s.image] : []))],
+  title: (i) => basename(i.path),
+  async validate(i, ctx) {
+    const p = normalizePath(i.path);
+    if (extname(p) !== 'pptx') return 'SlidesEdit ändert nur .pptx-Dateien.';
+    if (!i.replace?.length && !i.insert?.length && !i.delete?.length && !i.order?.length && !i.design && !i.template) return 'Gib an, was sich ändern soll: replace, insert, delete, order, design oder template.';
+    if (!(await ctx.fs.stat(p))) return `${p} gibt es nicht. Neue Präsentationen erstellt CreateDocument.`;
+    if (!ctx.workspace.wasRead(p)) return `Lies ${p} zuerst mit Read, bevor du die Datei änderst.`;
+    return ctx.workspace.staleReason(p);
+  },
+  async preview(i) {
+    const lines = [
+      ...(i.replace ?? []).map((s) => `Folie ${s.slide} neu: ${s.title}`),
+      ...(i.insert ?? []).map((s) => `Neue Folie: ${s.title}`),
+      i.delete?.length ? `Löschen: Folie ${rangeText([...i.delete].sort((a, b) => a - b))}` : '',
+      i.order?.length ? `Neue Reihenfolge: ${i.order.join(', ')}` : '',
+      i.template ? `Vorlage: ${i.template}` : i.design ? `Gestaltung: ${[i.design.name, i.design.accent, i.design.font].filter(Boolean).join(', ')}` : '',
+    ];
+    return { type: 'text', text: lines.filter(Boolean).join('\n') };
+  },
+  async run(i, ctx) {
+    const p = normalizePath(i.path);
+    try {
+      const { changes, template } = await changesOf(i, ctx);
+      const r = await ctx.services.documents!.changeDeck!(await ctx.fs.readFile(p), changes);
+      await ctx.workspace.write(p, r.bytes);
+      if (r.changed.length) ctx.services.liveOffice?.showSlide?.(p, r.changed[0]!);
+      const report = r.changed.length ? await deckReport(ctx, p, r.bytes, r.warnings, r.changed) : undefined;
+      return {
+        content: [`${p} geändert${template ? ` (Vorlage „${template}“)` : ''}.${r.changed.length ? ` Neu oder geändert: Folie ${rangeText(r.changed)} (neue Nummern).` : ''}`, report?.content ?? ''].filter(Boolean).join('\n'),
+        images: report?.images,
+        display: { type: 'document', path: p, format: 'pptx' },
+      };
+    } catch (e) {
+      ctx.signal.throwIfAborted();
+      return errorResult((e as Error).message);
+    }
+  },
+};

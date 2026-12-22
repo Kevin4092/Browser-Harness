@@ -11,7 +11,7 @@ Mitarbeiter-PC (Edge/Chrome)  ──HTTPS──►  Caddy (TLS)  ──►  Gate
                                                               │  ├──►  OCR-/Embedding-Modell (optional)
                                                               │  ├──►  MCP-Server (optional)
                                                               │  └──►  Office-Editor (optional, Euro-Office, im Container)
-                                                              └── SQLite (/data/gateway.db): Nutzerdaten, Verbrauch, Wissenssammlungen
+                                                              └── SQLite (/data/gateway.db): Nutzerdaten, Verbrauch, Wissenssammlungen, Vorlagen
 ```
 
 Das Gateway liefert außerdem die Web-App (`/`), das Office-Add-in (`/office/`) und Pyodide (`/pyodide/`) aus.
@@ -167,6 +167,16 @@ Sobald ein echtes Modell konfiguriert ist, gibt es keine Attrappen mehr und nich
 **Vorschau-Sandbox:** `GET /sandbox/html` liefert die Seite für HTML-Vorschauen, Mermaid-Diagramme und Formeln im Chat. Die Web-App bettet sie als
 `<iframe sandbox="allow-scripts">` (ohne `allow-same-origin`) ein. Nur diese Route hat eine eigene CSP (`default-src 'none'`, Inline-Skripte und -Styles
 erlaubt, `connect-src 'none'`, `form-action 'none'`, `frame-ancestors 'self'`). Die normale App-CSP erlaubt zusätzlich `style-src 'unsafe-inline'`, Skripte bleiben auf `'self'` beschränkt.
+
+## Office-Vorlagen
+
+Administratoren laden unter **Verwaltung → Office-Vorlagen** Word- und PowerPoint-Vorlagen hoch (`.docx`, `.dotx`, `.pptx`, `.potx`).
+Neue Dateien, die der Assistent erstellt, verwenden die Standardvorlage ihrer Art; ohne Standardvorlage gilt die eingebaute Gestaltung.
+
+- Die erste Vorlage einer Art wird Standard. Gleicher Dateiname und gleiche Art ersetzen die Datei.
+- Grenzen: 30 MB je Datei, 30 Vorlagen. Dateien mit Makros und alte Formate werden abgelehnt.
+- Alle Nutzer mit Firmenzugriff können die Vorlagen lesen: nichts Vertrauliches hineinschreiben, auch nicht in Eigenschaften oder Kommentare.
+- Gespeichert wird in `gateway.db` (gehört damit zur Sicherung). Ein Proxy vor dem Gateway muss Anfragen bis 30 MB durchlassen.
 
 ## Office-Editor (Euro-Office)
 
@@ -700,4 +710,6 @@ Sie über MCP-Server an, nicht über den Webabruf.
 | `GET/PUT /api/user-data/:key`, `POST /api/events` | Nutzerdaten, Nutzungsereignisse (nur Metadaten) |
 | `/api/knowledge…`, `GET /api/users?q=` | Wissenssammlungen und Kollegensuche |
 | `GET /api/admin/stats`, `GET/PUT /api/admin/config` | Verwaltung (Rolle `admin`) |
+| `GET /api/templates`, `/api/templates/:id/file` | Office-Vorlagen: Liste und Datei |
+| `POST /api/admin/templates?name=`, `PATCH`/`DELETE /api/admin/templates/:id` | Vorlagen verwalten (Rolle `admin`) |
 | `GET /api/admin/feedback/summary`, `/cases`; `PATCH`/`DELETE /api/admin/feedback/cases/:id` | Rückmeldungen (Rolle `admin`) |

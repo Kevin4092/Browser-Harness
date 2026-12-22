@@ -1,16 +1,25 @@
-import { type CreateDocumentSpec, errorResult, type OfficeEditResult, type OfficeEditSpec, type Tool, type ToolContext } from '@bh/agent-core';
+import { type CreateDocumentSpec, type DesignChoice, errorResult, type OfficeEditResult, type OfficeEditSpec, type SheetChart, type SlideSpec, type Tool, type ToolContext } from '@bh/agent-core';
 import { editScript, readScriptResult, wrapScript } from './office-live.js';
 import { basename, extname, normalizePath } from '@bh/fs';
+import { lookAt } from './office-look.js';
+import { deckReport, DESIGN_SCHEMA, findTemplate, loadImages, SLIDE_HELP, SLIDE_PROPERTIES } from './slides.js';
 import { formatSize } from './util.js';
 
 interface CreateInput {
   path: string;
   format?: 'docx' | 'pdf' | 'xlsx' | 'pptx';
   title?: string;
+  subtitle?: string;
   markdown?: string;
-  sheets?: { name: string; rows: (string | number | boolean | null)[][] }[];
-  slides?: { title: string; bullets?: string[]; notes?: string }[];
+  sheets?: { name: string; rows: (string | number | boolean | null)[][]; charts?: SheetChart[] }[];
+  slides?: SlideSpec[];
+  design?: DesignChoice;
+  template?: string;
+  footer?: string;
 }
+
+/** Bilder im Markdown: ![Beschreibung](pfad) */
+const markdownImages = (md: string): string[] => [...md.matchAll(/!\[[^\]]*\]\(\s*<?([^)>\s]+(?: [^)>"]+)?)>?(?:\s+"[^"]*")?\s*\)/g)].map((m) => m[1]!).filter((p) => !/^[a-z]+:/i.test(p));
 
 /** Formel statt Text. Formeln, die andere Programme starten oder Daten nach außen schicken könnten, bleiben Text. */
 const isFormulaText = (v: unknown): v is string => typeof v === 'string' && /^=[^=\s]/.test(v) && !/\||\bWEBSERVICE\s*\(/i.test(v);
@@ -25,35 +34,49 @@ export const CreateDocumentTool: Tool<CreateInput> = {
   name: 'CreateDocument',
   label: 'Dokument erstellen',
   kind: 'write',
-  description: `Erstellt ein neues Office-Dokument oder PDF.
-- docx / pdf: aus markdown (Überschriften #, Absätze, **fett**, *kursiv*, Listen, Tabellen).
-- xlsx: aus sheets (Liste von Blättern mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen übergeben; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19").
-- pptx: aus slides (title, bullets, notes).
-Format ergibt sich aus der Dateiendung oder format. Eine bestehende Datei wird ersetzt (vorher gesichert). Bestehende Word-/Excel-/PowerPoint-Dateien änderst du gezielt mit OfficeEdit.`,
+  description: `Erstellt ein neues Office-Dokument oder PDF, fertig gestaltet, und zeigt dir danach das Ergebnis als Bild.
+- docx / pdf: aus markdown (Überschriften ab #, Absätze, **fett**, *kursiv*, Listen, Tabellen; in docx auch Bilder aus dem Ordner: ![Unterschrift](pfad)). title und subtitle stehen oben, wiederhole sie nicht im Text.
+- xlsx: aus sheets (Blätter mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen, Anteile als 0.21, Datum als "2026-01-31"; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19"). charts zeichnet Diagramme aus den Spalten.
+- pptx: aus slides. Plane die ganze Präsentation und übergib alle Folien in einem Aufruf.
+Gestaltung: Gibt es eine zentrale Vorlage der Firma, wird sie von selbst verwendet. template nimmt eine andere (Pfad im Ordner oder Name einer zentralen); "keine" nur, wenn der Nutzer ausdrücklich eine andere Gestaltung will, dann gilt design.
+Eine bestehende Datei wird ersetzt (vorher gesichert). Zum Ändern: SlidesEdit für Folien, OfficeEdit für Text und Zellen.
+${SLIDE_HELP}`,
   parameters: {
     type: 'object',
     properties: {
       path: { type: 'string', description: 'Zieldatei, z. B. "Berichte/Übersicht.docx"' },
-      format: { type: 'string', enum: ['docx', 'pdf', 'xlsx', 'pptx'] },
-      title: { type: 'string' },
+      format: { type: 'string', enum: ['docx', 'pdf', 'xlsx', 'pptx'], description: 'ergibt sich sonst aus der Endung' },
+      title: { type: 'string', description: 'Titel des Dokuments; bei pptx nicht zusätzlich zu einer Titelfolie' },
+      subtitle: { type: 'string', description: 'Nur docx' },
       markdown: { type: 'string', description: 'Inhalt für docx/pdf' },
       sheets: {
         type: 'array',
-        items: { type: 'object', properties: { name: { type: 'string' }, rows: { type: 'array', items: { type: 'array' } } }, required: ['name', 'rows'] },
-      },
-      slides: {
-        type: 'array',
         items: {
           type: 'object',
-          properties: { title: { type: 'string' }, bullets: { type: 'array', items: { type: 'string' } }, notes: { type: 'string' } },
-          required: ['title'],
+          properties: {
+            name: { type: 'string' },
+            rows: { type: 'array', items: { type: 'array' } },
+            charts: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: { type: { type: 'string', enum: ['column', 'bar', 'line', 'area', 'pie', 'doughnut'] }, title: { type: 'string' }, category: { type: 'string', description: 'Überschrift der Spalte mit den Bezeichnungen' }, values: { type: 'array', items: { type: 'string' }, description: 'Überschriften der Wertespalten' }, stacked: { type: 'boolean' } },
+                required: ['type'],
+              },
+            },
+          },
+          required: ['name', 'rows'],
         },
       },
+      slides: { type: 'array', items: { type: 'object', properties: SLIDE_PROPERTIES, required: ['title'] } },
+      template: { type: 'string', description: 'Vorlage für docx/pptx: Pfad, Name einer zentralen Vorlage oder "keine"' },
+      design: DESIGN_SCHEMA,
+      footer: { type: 'string', description: 'Nur pptx: Text der Fußzeile' },
     },
     required: ['path'],
   },
   isEnabled: ({ services }) => !!services.documents,
-  paths: (i) => [i.path],
+  paths: (i) => [i.path, ...(i.slides ?? []).flatMap((s) => (s?.image ? [s.image] : [])), ...markdownImages(i.markdown ?? '')],
   title: (i) => basename(i.path),
   validate(i) {
     const f = formatOf(i);
@@ -73,21 +96,37 @@ Format ergibt sich aus der Dateiendung oder format. Eine bestehende Datei wird e
       f === 'xlsx'
         ? i.sheets!.map((s) => `${s.name}: ${s.rows.length} Zeilen`).join(', ')
         : f === 'pptx'
-          ? `${i.slides!.length} Folien`
+          ? `${i.slides!.length} Folien:\n${i.slides!.map((x, n) => `${n + 1}. ${x.title}`).join('\n')}`
           : (i.markdown ?? '').slice(0, 2000);
     return { type: 'binary', path: p, summary, exists };
   },
   async run(i, ctx) {
     const p = normalizePath(i.path);
     const f = formatOf(i)!;
+    const docs = ctx.services.documents!;
+    const notes: string[] = [];
     let spec: CreateDocumentSpec;
-    if (f === 'xlsx') spec = { format: 'xlsx', sheets: i.sheets!.map((s) => ({ ...s, rows: s.rows.map((r) => r.map((v) => (isFormulaText(v) ? { f: v.slice(1) } : v))) })) };
-    else if (f === 'pptx') spec = { format: 'pptx', slides: i.slides!, title: i.title };
-    else spec = { format: f, markdown: i.markdown!, title: i.title };
-    const bytes = await ctx.services.documents!.create(spec);
+    try {
+      const template = f === 'docx' || f === 'pptx' ? await findTemplate(ctx, f, i.template, true) : undefined;
+      if (template) notes.push(`Gestaltet nach der ${template.central ? 'zentralen ' : ''}Vorlage „${template.name}“.${i.design ? ' design wurde deshalb nicht angewendet.' : ''}`);
+      const look = template ? { template: template.bytes } : { design: i.design };
+      if (f === 'xlsx') spec = { format: 'xlsx', design: i.design, sheets: i.sheets!.map((s) => ({ ...s, rows: s.rows.map((r) => r.map((v) => (isFormulaText(v) ? { f: v.slice(1) } : v))) })) };
+      else if (f === 'pptx') spec = { format: 'pptx', slides: i.slides!, title: i.title, footer: i.footer, ...look, images: await loadImages(ctx, i.slides!.map((s) => s.image)) };
+      else if (f === 'docx') spec = { format: 'docx', markdown: i.markdown!, title: i.title, subtitle: i.subtitle, ...look, images: await loadImages(ctx, markdownImages(i.markdown!)) };
+      else spec = { format: 'pdf', markdown: i.markdown!, title: i.title };
+    } catch (e) {
+      return errorResult((e as Error).message);
+    }
+    const deck = spec.format === 'pptx' && docs.createDeck ? await docs.createDeck(spec) : undefined;
+    const bytes = deck?.bytes ?? (await docs.create(spec));
     const existed = !!(await ctx.fs.stat(p));
     await ctx.workspace.write(p, bytes);
-    return { content: `${p} ${existed ? 'ersetzt' : 'erstellt'} (${formatSize(bytes.length)}).`, display: { type: 'document', path: p, format: f } };
+    const report = f === 'pptx' ? await deckReport(ctx, p, bytes, deck?.warnings ?? []) : await lookAt(ctx, p, bytes, { max: 2 }).then((l) => ({ content: l.text, images: l.images }));
+    return {
+      content: [`${p} ${existed ? 'ersetzt' : 'erstellt'} (${deck ? `${deck.changed.length} Folien, ` : ''}${formatSize(bytes.length)}).`, ...notes, report.content].join('\n'),
+      images: report.images,
+      display: { type: 'document', path: p, format: f },
+    };
   },
 };
 
@@ -181,7 +220,7 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
 - track_changes: true markiert die Änderungen als Änderungsverfolgung, die man in Word annehmen oder ablehnen kann. Nutze das bei Verträgen und fremden Dokumenten oder wenn der Nutzer Änderungen nachvollziehen will.
 - Excel: cells = [{cell: "B3", sheet?, value}]. value ist eine Zahl, Text, true/false oder null (leert die Zelle); eine Formel als Text mit "=" und englischen Funktionsnamen, z. B. "=SUM(B2:B9)". Ohne sheet gilt das erste Blatt. Das Zellformat bleibt.
 - PowerPoint: replacements wie bei Word, auch in Tabellen und Notizen. slide begrenzt auf eine Folie, z. B. {find: "2025", replace: "2026", slide: 3}. Der neue Text sollte ähnlich lang sein, damit er ins Textfeld passt.
-- Neue Absätze, Tabellenzeilen, Folien oder Diagramme: nutze OfficeScript, falls vorhanden, sonst Python (python-docx, openpyxl, python-pptx).`,
+- Folien neu, umbauen oder umgestalten: SlidesEdit. Neue Absätze, Tabellenzeilen oder Diagramme: OfficeScript, falls vorhanden, sonst Python (python-docx, openpyxl).`,
   parameters: {
     type: 'object',
     properties: {
@@ -246,6 +285,8 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
     const script = ctx.services.liveOffice && !p.endsWith('m') ? editScript(kind, { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells }) : null;
     const live = script ? await ctx.services.liveOffice!.run(p, wrapScript(script, kind), { open: !ctx.isSubagent }) : null;
     if (!live?.bytes || readScriptResult(live.result).error) await ctx.workspace.write(p, r.bytes);
+    const slide = kind === 'pptx' && /^Folie (\d+)/.exec(r.changes[0]?.where ?? '')?.[1];
+    if (slide) ctx.services.liveOffice?.showSlide?.(p, Number(slide));
     const what = kind === 'xlsx' ? `${r.changes.length} Zelle${r.changes.length === 1 ? '' : 'n'}` : r.changes.length === 1 ? '1 Stelle' : `${r.changes.length} Stellen`;
     const lines = r.changes.slice(0, 20).map((c) => `- ${c.where}: ${kind === 'xlsx' ? `${c.before || '(leer)'} → ${c.after || '(leer)'}` : c.after.replace(/\n/g, ' ').slice(0, 300)}`);
     return {

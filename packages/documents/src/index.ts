@@ -10,8 +10,10 @@ import { extname } from '@bh/fs';
 import { listZip, pack, unpack } from './archive.js';
 import { createDocx } from './create-docx.js';
 import { createPdf } from './create-pdf.js';
-import { createPptx } from './create-pptx.js';
 import { createXlsx } from './create-xlsx.js';
+import { changeDeck, createDeck } from './deck.js';
+import { imageSize } from './office.js';
+import { changedSlides, checkDeck } from './deck-check.js';
 import { editDocx, editXlsx } from './edit-office.js';
 import { editPptx } from './edit-pptx.js';
 import { readInvoice } from './einvoice.js';
@@ -25,7 +27,7 @@ import {
   extractDocx, extractEml, extractImage, extractLegacy, extractMsg, extractOdf, extractPlainText, extractPptx,
   extractSpreadsheet,
 } from './office.js';
-import { extractPdf, renderPdfPages, setPdfWorkerSrc, setPdfjsLoader } from './pdf.js';
+import { extractPdf, renderPdfPages, renderPdfSheet, setPdfWorkerSrc, setPdfjsLoader } from './pdf.js';
 import { assemblePdf } from './pdf-pages.js';
 import { readTable } from './table.js';
 import { docxPlaceholders, fillDocxTemplate, fillPdfTemplate } from './template.js';
@@ -35,6 +37,7 @@ export { setPdfWorkerSrc, setPdfjsLoader } from './pdf.js';
 export { detectKind } from './detect.js';
 export { htmlToMarkdown, htmlToText } from './html.js';
 export { imageSize } from './office.js';
+export { ICON_NAMES } from './icons.js';
 
 export interface DocumentServiceOptions {
   /**
@@ -90,13 +93,13 @@ export function createDocumentService(options: DocumentServiceOptions = {}): Doc
   async function create(spec: CreateDocumentSpec): Promise<Uint8Array> {
     switch (spec.format) {
       case 'docx':
-        return createDocx(spec.markdown, spec.title);
+        return createDocx(spec.markdown, { title: spec.title, subtitle: spec.subtitle, design: spec.design, template: spec.template, images: spec.images });
       case 'pdf':
         return createPdf(spec.markdown, spec.title);
       case 'xlsx':
-        return createXlsx(spec.sheets);
+        return createXlsx(spec.sheets, spec.design);
       case 'pptx':
-        return createPptx(spec.slides, spec.title);
+        return (await createDeck(spec)).bytes;
       default:
         throw new Error(`Unbekanntes Dokumentformat: ${(spec as { format: string }).format}`);
     }
@@ -106,7 +109,13 @@ export function createDocumentService(options: DocumentServiceOptions = {}): Doc
     detect,
     extract,
     renderPdfPages: (bytes, pages, scale) => renderPdfPages(bytes, pages, scale),
+    renderPdfSheet,
     create,
+    createDeck,
+    changeDeck,
+    checkDeck,
+    imageSize,
+    changedSlides,
     listPdfFormFields: (bytes: Uint8Array): Promise<PdfFormField[]> => listPdfFormFields(bytes),
     fillPdfForm: (bytes, values, flatten) => fillPdfForm(bytes, values, flatten),
     editOffice: (bytes, kind, spec) => (kind === 'docx' ? editDocx(bytes, spec) : kind === 'pptx' ? editPptx(bytes, spec) : editXlsx(bytes, spec)),

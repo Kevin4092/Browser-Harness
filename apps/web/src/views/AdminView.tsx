@@ -7,6 +7,7 @@ import { useApp } from '../ui/hooks';
 import { formatTokens } from '../state/tool-describe';
 import { useAsync } from '../ui/hooks';
 import { evalDraft, reasonLabel } from '../state/features/feedback';
+import { OfficeTemplates } from './OfficeTemplates';
 
 interface AdminStats {
   range: { from: string; to: string };
@@ -67,6 +68,7 @@ export function AdminView() {
       <FeedbackSection />
       <AnnouncementEditor />
       <ConfigEditor />
+      <OfficeTemplates />
     </main>
   );
 }

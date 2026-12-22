@@ -106,6 +106,7 @@ export interface RuntimeDeps {
   host: HostCallbacks;
   /** Office-Editor in der Oberfläche */
   office?: OfficeHost;
+  drawSvg?: Services['drawSvg'];
   emit(e: WorkerEvent): void;
   /** Gedächtnis (Standard: Gateway, Rückfall Arbeitsspeicher) */
   memory?: MemoryStore;
@@ -229,6 +230,8 @@ export class AgentRuntime {
     this.services = {
       liveOffice: this.office,
       officePdf: f.officeEditor ? (bytes, name, signal) => this.deps.gateway.officePdf(bytes, name, signal) : undefined,
+      drawSvg: this.deps.drawSvg,
+      templates: { list: async () => (await this.deps.gateway.officeTemplates()).templates, load: (id) => this.deps.gateway.officeTemplate(id) },
       browser: f.serverBrowser ? browserService(this.deps.gateway) : undefined,
       research: { background: true, parallel: this.config.research?.parallel ?? 1 },
       documents: this.deps.documents,

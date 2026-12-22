@@ -786,3 +786,87 @@
   gap: var(--s-2);
   flex-wrap: wrap;
 }
+
+/* Office-Vorlagen (Verwaltung) */
+.template-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border: 1px dashed var(--wash-3);
+  border-radius: var(--r-m);
+}
+
+.templates.is-over .template-drop {
+  border-color: var(--ink-2);
+  background: var(--wash-2);
+}
+
+.template-group {
+  margin-top: 1.2rem;
+}
+
+.template-list {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.template-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--r-m);
+  background: var(--wash-1);
+}
+
+.template-list li.is-on {
+  background: var(--wash-3);
+}
+
+.template-choice {
+  display: flex;
+  flex: 1 1 14rem;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.template-choice input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.template-choice span {
+  overflow-wrap: anywhere;
+}
+
+.template-name {
+  font-weight: 500;
+}
+
+.template-list .template-desc {
+  flex: 1 1 100%;
+  background: var(--wash-1);
+}
+
+.template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.template-actions a {
+  text-decoration: none;
+}
+
+.template-group legend {
+  padding: 0;
+}

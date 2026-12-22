@@ -8,6 +8,7 @@ Browser Harness itself is licensed under the [Apache License 2.0](LICENSE). The 
 |---|---|---|
 | Hanken Grotesk (font), © 2021 The Hanken Grotesk Project Authors | `packages/kreide/fonts/` | SIL Open Font License 1.1, [text](packages/kreide/fonts/OFL.txt) |
 | Montserrat (font), © 2024 The Montserrat.Git Project Authors | `deploy/schriften/` | SIL Open Font License 1.1, [text](deploy/schriften/Montserrat-OFL.txt) |
+| Phosphor Icons (a selection, converted to Office shapes), © 2020 Phosphor Icons | `packages/documents/src/icon-paths.ts` | MIT, [text](packages/documents/PHOSPHOR-LICENSE.txt) |
 | SheetJS Community Edition 0.20.3 (unmodified npm package) | `vendor/xlsx-0.20.3.tgz` | Apache 2.0, text inside the archive (`package/LICENSE`) |
 
 SheetJS is vendored because current versions are published on the SheetJS CDN and not on the npm registry.

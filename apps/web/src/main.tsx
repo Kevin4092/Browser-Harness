@@ -12,6 +12,7 @@ import './styles/feature-browser.css';
 import './styles/feature-druck.css';
 import './styles/feature-kontingent.css';
 import './styles/feature-live.css';
+import './styles/feature-seitenbereich.css';
 import './styles/feature-palette.css';
 import './styles/feature-recherche.css';
 import './styles/feature-rueckmeldung.css';

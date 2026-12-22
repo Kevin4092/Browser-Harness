@@ -7,6 +7,7 @@ import { ResearchTool } from './research/tool.js';
 import { BROWSER_TOOLS } from './browser.js';
 import { CalendarTool } from './calendar.js';
 import { CompareTool } from './compare.js';
+import { DrawImageTool } from './draw-image.js';
 import { CopyTool, DeleteTool, EditTool, GlobTool, GrepTool, ListTool, MkdirTool, MoveTool, MultiEditTool, ReadTool, WriteTool } from './files.js';
 import { InvoiceExportTool, InvoiceReadTool } from './invoices.js';
 import { KnowledgeReadTool, KnowledgeSaveTool, KnowledgeSearchTool } from './knowledge.js';
@@ -16,6 +17,8 @@ import { PdfExportTool } from './pdf-export.js';
 import { PdfOcrTool } from './pdf-ocr.js';
 import { PdfPagesTool } from './pdf-pages.js';
 import { JobOutputTool, JobStopTool, PythonTool, ShellTool } from './code.js';
+import { DocumentViewTool } from './office-look.js';
+import { SlidesEditTool } from './slides.js';
 import { NotebookEditTool } from './notebook.js';
 import { GenerateImageTool } from './image.js';
 import { SemanticSearchTool } from './search.js';
@@ -27,6 +30,8 @@ export * from './web.js';
 export * from './code.js';
 export * from './documents.js';
 export * from './office-live.js';
+export * from './office-look.js';
+export * from './slides.js';
 export * from './knowledge.js';
 export * from './search.js';
 export * from './mcp.js';
@@ -37,6 +42,7 @@ export * from './research/index.js';
 export * from './browser.js';
 export * from './calendar.js';
 export * from './compare.js';
+export * from './draw-image.js';
 export * from './invoices.js';
 export * from './pdf-export.js';
 export * from './pdf-ocr.js';
@@ -77,6 +83,9 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
     MkdirTool,
     DeleteTool,
     CreateDocumentTool,
+    SlidesEditTool,
+    DocumentViewTool,
+    DrawImageTool,
     OfficeEditTool,
     OfficeScriptTool,
     PdfFormFieldsTool,

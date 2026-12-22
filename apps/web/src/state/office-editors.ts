@@ -15,6 +15,8 @@ export interface OfficeSelection {
 export interface OfficeDocState {
   status: OfficeStatus;
   saving: boolean;
+  /** Neuer Stand lädt im Hintergrund, bis dahin ist der alte zu sehen */
+  refreshing?: boolean;
   error?: string;
   selection?: OfficeSelection | null;
 }
@@ -22,7 +24,8 @@ export interface OfficeDocState {
 interface Deps {
   open(path: string): Promise<OfficeSession>;
   save(path: string, opts: { copy?: boolean; byAgent?: boolean }): Promise<{ result: OfficeSaveResult; path: string }>;
-  close(path: string): Promise<void>;
+  /** @param id Sitzung; beim nahtlosen Wechsel gibt es für kurze Zeit zwei */
+  close(path: string, id?: string): Promise<void>;
   changed(docs: Record<string, OfficeDocState>): void;
   notice(text: string): void;
   dark(): boolean;
@@ -42,6 +45,17 @@ interface Doc {
   selectionCode: string;
   /** Der Editor überträgt gerade Änderungen an seinen Server */
   busy: boolean;
+  /** Sitzung beim Gateway */
+  id?: string;
+  /** Alter Stand, der sichtbar bleibt, bis dieser hier fertig geladen ist */
+  previous?: Doc;
+  /** Stelle, die nach dem Laden zu sehen sein soll */
+  view?: Promise<unknown>;
+  slide?: number;
+  /** Verlauf beim letzten geprüften Stand (MARK) */
+  mark?: unknown;
+  /** Wie oft der Editor „alles übertragen“ gemeldet hat */
+  transfers: number;
   /** Letzte Meldung „geändert“ bzw. letztes Skript */
   changedAt: number;
   /** Änderungen, die noch nicht in der Datei stehen */
@@ -62,6 +76,10 @@ const MAX_OPEN = 3;
 const SAVE_AFTER_MS = 1500;
 /** Echte Änderungen meldet der Editor nach etwa einer Sekunde als übertragen */
 const XLSX_SETTLE_MS = 2500;
+/** So lange nach einem ändernden Skript auf die Übertragung warten; Word und Excel brauchen gut eine Sekunde */
+const TRANSFER_MS = 6000;
+/** Neuer Stand liegt fertig unter dem alten: kurz Zeit zum Zeichnen */
+const SWAP_MS = 250;
 const OPEN_TIMEOUT_MS = 45_000;
 const RUN_TIMEOUT_MS = 60_000;
 
@@ -70,6 +88,14 @@ const LOCKDOWN = `(function(){if(typeof RTCPeerConnection!=='undefined')RTCPeerC
 
 /** Nach dem Umschalten zeichnen Word und PowerPoint die Seite nicht immer von selbst neu */
 const REPAINT = `(function(){var c=Asc.editor.WordControl;if(c){c.OnRePaintAttack();c.OnScroll()}return 1})()`;
+
+/** Stand des Verlaufs: ändert sich mit jeder Änderung am Dokument, nicht beim Lesen */
+const MARK = `(function(){var h=AscCommon.History;return h.Index+'/'+(h.Points?h.Points.length:0)})()`;
+
+/** Sichtbare Stelle: Blatt, Folie bzw. Bildlauf */
+const VIEW = `(function(){var a=Asc.editor,w=a.WordControl;if(a.wb)return JSON.stringify({sheet:a.asc_getActiveWorksheetIndex()});return JSON.stringify({page:a.getCurrentPage(),y:w?w.m_dScrollY:0})})()`;
+const showView = (v: string) =>
+  `(function(){var v=${v},a=Asc.editor,w=a.WordControl;if(a.wb){if(v.sheet<a.asc_getWorksheetsCount())a.asc_showWorksheet(v.sheet)}else if(w&&w.m_oLogicDocument&&a.getCountPages){if(v.y===undefined||a.editorId===AscCommon.c_oEditorId.Presentation){if(v.page<a.getCountPages())w.GoToPage(v.page)}else if(w.m_oScrollVerApi)w.m_oScrollVerApi.scrollToY(Math.min(v.y,w.m_dScrollY_max))}return 1})()`;
 
 /** Hell/Dunkel im laufenden Editor umstellen: Neu laden würde den Rückgängig-Verlauf kosten. Gleiche Namen wie im Gateway (office-editor.ts). */
 const themeScript = (dark: boolean) =>
@@ -103,7 +129,7 @@ export class OfficeEditors {
   // ───────────── Öffnen und Schließen ─────────────
 
   /** Öffnet das Dokument (falls nötig) und wartet, bis es bedienbar ist */
-  open(path: string): Promise<void> {
+  open(path: string, previous?: Doc): Promise<void> {
     const known = this.docs.get(path);
     if (known) {
       known.used = Date.now();
@@ -123,18 +149,23 @@ export class OfficeEditors {
       state: { status: 'loading', saving: false },
       selectionCode: '',
       busy: false,
+      transfers: 0,
       changedAt: 0,
       unsaved: false,
       running: 0,
+      previous,
       used: Date.now(),
       settle: (good, error) => {
         if (doc.state.status !== 'loading') return;
         this.update(doc, { status: good ? 'ready' : 'failed', error });
         if (good) {
           void this.applyTheme(doc);
+          void this.ask(doc, MARK, false).then((m) => (doc.mark ??= m));
+          if (doc.previous) void this.swap(doc);
           ok();
         } else {
           no(new Error(error));
+          this.retire(doc);
           this.teardown(doc);
         }
       },
@@ -154,7 +185,11 @@ export class OfficeEditors {
       this.library = undefined;
       throw e;
     }));
-    if (this.docs.get(doc.path) !== doc) return;
+    if (this.docs.get(doc.path) !== doc) {
+      void this.deps.close(doc.path, s.id).catch(() => undefined);
+      return;
+    }
+    doc.id = s.id;
     doc.selectionCode = s.selection;
     const holder = document.createElement('div');
     holder.id = `office-${++seq}`;
@@ -178,13 +213,72 @@ export class OfficeEditors {
     }
     doc.el.remove();
     doc.plugin = undefined;
-    void this.deps.close(doc.path).catch(() => undefined);
+    if (doc.id) void this.deps.close(doc.path, doc.id).catch(() => undefined);
+  }
+
+  // ───────────── Nahtloser Wechsel ─────────────
+
+  /** Neuen Inhalt laden, ohne dass die Ansicht verschwindet: der alte Stand bleibt darüber liegen, bis der neue fertig ist */
+  private refresh(old: Doc): void {
+    const { path } = old;
+    // Gerade nicht zu sehen: erst beim nächsten Gebrauch öffnen
+    if (this.slot?.path !== path) return this.drop(old);
+    if (old.state.status === 'ready') this.retire(old);
+    // Lädt schon ein neuer Stand, ist auch der überholt; sichtbar bleibt weiter der letzte fertige
+    const shown = old.state.status === 'loading' ? old.previous : old;
+    const view = old === shown ? this.ask(old, VIEW, false) : old.view;
+    if (old !== shown) old.previous = undefined;
+    this.docs.delete(path);
+    if (old !== shown) this.discard(old);
+    clearTimeout(shown?.saveTimer);
+    void this.open(path, shown).catch(() => undefined);
+    const doc = this.docs.get(path)!;
+    doc.view = view;
+    doc.slide = old.slide;
+    // Eingaben in den alten Stand gingen verloren
+    if (shown) shown.el.inert = true;
+    this.publish();
+  }
+
+  private async swap(doc: Doc): Promise<void> {
+    const view = await Promise.race([doc.view, wait(500)]);
+    if (doc.slide !== undefined) await this.ask(doc, showView(JSON.stringify({ page: doc.slide })), false);
+    else if (typeof view === 'string') await this.ask(doc, showView(view), false);
+    doc.slide = undefined;
+    await wait(SWAP_MS);
+    this.retire(doc);
+  }
+
+  /** Alten Stand wegräumen */
+  private retire(doc: Doc): void {
+    const old = doc.previous;
+    if (!old) return;
+    doc.previous = undefined;
+    const focused = this.hasFocus(old);
+    this.teardown(old);
+    if (focused) (doc.el.querySelector('iframe') as HTMLElement | null)?.focus?.();
+    this.place();
+    this.publish();
+  }
+
+  /** Halb geladenen Stand verwerfen */
+  private discard(doc: Doc): void {
+    doc.settle(false, 'Das Dokument wurde geschlossen.');
+  }
+
+  /** Folie zeigen (ab 1), auch wenn der neue Stand noch lädt */
+  showSlide(path: string, slide: number): void {
+    const doc = this.docs.get(path);
+    if (!doc) return;
+    doc.slide = slide - 1;
+    if (doc.state.status === 'ready' && !doc.previous) void this.ask(doc, showView(JSON.stringify({ page: slide - 1 })), false).then(() => (doc.slide = undefined));
   }
 
   /** Schließt ohne zu sichern; davor flush() */
   private drop(doc: Doc): void {
     if (this.docs.get(doc.path) !== doc) return;
     this.docs.delete(doc.path);
+    this.retire(doc);
     doc.settle(false, 'Das Dokument wurde geschlossen.');
     if (doc.state.status !== 'failed') this.teardown(doc);
     this.publish();
@@ -222,13 +316,17 @@ export class OfficeEditors {
   private place(): void {
     for (const d of this.docs.values()) {
       const on = this.slot?.path === d.path && d.state.status !== 'failed';
-      if (d.el.classList.contains('is-shown') !== on) d.el.classList.toggle('is-shown', on);
-      if (!on) continue;
-      const r = this.slot!.el.getBoundingClientRect();
-      const css = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
-      if (d.el.dataset.box !== css) {
-        d.el.dataset.box = css;
-        d.el.style.cssText = css;
+      const r = on ? this.slot!.el.getBoundingClientRect() : null;
+      for (const x of d.previous ? [d, d.previous] : [d]) {
+        if (x.el.classList.contains('is-shown') !== on) x.el.classList.toggle('is-shown', on);
+        // Der neue Stand lädt sichtbar, aber unter dem alten: Verborgene Rahmen zeichnet der Browser nicht
+        if (x.el.classList.contains('is-under') !== !!x.previous) x.el.classList.toggle('is-under', !!x.previous);
+        if (!r) continue;
+        const css = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+        if (x.el.dataset.box !== css) {
+          x.el.dataset.box = css;
+          x.el.style.cssText = css;
+        }
       }
     }
   }
@@ -236,13 +334,34 @@ export class OfficeEditors {
   // ───────────── Sichern ─────────────
 
   private onStateChange(doc: Doc, busy: boolean): void {
+    if (this.docs.get(doc.path) !== doc) return;
     doc.busy = busy;
     if (busy) {
+      const before = { unsaved: doc.unsaved, typed: doc.typed };
       doc.changedAt = Date.now();
       doc.unsaved = true;
       if (!doc.running && this.hasFocus(doc)) doc.typed = true;
       clearTimeout(doc.saveTimer);
-    } else if (doc.unsaved) this.saveSoon(doc);
+      void this.falseAlarm(doc, before);
+    } else {
+      // Übertragen wird nur, was sich wirklich geändert hat
+      doc.transfers++;
+      doc.unsaved = true;
+      if (!doc.running && this.hasFocus(doc)) doc.typed = true;
+      this.saveSoon(doc);
+    }
+  }
+
+  /** „Geändert“ meldet der Editor auch beim Blättern zwischen Folien, dann aber nie „fertig“. Ohne neuen Eintrag im Verlauf zählt es nicht. */
+  private async falseAlarm(doc: Doc, before: { unsaved: boolean; typed?: boolean }): Promise<void> {
+    const { transfers, changedAt } = doc;
+    const mark = await this.ask(doc, MARK, false);
+    const same = mark !== undefined && mark === doc.mark;
+    if (mark !== undefined) doc.mark = mark;
+    if (!same || doc.transfers !== transfers || doc.changedAt !== changedAt) return;
+    doc.busy = false;
+    Object.assign(doc, before);
+    if (doc.unsaved) this.saveSoon(doc);
   }
 
   private saveSoon(doc: Doc): void {
@@ -269,6 +388,8 @@ export class OfficeEditors {
       let typed = false;
       try {
         await this.settled(doc);
+        // Fehlalarm, siehe falseAlarm
+        if (!doc.unsaved) return;
         typed = !!doc.typed;
         doc.unsaved = false;
         doc.typed = false;
@@ -310,8 +431,9 @@ export class OfficeEditors {
   fileChanged(path: string): void {
     const doc = this.docs.get(path);
     if (!doc || doc.state.status === 'conflict') return;
-    if (doc.unsaved && doc.state.status === 'ready') this.update(doc, { status: 'conflict' });
-    else this.reload(path);
+    // Nachzügler einer Änderung des Agenten sind kein Grund, den Nutzer zu fragen
+    if (doc.unsaved && (doc.typed || doc.state.error) && doc.state.status === 'ready') this.update(doc, { status: 'conflict' });
+    else this.refresh(doc);
   }
 
   reload(path: string): void {
@@ -334,13 +456,19 @@ export class OfficeEditors {
   }
 
   /** null = nicht offen bzw. Editor nicht nutzbar */
-  async run(path: string, code: string, open: boolean): Promise<{ result: unknown } | null> {
+  async run(path: string, code: string, open: boolean): Promise<{ result: unknown; changed: boolean } | null> {
     const status = this.docs.get(path)?.state.status;
     if (status === 'failed' || status === 'conflict' || (!status && !open)) return null;
-    try {
-      await this.open(path);
-    } catch {
-      return null;
+    // Lädt gerade ein neuerer Stand nach, zählt der
+    for (let last: Doc | undefined; ; ) {
+      try {
+        await this.open(path);
+        break;
+      } catch {
+        const now = this.docs.get(path);
+        if (!now || now === last || now.state.status === 'failed') return null;
+        last = now;
+      }
     }
     const doc = this.docs.get(path);
     if (!doc) return null;
@@ -349,14 +477,21 @@ export class OfficeEditors {
       await this.save(doc);
       // Eigene Eingaben des Nutzers ließen sich nicht sichern: dann nichts darüber laufen lassen
       if (doc.state.status !== 'ready' || (doc.unsaved && doc.typed)) return null;
+      const [mark, transfers] = [await this.ask(doc, MARK, false), doc.transfers];
       const result = await this.ask(doc, code, true);
+      const after = await this.ask(doc, MARK, false);
+      doc.mark = after;
       if (this.docs.get(path) !== doc) return null;
       doc.changedAt = Date.now();
+      const changed = mark !== after;
+      // „Geändert“ und „übertragen“ meldet der Editor erst bis zu anderthalb Sekunden nach dem Skript; vorher gäbe es nichts zu sichern
+      if (changed) for (let i = 0; doc.transfers === transfers && i < TRANSFER_MS / 50; i++) await wait(50);
       await this.settled(doc);
+      if (this.docs.get(path) !== doc) return null;
       // Gleich danach sichert der Agent selbst und verbucht die Änderung in seinem Zug
       doc.unsaved = false;
       clearTimeout(doc.saveTimer);
-      return { result };
+      return { result, changed };
     } finally {
       doc.running--;
     }
@@ -364,6 +499,7 @@ export class OfficeEditors {
 
   private ask(doc: Doc, code: string, recalculate: boolean): Promise<unknown> {
     const id = ++seq;
+    if (!doc.plugin) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       const end = (r: unknown) => {
         clearTimeout(timer);
@@ -380,7 +516,7 @@ export class OfficeEditors {
     const m = e.data as { bhOffice?: boolean; id?: number; result?: unknown; ready?: boolean } | null;
     if (!m || m.bhOffice !== true || e.origin !== location.origin || !e.source) return;
     const from = (e.source as Window).parent;
-    const doc = [...this.docs.values()].find((d) => d.el.querySelector('iframe')?.contentWindow === from);
+    const doc = [...this.docs.values()].flatMap((d) => (d.previous ? [d, d.previous] : [d])).find((d) => d.el.querySelector('iframe')?.contentWindow === from);
     if (!doc) return;
     if (m.ready) {
       doc.plugin = e.source;
@@ -435,7 +571,7 @@ export class OfficeEditors {
   }
 
   private publish(): void {
-    this.deps.changed(Object.fromEntries([...this.docs].map(([p, d]) => [p, d.state])));
+    this.deps.changed(Object.fromEntries([...this.docs].map(([p, d]) => [p, d.previous ? { ...d.state, status: 'ready' as const, refreshing: true } : d.state])));
   }
 }
 

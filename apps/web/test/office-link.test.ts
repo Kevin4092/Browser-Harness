@@ -13,7 +13,7 @@ async function setup() {
   const log: unknown[][] = [];
   const changed: string[] = [];
   /** Was der Editor beim nächsten Sichern liefert bzw. tut */
-  const editor = { next: null as Uint8Array | null, result: 'ok' as unknown, nutzbar: true, flushFails: false };
+  const editor = { late: 0, changed: false, next: null as Uint8Array | null, result: 'ok' as unknown, nutzbar: true, flushFails: false };
   let n = 0;
   const gateway = {
     officeOpen: async (data: Uint8Array, name: string, dark: boolean) => {
@@ -22,6 +22,7 @@ async function setup() {
     },
     officeSave: async (id: string) => {
       log.push(['save', id]);
+      if (editor.late-- > 0) return null;
       const b = editor.next;
       editor.next = null;
       return b;
@@ -35,8 +36,9 @@ async function setup() {
     },
     run: async (a: { path: string; code: string; open: boolean }) => {
       log.push(['run', a.path, a.open]);
-      return editor.nutzbar ? { result: editor.result } : null;
+      return editor.nutzbar ? { result: editor.result, changed: editor.changed } : null;
     },
+    showSlide: async (a: { path: string; slide: number }) => void log.push(['slide', a.path, a.slide]),
   };
   const link = new OfficeLink({ gateway, host, workspace: () => ws, changed: (p) => changed.push(p) });
   const read = async (p: string) => new TextDecoder().decode(await fs.readFile(p));
@@ -133,6 +135,28 @@ describe('OfficeLink: Skripte', () => {
     expect(await m.ws.changesSince(1)).toHaveLength(1);
     expect(await m.link.run(A, 'code', { open: false })).toEqual({ result: 'ok', bytes: undefined });
     expect(m.log).toContainEqual(['run', A, false]);
+  });
+
+  it('fragt nach, wenn der Server des Editors die Änderung noch nicht hat, und sagt sonst, dass sie fehlt', async () => {
+    const m = await setup();
+    await m.link.open(A, false);
+    m.editor.changed = true;
+    m.editor.late = 2;
+    m.editor.next = bytes('neu');
+    expect(await m.link.run(A, 'code', { open: true })).toEqual({ result: 'ok', bytes: bytes('neu') });
+    m.editor.late = 99;
+    expect(await m.link.run(A, 'code', { open: true })).toEqual({ result: 'ok', unsaved: true });
+  }, 10_000);
+
+  it('schließt beim nahtlosen Wechsel nur die alte Sitzung', async () => {
+    const m = await setup();
+    await m.link.open(A, false);
+    await m.link.open(A, false);
+    await m.link.close(A, 's1');
+    m.editor.next = bytes('neu');
+    expect((await m.link.save(A)).result).toBe('saved');
+    m.link.showSlide(A, 3);
+    expect(m.log.filter((l) => l[0] !== 'open')).toEqual([['close', 's1'], ['save', 's2'], ['slide', A, 3]]);
   });
 
   it('gibt null zurück, wenn der Editor nicht nutzbar ist, und meldet Konflikte als Fehler', async () => {

@@ -65,6 +65,22 @@ const CLIP: Record<string, string> = {
   upArrow: 'polygon(25% 100%, 75% 100%, 75% 35%, 100% 35%, 50% 0, 0 35%, 25% 35%)',
 };
 
+/** Frei gezeichnete Form (z. B. ein Symbol) als CSS-Umriss; undefined bei Bögen oder Formeln */
+function freeform(geom: El, box: Box): string | undefined {
+  const out: string[] = [];
+  for (const p of childEls(kid(geom, 'pathLst') ?? geom).filter((e) => e.localName === 'path')) {
+    const [sx, sy] = [box.w / (numAttr(p, 'w') || box.w), box.h / (numAttr(p, 'h') || box.h)];
+    for (const c of childEls(p)) {
+      const cmd = ({ moveTo: 'M', lnTo: 'L', cubicBezTo: 'C', quadBezTo: 'Q', close: 'Z' } as Record<string, string>)[c.localName ?? ''];
+      if (!cmd) return undefined;
+      const points = childEls(c).flatMap((pt) => [Number(pt.getAttribute('x')) * sx, Number(pt.getAttribute('y')) * sy]);
+      if (points.some((n) => !Number.isFinite(n))) return undefined;
+      out.push(`${cmd}${points.map((n) => Math.round(n * 10) / 10).join(' ')}`);
+    }
+  }
+  return out.length ? `path(evenodd, "${out.join('')}")` : undefined;
+}
+
 class DeckReader {
   readonly images: string[] = [];
   private imageIndex = new Map<string, number>();
@@ -302,6 +318,11 @@ async function readShapes(deck: DeckReader, ctx: SlideContext, part: Part, tree:
     if (geom === 'ellipse') s.borderRadius = '50%';
     else if (geom === 'roundRect') s.borderRadius = `${Math.round(Math.min(box.w, box.h) * 0.1667)}px`;
     else if (CLIP[geom]) s.clipPath = CLIP[geom]!;
+    const free = kid(kid(e, 'spPr'), 'custGeom');
+    if (free) {
+      const outline = freeform(free, box);
+      if (outline) s.clipPath = outline;
+    }
 
     if (e.localName === 'pic') {
       shape.image = await deck.image(part, path(e, 'blipFill/blip')?.getAttributeNS(R, 'embed'));

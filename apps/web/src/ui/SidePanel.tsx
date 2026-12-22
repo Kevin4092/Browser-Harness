@@ -1,4 +1,4 @@
-import { ArrowsInLineHorizontal, ArrowsOutLineHorizontal, At, BookmarkSimple, Check, DownloadSimple, FilePdf, X } from '@phosphor-icons/react';
+import { ArrowsIn, ArrowsOut, At, BookmarkSimple, Check, DownloadSimple, FilePdf, X } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JobView } from '@bh/agent-core';
 import type { FileChange, PreviewData } from '../agent/protocol';
@@ -11,6 +11,7 @@ import { OfficePreview } from './office/OfficePreview';
 import { isEditable, type OfficeDocState } from '../state/office-editors';
 import { TrackChanges } from './TrackChanges';
 import { ResearchProgress } from './ResearchProgress';
+import { SideGrip } from './SideGrip';
 
 const TABS: { id: SideTab; label: string }[] = [
   { id: 'todos', label: 'Aufgaben' },
@@ -19,7 +20,12 @@ const TABS: { id: SideTab; label: string }[] = [
   { id: 'browser', label: 'Browser' },
 ];
 
-export function SidePanel() {
+interface Big {
+  big: boolean;
+  onBig(big: boolean): void;
+}
+
+export function SidePanel({ big, onBig, onWidth }: Big & { onWidth(width: number | null): void }) {
   const side = useApp((s) => s.side);
   const todos = useApp((s) => s.session.todos);
   const changedCount = useApp((s) => Object.keys(s.changed).length);
@@ -30,6 +36,7 @@ export function SidePanel() {
   const jobsRunning = runningJobs === 1 ? '1 Hintergrundaufgabe läuft' : `${runningJobs} Hintergrundaufgaben laufen`;
   return (
     <aside className="sidepanel" aria-label="Seitenbereich" data-tour="seitenbereich">
+      <SideGrip onWidth={onWidth} />
       <div className="sidepanel-head">
         <div className="tabs" role="tablist" aria-label="Seitenbereich">
           {TABS.filter((t) => t.id !== 'browser' || hasBrowser).map((t) => (
@@ -58,7 +65,7 @@ export function SidePanel() {
       </div>
       <div className="sidepanel-body" role="tabpanel" id={`panel-${side.tab}`} aria-labelledby={`tab-${side.tab}`}>
         {side.tab === 'todos' && <Todos />}
-        {side.tab === 'preview' && <Preview />}
+        {side.tab === 'preview' && <Preview big={big} onBig={onBig} />}
         {side.tab === 'changes' && <Changes />}
         {side.tab === 'browser' && hasBrowser && <BrowserView />}
       </div>
@@ -138,19 +145,21 @@ function Todos() {
 
 const CODE_EXT = new Set(['py', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'json', 'sh', 'bat', 'ps1', 'sql', 'yaml', 'yml', 'toml', 'ini', 'xml', 'css', 'java', 'c', 'cpp', 'cs', 'go', 'rs', 'rb', 'php', 'r']);
 
+/** Fließtext in Lesebreite; CSV, Protokolle und Unbekanntes behalten die volle Breite */
+const PROSE_EXT = new Set(['txt', 'text', 'md', 'markdown']);
+
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace('.', ',')} KB`;
   return `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
 }
 
-function Preview() {
+function Preview({ big, onBig }: Big) {
   const path = useApp((s) => s.previewPath);
   const version = useApp((s) => s.filesVersion);
   const knowledgeOk = useApp((s) => s.knowledge.status === 'ready');
-  const narrow = useApp((s) => s.sideNarrow);
   const live = useApp((s) => s.settings.liveView);
-  const working = useApp((s) => s.live.running && Object.values(s.session.tools).some((t) => !t.result && ['OfficeEdit', 'OfficeScript'].includes(t.call?.name ?? '') && String(t.call!.input.path ?? '').replace(/^(\.?\/)+/, '') === s.previewPath));
+  const working = useApp((s) => s.live.running && Object.values(s.session.tools).some((t) => !t.result && ['OfficeEdit', 'OfficeScript', 'SlidesEdit'].includes(t.call?.name ?? '') && String(t.call!.input.path ?? '').replace(/^(\.?\/)+/, '') === s.previewPath));
   const editor = useApp((s) => !!s.config?.features.officeEditor && !!path && isEditable(path) && s.office[path]?.status !== 'failed');
   const pdf = useApp((s) => !!s.config?.features.officeEditor && !!path && isEditable(path));
   const doc = useApp((s) => (path ? s.office[path] : undefined));
@@ -168,14 +177,16 @@ function Preview() {
   return (
     <div className={`preview${editor ? ' is-editor' : ''}`}>
       <header className="preview-head">
-        <h2 className="preview-title" title={path}>
-          {name}
-        </h2>
-        <p className="quiet small">
-          {path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Arbeitsordner'}
-          {data && 'size' in data && !editor ? ` · ${formatBytes(data.size)}` : ''}
-          {editor && <span role="status"> · {officeStatusText(doc, working)}</span>}
-        </p>
+        <div className="preview-name">
+          <h2 className="preview-title" title={path}>
+            {name}
+          </h2>
+          <p className="quiet small">
+            {path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Arbeitsordner'}
+            {data && 'size' in data && !editor ? ` · ${formatBytes(data.size)}` : ''}
+            {editor && <span role="status"> · {officeStatusText(doc, working)}</span>}
+          </p>
+        </div>
         {doc?.status === 'failed' && <p className="quiet small">Der Office-Editor ist gerade nicht nutzbar, deshalb nur die Ansicht. {doc.error}</p>}
         {working && !editor && (
           <p className="live-state" role="status">
@@ -199,11 +210,9 @@ function Preview() {
               <FilePdf size={14} aria-hidden /> Als PDF
             </button>
           )}
-          {(document || data?.kind === 'pdf') && (
-            <button type="button" className="quiet-btn only-wide" onClick={() => app.setSideNarrow(!narrow)}>
-              {narrow ? <ArrowsOutLineHorizontal size={14} aria-hidden /> : <ArrowsInLineHorizontal size={14} aria-hidden />} {narrow ? 'Breiter' : 'Schmaler'}
-            </button>
-          )}
+          <button type="button" className="quiet-btn" data-big-toggle title={big ? 'Zurück (Esc)' : 'Über die ganze Arbeitsfläche'} onClick={() => onBig(!big)}>
+            {big ? <ArrowsIn size={14} aria-hidden /> : <ArrowsOut size={14} aria-hidden />} {big ? 'Verkleinern' : 'Groß ansehen'}
+          </button>
           {document && (
             <label className="live-toggle" title="Zeigt von selbst das Dokument, an dem ich gerade arbeite">
               <input type="checkbox" checked={live} onChange={(e) => void app.updateSettings({ liveView: e.target.checked }, false)} /> Live mitlaufen
@@ -224,6 +233,7 @@ function officeStatusText(doc: OfficeDocState | undefined, working: boolean): st
   if (!doc || doc.status === 'loading') return 'wird geöffnet …';
   if (doc.error) return doc.error;
   if (working) return 'ich arbeite gerade daran …';
+  if (doc.refreshing) return 'wird aktualisiert …';
   return doc.saving ? 'wird gespeichert …' : 'wird von selbst gespeichert';
 }
 
@@ -247,7 +257,7 @@ function PreviewBody({ data }: { data: PreviewData }) {
           <button type="button" className="link small" onClick={() => setSource(!source)}>
             {source ? 'Formatiert anzeigen' : 'Quelltext anzeigen'}
           </button>
-          {source || target?.line ? <LineNumbered text={data.text} highlight={target?.line} /> : <Markdown text={data.text} className="preview-doc" />}
+          {source || target?.line ? <LineNumbered text={data.text} prose highlight={target?.line} /> : <Markdown text={data.text} className="preview-doc" />}
         </>
       );
     case 'office':
@@ -257,7 +267,7 @@ function PreviewBody({ data }: { data: PreviewData }) {
     case 'text':
       return (
         <>
-          <LineNumbered text={data.text} code={CODE_EXT.has(data.language ?? '')} highlight={target?.line} />
+          <LineNumbered text={data.text} code={CODE_EXT.has(data.language ?? '')} prose={PROSE_EXT.has(data.language ?? '')} highlight={target?.line} />
           {data.truncated && <p className="quiet small">Nur der Anfang der Datei wird angezeigt.</p>}
         </>
       );
@@ -294,14 +304,14 @@ function PreviewBody({ data }: { data: PreviewData }) {
   }
 }
 
-function LineNumbered({ text, code, highlight }: { text: string; code?: boolean; highlight?: number }) {
+function LineNumbered({ text, code, prose, highlight }: { text: string; code?: boolean; prose?: boolean; highlight?: number }) {
   const lines = useMemo(() => text.replace(/\r\n/g, '\n').split('\n').slice(0, 5000), [text]);
   const ref = useRef<HTMLOListElement>(null);
   useEffect(() => {
     if (highlight) ref.current?.children[highlight - 1]?.scrollIntoView({ block: 'center' });
   }, [highlight, text]);
   return (
-    <ol className={`lines${code ? ' is-code' : ''}`} ref={ref}>
+    <ol className={`lines${code ? ' is-code' : ''}${prose ? ' is-prose' : ''}`} ref={ref}>
       {lines.map((l, i) => (
         <li key={i} className={highlight === i + 1 ? 'is-target' : undefined}>
           <span>{l || ' '}</span>

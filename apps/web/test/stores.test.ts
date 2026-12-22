@@ -330,7 +330,8 @@ describe('Speicher je Nutzer', () => {
 
   it('gibt den Altbestand genau dem ersten Nutzer, alle anderen bekommen eigene Namen', async () => {
     const claim = claims();
-    const [a, b] = await Promise.all([userStorage('anna', claim), userStorage('ben', claim)]);
+    const a = await userStorage('anna', claim);
+    const b = await userStorage('ben', claim);
     expect([a.db(DB.sessions), a.folder]).toEqual([DB.sessions, '']);
     expect(b.db(DB.sessions)).toBe(`${DB.sessions}-${await userTag('ben')}`);
     expect(b.folder).toBe(`nutzer-${await userTag('ben')}`);

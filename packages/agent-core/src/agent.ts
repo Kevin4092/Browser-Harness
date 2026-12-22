@@ -191,7 +191,7 @@ export interface ContextBreakdown {
   parts: { label: string; tokens: number }[];
 }
 
-const FILE_TOOLS_FOR_NESTED = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'List', 'Glob', 'Grep', 'NotebookEdit', 'CreateDocument', 'OfficeEdit']);
+const FILE_TOOLS_FOR_NESTED = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'List', 'Glob', 'Grep', 'NotebookEdit', 'CreateDocument', 'OfficeEdit', 'SlidesEdit']);
 
 export class Agent {
   readonly state: SessionState;
