@@ -62,6 +62,8 @@ export function describeTool(entry: ToolEntry): ToolDescription {
     }
     case 'CreateDocument':
       return { icon: 'document', verb: 'Erstellt', object: base(i.path) };
+    case 'OfficeEdit':
+      return { icon: 'document', verb: 'Ändert', object: base(i.path), suffix: i.track_changes ? 'mit Änderungsverfolgung' : undefined };
     case 'PdfFormFields':
       return { icon: 'form', verb: 'Liest die Formularfelder aus', object: base(i.path) };
     case 'PdfFormFill':

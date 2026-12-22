@@ -7,6 +7,7 @@ import { Sidebar } from '../ui/Sidebar';
 import { AdminView } from './AdminView';
 import { ArchiveView } from './ArchiveView';
 import { AssistantsView } from './AssistantsView';
+import { SchedulesView } from './SchedulesView';
 import { Announcements } from '../ui/Announcements';
 import { Tour } from '../ui/features/Tour';
 import { HelpView } from './HelpView';
@@ -45,7 +46,6 @@ export function App() {
   if (phase === 'booting') {
     return (
       <div className="boot" aria-busy="true">
-        <p className="wordmark">Browser Harness</p>
         <p className="quiet">Wird gestartet …</p>
       </div>
     );
@@ -53,7 +53,6 @@ export function App() {
   if (phase === 'offline' || phase === 'error') {
     return (
       <div className="boot">
-        <p className="wordmark">Browser Harness</p>
         <h1 className="boot-title">{phase === 'offline' ? 'Der Server ist gerade nicht erreichbar.' : 'Das hat nicht geklappt.'}</h1>
         <p className="quiet">{phase === 'offline' ? 'Prüfe deine Verbindung zum Firmennetz und versuche es noch einmal.' : message}</p>
         {phase === 'offline' && message && <p className="quiet small">{message}</p>}
@@ -79,6 +78,7 @@ export function App() {
           {view === 'help' && <HelpView />}
           {view === 'archive' && <ArchiveView />}
           {view === 'assistants' && <AssistantsView />}
+          {view === 'schedules' && <SchedulesView />}
         </div>
       )}
       <Dialogs />

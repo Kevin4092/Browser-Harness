@@ -119,7 +119,7 @@ function PermissionPrompt({ request }: { request: Extract<PendingRequest, { type
           <label htmlFor={`rule-${request.id}`}>Diese Regel künftig ohne Rückfrage erlauben:</label>
           <input id={`rule-${request.id}`} autoFocus value={rule} onChange={(e) => setRule(e.target.value)} />
           <p className="quiet small">
-            Muster wie <strong>Write(Berichte/**)</strong> für Pfade oder <strong>Shell(ls *)</strong> für Befehle. Löschen fragt trotzdem immer, Firmenregeln gehen vor.
+            Vor dem Löschen frage ich trotzdem immer.
           </p>
           <div className="scope-choice" role="radiogroup" aria-label="Gültigkeit">
             <label className={`choice${scope === 'workspace' ? ' is-on' : ''}${!hasFolder ? ' is-disabled' : ''}`}>

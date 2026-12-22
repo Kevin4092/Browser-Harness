@@ -93,4 +93,5 @@ export const DB = {
   settings: 'bh-settings',
   textCache: 'bh-textcache',
   vectors: 'bh-vectors',
+  schedules: 'bh-schedules',
 } as const;

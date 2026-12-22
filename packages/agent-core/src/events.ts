@@ -96,7 +96,8 @@ export interface PlanApproval {
 
 /** Interaktive Rückfragen an die Oberfläche */
 export interface HostCallbacks {
-  requestPermission(req: PermissionRequest): Promise<PermissionDecision>;
+  /** `signal` (optional): Abbruch zieht die offene Rückfrage in der Oberfläche zurück */
+  requestPermission(req: PermissionRequest, signal?: AbortSignal): Promise<PermissionDecision>;
   /** Antworten je Frage (Label oder Freitext) */
   askUser(questions: Question[], signal: AbortSignal): Promise<string[][]>;
   approvePlan(plan: string, signal: AbortSignal): Promise<PlanApproval>;

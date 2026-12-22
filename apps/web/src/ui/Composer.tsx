@@ -149,8 +149,17 @@ export function applyComposerInsert(current: string, insert: ComposerInsert): st
   return insert.text;
 }
 
+/** Entwurf über das Ausblenden hinweg (bei Rückfragen ersetzt das Rückfragefeld die Eingabe) */
+let savedDraft = '';
+
 export function Composer() {
-  const [text, setText] = useState('');
+  const [text, setTextState] = useState(() => savedDraft);
+  const setText: typeof setTextState = (v) =>
+    setTextState((cur) => {
+      const next = typeof v === 'function' ? v(cur) : v;
+      savedDraft = next;
+      return next;
+    });
   const [images, setImages] = useState<string[]>([]);
   const [sel, setSel] = useState(0);
   const [caret, setCaret] = useState(0);
@@ -187,6 +196,7 @@ export function Composer() {
 
   useEffect(() => {
     if (!insert) return;
+    app.consumeComposerInsert(insert.nonce);
     let next = insert.text;
     setText((cur) => {
       next = applyComposerInsert(cur, insert);
@@ -316,6 +326,14 @@ export function Composer() {
     else if (d === 'send') sendNow(queued.later);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, anyPending]);
+
+  const hasFiles = atts.length > 0 || images.length > 0;
+  useEffect(() => {
+    app.composerHasFiles = hasFiles;
+    return () => {
+      app.composerHasFiles = false;
+    };
+  }, [hasFiles]);
 
   function updateAtt(id: number, patch: Partial<PendingAttachment>) {
     setAtts((l) => l.map((a) => (a.id === id ? { ...a, ...patch } : a)));

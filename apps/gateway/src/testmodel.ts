@@ -59,7 +59,8 @@ type Intent =
   | { kind: 'ask'; rest: string }
   | { kind: 'document'; path: string; format: string; markdown: string }
   | { kind: 'write'; path: string; content: string }
-  | { kind: 'replace'; path: string; from: string; to: string }
+  | { kind: 'replace'; path: string; from: string; to: string; track?: boolean }
+  | { kind: 'cell'; path: string; cell: string; value: string | number }
   | { kind: 'delete'; paths: string[] }
   | { kind: 'grep'; pattern: string; path?: string }
   | { kind: 'glob'; pattern: string }
@@ -94,12 +95,18 @@ export function detectIntent(text: string): Intent {
   if ((m = t.match(new RegExp(`(?:erstelle|schreibe|lege(?:\\s+an)?|erzeuge)\\s+(?:(?:ein(?:e|en)?|die|das)\\s+)?(?:(?:datei|textdatei|notiz)\\s+)?${Q}?([^\\s"“”„'«»]+\\.[A-Za-z0-9]{1,8})${Q}?\\s+(?:mit(?:\\s+dem\\s+inhalt)?|und schreibe(?:\\s+hinein)?|inhalt)\\s*:?\\s*([\\s\\S]+)$`, 'i')))) {
     return { kind: 'write', path: m[1]!, content: unq(m[2]!) };
   }
-  // Ersetzen
+  // Excel-Zelle setzen: „setze B2 auf 150 in zahlen.xlsx“
+  if ((m = t.match(/setze\s+(?:(?:die\s+)?zelle\s+)?([A-Za-z]{1,3}\d+)\s+auf\s+(.+?)\s+in\s+(\S+\.xlsx)/i))) {
+    const v = unq(m[2]!);
+    return { kind: 'cell', cell: m[1]!.toUpperCase(), value: /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v, path: m[3]!.replace(/[.,;]$/, '') };
+  }
+  // Ersetzen (in Word-Dateien auf Wunsch als Änderungsverfolgung)
+  const track = /nachverfolg|änderungsverfolgung|markier/i.test(t);
   if ((m = t.match(new RegExp(`ersetze\\s+${Q}([\\s\\S]+?)${Q}\\s+(?:durch|mit)\\s+${Q}([\\s\\S]*?)${Q}\\s+in\\s+${Q}?([^\\s"“”„'«»]+)${Q}?`, 'i')))) {
-    return { kind: 'replace', from: m[1]!, to: m[2]!, path: m[3]! };
+    return { kind: 'replace', from: m[1]!, to: m[2]!, path: m[3]!, track };
   }
   if ((m = t.match(/ersetze\s+(\S+)\s+(?:durch|mit)\s+(\S+)\s+in\s+(\S+)/i))) {
-    return { kind: 'replace', from: m[1]!, to: m[2]!, path: m[3]!.replace(/[.,;]$/, '') };
+    return { kind: 'replace', from: m[1]!, to: m[2]!, path: m[3]!.replace(/[.,;]$/, ''), track };
   }
   // Löschen
   if ((m = t.match(/(?:lösche|loesche|löschen|entferne)\s+(?:(?:die|das|den)\s+)?(?:dateien?\s+)?([\s\S]+)$/i))) {
@@ -302,10 +309,18 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
     const intent = detectIntent(userText);
     const last = results[results.length - 1]!;
     const lastFailed = readResult(last.content).error;
-    if (intent.kind === 'replace' && !calledNames.includes('Edit') && calledNames.includes('Read') && has('Edit') && !lastFailed) {
+    const office = (intent.kind === 'replace' || intent.kind === 'cell') && /\.(docx|xlsx)$/i.test(intent.path);
+    const editName = office ? 'OfficeEdit' : 'Edit';
+    if (intent.kind === 'replace' && !calledNames.includes(editName) && calledNames.includes('Read') && has(editName) && !lastFailed) {
+      const args = office
+        ? { path: intent.path, replacements: [{ find: intent.from, replace: intent.to }], ...(intent.track ? { track_changes: true } : {}) }
+        : { path: intent.path, old_string: intent.from, new_string: intent.to };
+      return withThink({ text: `Ich ersetze „${intent.from}“ durch „${intent.to}“ in \`${intent.path}\`.`, calls: [{ name: editName, args }] }, editName, intent);
+    }
+    if (intent.kind === 'cell' && !calledNames.includes('OfficeEdit') && calledNames.includes('Read') && has('OfficeEdit') && !lastFailed) {
       return withThink(
-        { text: `Ich ersetze „${intent.from}“ durch „${intent.to}“ in \`${intent.path}\`.`, calls: [{ name: 'Edit', args: { path: intent.path, old_string: intent.from, new_string: intent.to } }] },
-        'Edit',
+        { text: `Ich setze ${intent.cell} auf ${intent.value}.`, calls: [{ name: 'OfficeEdit', args: { path: intent.path, cells: [{ cell: intent.cell, value: intent.value }] } }] },
+        'OfficeEdit',
         intent,
       );
     }
@@ -314,7 +329,7 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
     const ids = new Set((lastAssistant?.tool_calls ?? []).map((c) => c.id));
     const lastStep = results.filter((r) => !ids.size || (r.id !== undefined && ids.has(r.id)));
     const parts = (lastStep.length ? lastStep : [last]).map(describe);
-    if (intent.kind === 'replace' && calledNames.includes('Edit') && !lastFailed) {
+    if ((intent.kind === 'replace' || intent.kind === 'cell') && calledNames.includes(editName) && !lastFailed) {
       return withThink({ text: `Fertig. ${parts.join('\n\n')}` });
     }
     return withThink({ text: parts.join('\n\n') });
@@ -322,7 +337,7 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
 
   // Planmodus: nur Lesewerkzeuge plus ExitPlanMode
   // Python/Shell laufen im Planmodus schreibgeschützt und zählen nicht als ändernd
-  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument'].some(has);
+  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument', 'OfficeEdit'].some(has);
   if (has('ExitPlanMode') && !mutating) {
     return withThink(
       { text: 'Ich habe mir die Aufgabe angesehen und lege dir einen Plan vor.', calls: [{ name: 'ExitPlanMode', args: { plan: genericPlan(userText) } }] },
@@ -359,6 +374,8 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
         : unavailable('CreateDocument');
     case 'write':
       return has('Write') ? call('Write', { path: intent.path, content: intent.content }, `Ich lege \`${intent.path}\` an.`) : unavailable('Write');
+    case 'cell':
+      return has('Read') ? call('Read', { path: intent.path }, `Zuerst lese ich \`${intent.path}\`.`) : unavailable('OfficeEdit');
     case 'replace':
       return has('Read') ? call('Read', { path: intent.path }, `Zuerst lese ich \`${intent.path}\`.`) : has('Edit') ? call('Edit', { path: intent.path, old_string: intent.from, new_string: intent.to }) : unavailable('Edit');
     case 'delete':

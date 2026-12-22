@@ -11,6 +11,7 @@ import { createDocx } from './create-docx.js';
 import { createPdf } from './create-pdf.js';
 import { createPptx } from './create-pptx.js';
 import { createXlsx } from './create-xlsx.js';
+import { editDocx, editXlsx } from './edit-office.js';
 import { detectKind, looksBinary } from './detect.js';
 import { fillPdfForm, listPdfFormFields } from './forms.js';
 import {
@@ -98,5 +99,6 @@ export function createDocumentService(options: DocumentServiceOptions = {}): Doc
     create,
     listPdfFormFields: (bytes: Uint8Array): Promise<PdfFormField[]> => listPdfFormFields(bytes),
     fillPdfForm: (bytes, values, flatten) => fillPdfForm(bytes, values, flatten),
+    editOffice: (bytes, kind, spec) => (kind === 'docx' ? editDocx(bytes, spec) : editXlsx(bytes, spec)),
   };
 }

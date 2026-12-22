@@ -172,7 +172,7 @@ async function checkWritableText(ctx: ToolContext, path: string, requireRead: bo
   const kind = detectKind(ctx, path, st ? (await ctx.fs.readFile(path)).subarray(0, 8192) : undefined);
   if (kind !== 'text' && (st || kind !== 'binary')) {
     if (DOCUMENT_KINDS.has(kind) || kind === 'image')
-      return `${path} ist keine Textdatei (${kind}). Für Word/Excel/PowerPoint/PDF nutze CreateDocument (neu erstellen) oder Python (mit Formatierung ändern).`;
+      return `${path} ist keine Textdatei (${kind}). Bestehende Word-/Excel-Dateien änderst du mit OfficeEdit, neue erstellt CreateDocument; für PowerPoint/PDF nutze Python.`;
   }
   if (st && requireRead && !ctx.workspace.wasRead(path)) return `Lies ${path} zuerst mit Read, bevor du die Datei änderst.`;
   if (st) {
@@ -306,7 +306,7 @@ export const EditTool: Tool<EditInput> = {
 - Die Datei muss vorher mit Read gelesen worden sein.
 - old_string muss exakt (inkl. Leerzeichen/Einrückung) und eindeutig vorkommen — ohne die Zeilennummern aus Read. Gib bei Bedarf umgebende Zeilen mit an.
 - replace_all: true ersetzt alle Vorkommen (z. B. Umbenennungen).
-- Für Word/Excel-Dateien nutze Python.`,
+- Für Word/Excel-Dateien nutze OfficeEdit.`,
   parameters: {
     type: 'object',
     properties: {

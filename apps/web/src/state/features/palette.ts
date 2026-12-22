@@ -10,7 +10,7 @@ import { fileSuggestions } from '../../ui/Composer';
 
 export type PaletteGroup = 'actions' | 'sessions' | 'assistants' | 'commands' | 'files';
 
-export type PaletteAction = 'new' | 'temporary' | 'folder' | 'knowledge' | 'settings' | 'help' | 'theme' | 'tour' | 'import';
+export type PaletteAction = 'new' | 'temporary' | 'folder' | 'knowledge' | 'schedules' | 'settings' | 'help' | 'theme' | 'tour' | 'import';
 
 export type PaletteTarget =
   | { kind: 'action'; action: PaletteAction }
@@ -57,6 +57,7 @@ const ACTIONS: { action: PaletteAction; label: string; keywords: string[] }[] = 
   { action: 'knowledge', label: 'Wissen', keywords: ['wissensdatenbank'] },
   { action: 'settings', label: 'Einstellungen', keywords: ['optionen', 'gedächtnis'] },
   { action: 'help', label: 'Hilfe', keywords: ['beispiele'] },
+  { action: 'schedules', label: 'Geplante Aufgaben', keywords: ['zeitplan', 'termin', 'wiederkehrend'] },
   { action: 'theme', label: 'Hell/Dunkel', keywords: ['dunkelmodus', 'darstellung', 'design', 'theme'] },
   { action: 'tour', label: 'Rundgang', keywords: ['einführung', 'tour'] },
   { action: 'import', label: 'Sitzung importieren', keywords: ['datei laden'] },
@@ -188,7 +189,7 @@ export function rankPalette(input: string, src: PaletteSources): PaletteSection[
 /** Der Ausschnitt des AppControllers, den die Palette braucht */
 export interface PaletteApp {
   readonly state: { view: string; folders: readonly unknown[]; live: { running: boolean } };
-  go(view: 'work' | 'start' | 'knowledge' | 'settings' | 'help'): void;
+  go(view: 'work' | 'start' | 'knowledge' | 'schedules' | 'settings' | 'help'): void;
   toast(text: string, tone?: 'info' | 'warning' | 'error'): void;
   newSession(opts?: { temporary?: boolean }): Promise<void>;
   pickFolder(): Promise<void>;
@@ -267,6 +268,7 @@ async function runAction(action: PaletteAction, host: PaletteHost): Promise<void
       await app.pickFolder();
       return;
     case 'knowledge':
+    case 'schedules':
     case 'settings':
     case 'help':
       app.go(action);

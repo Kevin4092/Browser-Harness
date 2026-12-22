@@ -72,6 +72,17 @@ describe('Testmodell über OpenAIClient', () => {
     expect(out.text).toMatch(/Fertig/);
   });
 
+  it('Word und Excel: Read, dann OfficeEdit', async () => {
+    const { model } = client();
+    const tools = [...ALL_TOOLS, tool('OfficeEdit')];
+    const w = await run(model, 'ersetze "drei" durch "sechs" in Vertrag.docx mit Änderungsverfolgung', { Read: 'Frist drei Monate', OfficeEdit: 'Geändert' }, tools);
+    expect(w.calls.map((c) => c.name)).toEqual(['Read', 'OfficeEdit']);
+    expect(w.calls[1]!.args).toEqual({ path: 'Vertrag.docx', replacements: [{ find: 'drei', replace: 'sechs' }], track_changes: true });
+    expect(w.text).toMatch(/Fertig/);
+    const x = await run(model, 'setze B2 auf 1500 in Umsatz.xlsx', { Read: 'Tabelle', OfficeEdit: 'Geändert' }, tools);
+    expect(x.calls[1]!.args).toEqual({ path: 'Umsatz.xlsx', cells: [{ cell: 'B2', value: 1500 }] });
+  });
+
   it('bei Lesefehler kein Edit, sondern Erklärung', async () => {
     const { model } = client();
     const out = await run(model, 'ersetze alt durch neu in weg.txt', { Read: 'Fehler: Datei nicht gefunden' });

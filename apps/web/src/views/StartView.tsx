@@ -34,7 +34,6 @@ export function StartView() {
   return (
     <div className="start">
       <header className="start-top">
-        <span className="wordmark">Browser Harness</span>
         <nav aria-label="Hauptnavigation" className="start-nav">
           {sessions.length > 0 && (
             <button type="button" className="quiet-btn" onClick={() => app.go('work')}>

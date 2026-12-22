@@ -49,7 +49,7 @@ peer.handle({
       python,
       shell,
       host: {
-        requestPermission: (req) => peer.call('requestPermission', req),
+        requestPermission: (req, signal) => peer.call('requestPermission', req, { signal }),
         askUser: (questions, signal) => peer.call('askUser', { questions }, { signal }),
         approvePlan: (plan, signal) => peer.call('approvePlan', { plan }, { signal }),
       },

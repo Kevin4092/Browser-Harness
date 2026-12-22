@@ -736,3 +736,53 @@
 .vbar:last-child span {
   background: var(--ink);
 }
+
+.settings-advanced {
+  margin-top: 2.4rem;
+}
+
+.settings-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.settings-advanced[open] > summary {
+  color: var(--ink);
+}
+
+/* Geplante Aufgaben */
+.schedule-list {
+  margin-top: var(--s-4);
+}
+
+.schedule-when {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--s-3);
+}
+
+.assistant-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.schedule-card {
+  flex-wrap: wrap;
+}
+
+.schedule-card .assistant-actions {
+  flex-basis: 100%;
+  align-items: center;
+  padding-left: calc(28px + 0.9rem);
+}
+
+.schedule-card.is-paused .assistant-body > strong {
+  color: var(--ink-3);
+}
+
+.schedule-issue {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}

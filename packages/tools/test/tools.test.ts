@@ -100,6 +100,31 @@ describe('CreateDocument', () => {
   });
 });
 
+describe('OfficeEdit', () => {
+  it('ändert Word und Excel gezielt, verlangt vorher Read und lässt sich zurückspulen', async () => {
+    const fs = new MemoryFs('P');
+    fs.writeSync('vertrag.docx', await documents.create({ format: 'docx', markdown: '# Vertrag\n\nDie Frist beträgt **drei** Monate.' }));
+    fs.writeSync('zahlen.xlsx', await documents.create({ format: 'xlsx', sheets: [{ name: 'Umsatz', rows: [['Monat', 'Betrag'], ['Januar', 1200]] }] }));
+    const { agent, results } = await run(fs, [
+      { tools: [{ name: 'OfficeEdit', arguments: { path: 'vertrag.docx', replacements: [{ find: 'drei', replace: 'sechs' }] } }] },
+      { tools: [{ name: 'Read', arguments: { path: 'vertrag.docx' } }, { name: 'Read', arguments: { path: 'zahlen.xlsx' } }] },
+      { tools: [{ name: 'OfficeEdit', arguments: { path: 'vertrag.docx', replacements: [{ find: 'vier', replace: 'fünf' }] } }] },
+      { tools: [{ name: 'OfficeEdit', arguments: { path: 'vertrag.docx', replacements: [{ find: 'drei', replace: 'sechs' }], track_changes: true } }] },
+      { tools: [{ name: 'OfficeEdit', arguments: { path: 'zahlen.xlsx', cells: [{ cell: 'B2', value: 1500 }, { cell: 'B3', value: '=B2*2' }] } }] },
+      { tools: [{ name: 'Read', arguments: { path: 'vertrag.docx' } }, { name: 'Read', arguments: { path: 'zahlen.xlsx' } }] },
+    ]);
+    expect(results[0]).toMatch(/zuerst mit Read/);
+    expect(results[3]).toMatch(/steht nicht im Dokument/);
+    expect(results[4]).toMatch(/vertrag\.docx geändert \(1 Absatz\)/);
+    expect(results[4]).toMatch(/Änderungsverfolgung/);
+    expect(results[5]).toMatch(/Umsatz!B2: 1200 → 1500/);
+    expect(results[6]).toContain('sechs');
+    expect(results[7]).toContain('1500');
+    await agent.rewind(0);
+    expect((await documents.extract(await fs.readFile('zahlen.xlsx'), 'zahlen.xlsx')).text).toContain('1200');
+  });
+});
+
 describe('Shell', () => {
   it('rm landet im Papierkorb und lässt sich zurückspulen', async () => {
     const fs = new MemoryFs('P', { 'a.log': 'x', 'b.log': 'y', 'c.txt': 'z' });

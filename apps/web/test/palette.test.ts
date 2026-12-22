@@ -226,8 +226,8 @@ describe('Befehlspalette: Ausführen', () => {
 
   it('Ansichten, Ordnerwahl und Hell/Dunkel', async () => {
     const h = host();
-    for (const action of ['knowledge', 'settings', 'help', 'folder', 'theme'] as const) await runPaletteEntry({ kind: 'action', action }, h);
-    expect(h.app.go.mock.calls).toEqual([['knowledge'], ['settings'], ['help']]);
+    for (const action of ['knowledge', 'schedules', 'settings', 'help', 'folder', 'theme'] as const) await runPaletteEntry({ kind: 'action', action }, h);
+    expect(h.app.go.mock.calls).toEqual([['knowledge'], ['schedules'], ['settings'], ['help']]);
     expect(h.app.pickFolder).toHaveBeenCalled();
     expect(h.app.updateSettings).toHaveBeenCalledWith({ theme: 'dark' });
     const dark = { ...host(), isDark: () => true };

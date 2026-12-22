@@ -1,0 +1,418 @@
+/**
+ * Gezielte Änderungen an bestehenden Word- (.docx) und Excel-Dateien (.xlsx).
+ *
+ * Bearbeitet wird direkt das XML im ZIP: Alles, was nicht geändert wird (Layout, Formatvorlagen,
+ * Kopf-/Fußzeilen, Bilder, Formeln, Zellformate), bleibt Byte für Byte erhalten.
+ *
+ * Word: Textstellen ersetzen — auch wenn Word den Text auf mehrere „Runs“ verteilt hat. Die Ersetzung
+ * übernimmt die Formatierung der ersten betroffenen Stelle. Optional als Änderungsverfolgung
+ * (w:del/w:ins), die man in Word annehmen oder ablehnen kann.
+ *
+ * Excel: Zellwerte und Formeln setzen; das Zellformat (Stil) bleibt. Formeln werden beim nächsten Öffnen
+ * in Excel neu berechnet.
+ */
+import type { OfficeEditResult, OfficeEditSpec } from '@bh/agent-core';
+import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
+import JSZip from 'jszip';
+
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+
+type El = Element;
+
+function parse(xml: string): Document {
+  const errors: string[] = [];
+  const doc = new DOMParser({ errorHandler: { warning: () => {}, error: (msg: string) => void errors.push(msg), fatalError: (msg: string) => void errors.push(msg) } }).parseFromString(xml, 'text/xml');
+  if (errors.length) throw new Error(`Die Datei ist beschädigt (XML): ${errors[0]}`);
+  return doc as unknown as Document;
+}
+
+const serialize = (doc: Document) => new XMLSerializer().serializeToString(doc as never);
+
+function byTag(root: Document | El, ns: string, name: string): El[] {
+  return Array.from(root.getElementsByTagNameNS(ns, name) as unknown as ArrayLike<El>);
+}
+
+function childEls(el: El): El[] {
+  return Array.from(el.childNodes as unknown as ArrayLike<Node>).filter((n): n is El => n.nodeType === 1);
+}
+
+function firstChild(el: El, ns: string, name: string): El | undefined {
+  return childEls(el).find((c) => c.namespaceURI === ns && c.localName === name);
+}
+
+function setText(doc: Document, el: El, text: string): void {
+  while (el.firstChild) el.removeChild(el.firstChild);
+  el.appendChild(doc.createTextNode(text));
+  if (/^\s|\s$|\s\s/.test(text)) el.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+}
+
+function textEl(doc: Document, ns: string, qname: string, text: string): El {
+  const el = doc.createElementNS(ns, qname) as El;
+  el.appendChild(doc.createTextNode(text));
+  el.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+  return el;
+}
+
+// ───────────────────────── Word ─────────────────────────
+
+interface Seg {
+  t: El;
+  start: number;
+  len: number;
+}
+
+/** w:t-Elemente, die direkt zu diesem Absatz gehören (nicht zu einem verschachtelten Absatz in einem Textfeld) */
+function segments(p: El): Seg[] {
+  const segs: Seg[] = [];
+  let pos = 0;
+  for (const t of byTag(p, W, 't')) {
+    let a: Node | null = t.parentNode;
+    while (a && !(a.nodeType === 1 && (a as El).namespaceURI === W && (a as El).localName === 'p')) a = a.parentNode;
+    if (a !== p) continue;
+    const len = (t.textContent ?? '').length;
+    segs.push({ t, start: pos, len });
+    pos += len;
+  }
+  return segs;
+}
+
+const paragraphText = (p: El) =>
+  segments(p)
+    .map((s) => s.t.textContent ?? '')
+    .join('');
+
+function findAll(hay: string, needle: string, from = 0): number[] {
+  const out: number[] = [];
+  for (let i = hay.indexOf(needle, from); i >= 0; i = hay.indexOf(needle, i + needle.length)) out.push(i);
+  return out;
+}
+
+/** Markdown-Zeichen, die Read bei Word-Dateien einfügt, aber nicht im Dokument stehen */
+function stripMarkdown(s: string): string {
+  return s
+    .replace(/\\([\\`*_{}[\]()#+\-.!>|])/g, '$1')
+    .replace(/\*\*|__/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*]\s+/gm, '');
+}
+
+class WordEditor {
+  private nextId: number;
+  private readonly date = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+
+  constructor(
+    private readonly doc: Document,
+    xml: string,
+    private readonly author: string,
+  ) {
+    let max = 0;
+    for (const m of xml.matchAll(/w:id="(\d+)"/g)) max = Math.max(max, Number(m[1]));
+    this.nextId = max + 1;
+  }
+
+  paragraphs(): El[] {
+    return byTag(this.doc, W, 'p');
+  }
+
+  /** Ersetzt [a, b) im Absatz direkt */
+  replaceDirect(p: El, a: number, b: number, replace: string): void {
+    let first = true;
+    for (const s of segments(p)) {
+      if (s.start + s.len <= a || s.start >= b) continue;
+      const text = s.t.textContent ?? '';
+      const from = Math.max(a, s.start) - s.start;
+      const to = Math.min(b, s.start + s.len) - s.start;
+      setText(this.doc, s.t, text.slice(0, from) + (first ? replace : '') + text.slice(to));
+      first = false;
+    }
+  }
+
+  /** Ersetzt [a, b) im Absatz als Änderungsverfolgung */
+  replaceTracked(p: El, a: number, b: number, replace: string): void {
+    const doc = this.doc;
+    const hit = segments(p).filter((s) => s.start + s.len > a && s.start < b);
+    if (!hit.length) return;
+    let firstRPr: El | undefined;
+    let last: El | undefined;
+    for (const s of hit) {
+      const run = s.t.parentNode as El;
+      if (!run || run.namespaceURI !== W || run.localName !== 'r') throw new Error('Unerwarteter Aufbau im Word-Dokument.');
+      const rPr = firstChild(run, W, 'rPr');
+      if (!firstRPr) firstRPr = rPr;
+      const text = s.t.textContent ?? '';
+      const from = Math.max(a, s.start) - s.start;
+      const to = Math.min(b, s.start + s.len) - s.start;
+      const kids = childEls(run).filter((c) => c !== rPr);
+      const idx = kids.indexOf(s.t);
+      const mkRun = (content: El[]): El => {
+        const r = doc.createElementNS(W, 'w:r') as El;
+        if (rPr) r.appendChild(rPr.cloneNode(true));
+        for (const c of content) r.appendChild(c);
+        return r;
+      };
+      const before = [...kids.slice(0, idx).map((c) => c.cloneNode(true) as El), ...(from > 0 ? [textEl(doc, W, 'w:t', text.slice(0, from))] : [])];
+      const after = [...(to < text.length ? [textEl(doc, W, 'w:t', text.slice(to))] : []), ...kids.slice(idx + 1).map((c) => c.cloneNode(true) as El)];
+      const del = this.mark('w:del');
+      del.appendChild(mkRun([textEl(doc, W, 'w:delText', text.slice(from, to))]));
+      const parent = run.parentNode!;
+      if (before.length) parent.insertBefore(mkRun(before), run);
+      parent.insertBefore(del, run);
+      if (after.length) parent.insertBefore(mkRun(after), run);
+      parent.removeChild(run);
+      last = del;
+    }
+    if (replace && last) {
+      const ins = this.mark('w:ins');
+      const r = doc.createElementNS(W, 'w:r') as El;
+      if (firstRPr) r.appendChild(firstRPr.cloneNode(true));
+      r.appendChild(textEl(doc, W, 'w:t', replace));
+      ins.appendChild(r);
+      last.parentNode!.insertBefore(ins, last.nextSibling);
+    }
+  }
+
+  private mark(name: 'w:del' | 'w:ins'): El {
+    const el = this.doc.createElementNS(W, name) as El;
+    el.setAttributeNS(W, 'w:id', String(this.nextId++));
+    el.setAttributeNS(W, 'w:author', this.author);
+    el.setAttributeNS(W, 'w:date', this.date);
+    return el;
+  }
+}
+
+const WORD_PARTS = /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/;
+
+function partLabel(name: string): string {
+  if (name.includes('header')) return 'Kopfzeile';
+  if (name.includes('footer')) return 'Fußzeile';
+  if (name.includes('footnotes')) return 'Fußnote';
+  if (name.includes('endnotes')) return 'Endnote';
+  return 'Absatz';
+}
+
+export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise<OfficeEditResult> {
+  const reps = spec.replacements ?? [];
+  if (!reps.length) throw new Error('Für Word-Dateien sind replacements nötig.');
+  const zip = await JSZip.loadAsync(bytes);
+  const names = Object.keys(zip.files)
+    .filter((n) => WORD_PARTS.test(n))
+    .sort((a, b) => (a === 'word/document.xml' ? -1 : b === 'word/document.xml' ? 1 : a.localeCompare(b)));
+  if (!names.includes('word/document.xml')) throw new Error('Das ist keine gültige Word-Datei (word/document.xml fehlt).');
+  const parts = await Promise.all(
+    names.map(async (name) => {
+      const xml = await zip.file(name)!.async('string');
+      const doc = parse(xml);
+      return { name, doc, ed: new WordEditor(doc, xml, spec.author || 'KI-Assistent') };
+    }),
+  );
+
+  // Originaltexte der Absätze für die Vorschau
+  const original = new Map<El, string>();
+  const warnings: string[] = [];
+
+  for (const rep of reps) {
+    if (!rep.find) throw new Error('find darf nicht leer sein.');
+    let find = rep.find;
+    const count = (f: string) => parts.reduce((n, p) => n + p.ed.paragraphs().reduce((m, para) => m + findAll(paragraphText(para), f).length, 0), 0);
+    let n = count(find);
+    if (!n) {
+      const alt = stripMarkdown(find);
+      if (alt && alt !== find && count(alt)) {
+        find = alt;
+        n = count(alt);
+      }
+    }
+    const replace = find === rep.find ? rep.replace : stripMarkdown(rep.replace);
+    if (!n) {
+      const multi = find.includes('\n') ? ' Der Text darf nicht über mehrere Absätze gehen – ersetze jeden Absatz einzeln.' : '';
+      throw new Error(`„${short(rep.find)}“ steht nicht im Dokument. Kopiere den Text genau so, wie Read ihn zeigt (ohne Markdown-Zeichen).${multi}`);
+    }
+    if (n > 1 && !rep.all) throw new Error(`„${short(rep.find)}“ kommt ${n}-mal vor. Gib mehr umgebenden Text an oder setze all: true.`);
+    for (const part of parts) {
+      for (const p of part.ed.paragraphs()) {
+        let cursor = 0;
+        for (;;) {
+          const text = paragraphText(p);
+          const at = text.indexOf(find, cursor);
+          if (at < 0) break;
+          if (!original.has(p)) original.set(p, text);
+          if (spec.trackChanges) part.ed.replaceTracked(p, at, at + find.length, replace);
+          else part.ed.replaceDirect(p, at, at + find.length, replace);
+          cursor = at + replace.length;
+        }
+      }
+    }
+  }
+
+  const changes: OfficeEditResult['changes'] = [];
+  for (const part of parts) {
+    const paras = part.ed.paragraphs();
+    let touched = false;
+    paras.forEach((p, i) => {
+      const before = original.get(p);
+      if (before === undefined) return;
+      touched = true;
+      changes.push({ where: `${partLabel(part.name)} ${i + 1}`, before, after: paragraphText(p) });
+    });
+    if (touched) zip.file(part.name, serialize(part.doc));
+  }
+  if (spec.trackChanges) warnings.push('Die Änderungen sind als Änderungsverfolgung markiert und lassen sich in Word annehmen oder ablehnen.');
+  return { bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), changes, warnings };
+}
+
+const short = (s: string) => (s.length > 80 ? `${s.slice(0, 77)}…` : s);
+
+// ───────────────────────── Excel ─────────────────────────
+
+const CELL_RE = /^\$?([A-Z]{1,3})\$?([1-9]\d{0,6})$/;
+
+function colNum(col: string): number {
+  let n = 0;
+  for (const ch of col) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
+
+function resolvePath(base: string, target: string): string {
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = base.split('/').slice(0, -1);
+  for (const seg of target.split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg !== '.') parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+function cellDisplay(c: El | undefined, shared: string[]): string {
+  if (!c) return '';
+  const f = firstChild(c, S, 'f');
+  const v = firstChild(c, S, 'v')?.textContent ?? '';
+  const t = c.getAttribute('t');
+  if (f && f.textContent) return `=${f.textContent}`;
+  if (t === 's') return shared[Number(v)] ?? '';
+  if (t === 'inlineStr') return byTag(c, S, 't').map((x) => x.textContent ?? '').join('');
+  if (t === 'b') return v === '1' ? 'WAHR' : 'FALSCH';
+  return v;
+}
+
+export async function editXlsx(bytes: Uint8Array, spec: OfficeEditSpec): Promise<OfficeEditResult> {
+  const cells = spec.cells ?? [];
+  if (!cells.length) throw new Error('Für Excel-Dateien sind cells nötig.');
+  const zip = await JSZip.loadAsync(bytes);
+  const wbXml = await zip.file('xl/workbook.xml')?.async('string');
+  const relXml = await zip.file('xl/_rels/workbook.xml.rels')?.async('string');
+  if (!wbXml || !relXml) throw new Error('Das ist keine gültige Excel-Datei (xl/workbook.xml fehlt).');
+  const wb = parse(wbXml);
+  const rels = parse(relXml);
+  const relTarget = new Map(byTag(rels, rels.documentElement.namespaceURI ?? '', 'Relationship').map((r) => [r.getAttribute('Id') ?? '', r.getAttribute('Target') ?? '']));
+  const sheets = byTag(wb, S, 'sheet').map((s) => ({ name: s.getAttribute('name') ?? '', path: resolvePath('xl/workbook.xml', relTarget.get(s.getAttributeNS(R, 'id') ?? '') ?? '') }));
+  if (!sheets.length) throw new Error('Die Arbeitsmappe enthält keine Tabellenblätter.');
+
+  const sharedXml = await zip.file('xl/sharedStrings.xml')?.async('string');
+  const shared = sharedXml ? byTag(parse(sharedXml), S, 'si').map((si) => byTag(si, S, 't').filter((t) => (t.parentNode as El).localName !== 'rPh').map((t) => t.textContent ?? '').join('')) : [];
+
+  const docs = new Map<string, Document>();
+  const changes: OfficeEditResult['changes'] = [];
+  const warnings: string[] = [];
+
+  for (const edit of cells) {
+    let ref = String(edit.cell ?? '').trim().toUpperCase();
+    let sheetName = edit.sheet;
+    const bang = ref.lastIndexOf('!');
+    if (bang > 0) {
+      sheetName ??= edit.cell.slice(0, bang).replace(/^'|'$/g, '');
+      ref = ref.slice(bang + 1);
+    }
+    const m = CELL_RE.exec(ref);
+    if (!m) throw new Error(`„${edit.cell}“ ist keine Zelladresse (z. B. B3).`);
+    ref = `${m[1]}${m[2]}`;
+    const sheet = sheetName ? sheets.find((s) => s.name.toLowerCase() === sheetName!.toLowerCase()) : sheets[0];
+    if (!sheet) throw new Error(`Tabellenblatt „${sheetName}“ gibt es nicht. Vorhanden: ${sheets.map((s) => s.name).join(', ')}.`);
+    let doc = docs.get(sheet.path);
+    if (!doc) {
+      const xml = await zip.file(sheet.path)?.async('string');
+      if (!xml) throw new Error(`Tabellenblatt „${sheet.name}“ konnte nicht gelesen werden.`);
+      doc = parse(xml);
+      docs.set(sheet.path, doc);
+    }
+    const data = byTag(doc, S, 'sheetData')[0];
+    if (!data) throw new Error(`Tabellenblatt „${sheet.name}“ ist kein normales Tabellenblatt (z. B. ein Diagrammblatt).`);
+
+    // Zeile finden oder einsortieren
+    const rowNum = Number(m[2]);
+    let row = childEls(data).find((r) => r.localName === 'row' && Number(r.getAttribute('r')) === rowNum);
+    if (!row) {
+      row = doc.createElementNS(S, data.prefix ? `${data.prefix}:row` : 'row') as El;
+      row.setAttribute('r', String(rowNum));
+      const next = childEls(data).find((r) => r.localName === 'row' && Number(r.getAttribute('r')) > rowNum);
+      data.insertBefore(row, next ?? null);
+    }
+    // Zelle finden oder einsortieren
+    const col = colNum(m[1]!);
+    let c = childEls(row).find((x) => x.localName === 'c' && x.getAttribute('r')?.toUpperCase() === ref);
+    const before = cellDisplay(c, shared);
+    if (c) {
+      const f = firstChild(c, S, 'f');
+      if (f?.getAttribute('t') === 'shared' && f.getAttribute('ref')) throw new Error(`${ref} ist der Ausgangspunkt einer geteilten Formel (${f.getAttribute('ref')}). Ändere diese Zelle mit Python.`);
+      if (f?.getAttribute('t') === 'array') throw new Error(`${ref} enthält eine Matrixformel. Ändere diese Zelle mit Python.`);
+    } else {
+      c = doc.createElementNS(S, row.prefix ? `${row.prefix}:c` : 'c') as El;
+      c.setAttribute('r', ref);
+      const next = childEls(row).find((x) => x.localName === 'c' && colNum((x.getAttribute('r') ?? '').replace(/\d+$/, '').toUpperCase()) > col);
+      row.insertBefore(c, next ?? null);
+    }
+
+    // Inhalt setzen, Stil (s) bleibt
+    for (const k of childEls(c)) if (k.localName === 'f' || k.localName === 'v' || k.localName === 'is') c.removeChild(k);
+    c.removeAttribute('t');
+    const q = (local: string) => (c!.prefix ? `${c!.prefix}:${local}` : local);
+    let value: string | number | boolean | null | undefined = edit.value;
+    let formula = edit.formula?.replace(/^=/, '');
+    if (formula === undefined && typeof value === 'string' && value.startsWith('=') && value.length > 1) formula = value.slice(1);
+    if (typeof value === 'string' && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value.trim())) value = Number(value.trim());
+    if (formula) {
+      c.appendChild(textEl(doc, S, q('f'), formula));
+      if (/\b(SUMME|MITTELWERT|WENN|ANZAHL|SVERWEIS|RUNDEN)\s*\(/i.test(formula)) warnings.push(`${ref}: Formeln brauchen englische Funktionsnamen (z. B. SUM statt SUMME) und Kommas als Trennzeichen.`);
+    } else if (typeof value === 'number') {
+      if (!Number.isFinite(value)) throw new Error(`${ref}: ungültige Zahl.`);
+      const v = doc.createElementNS(S, q('v')) as El;
+      v.appendChild(doc.createTextNode(String(value)));
+      c.appendChild(v);
+    } else if (typeof value === 'boolean') {
+      c.setAttribute('t', 'b');
+      const v = doc.createElementNS(S, q('v')) as El;
+      v.appendChild(doc.createTextNode(value ? '1' : '0'));
+      c.appendChild(v);
+    } else if (typeof value === 'string' && value !== '') {
+      c.setAttribute('t', 'inlineStr');
+      const is = doc.createElementNS(S, q('is')) as El;
+      is.appendChild(textEl(doc, S, q('t'), value));
+      c.appendChild(is);
+    }
+    changes.push({ where: `${sheet.name}!${ref}`, before, after: cellDisplay(c, shared) });
+  }
+
+  for (const [path, doc] of docs) zip.file(path, serialize(doc));
+
+  // Excel rechnet beim Öffnen neu; die Berechnungskette baut es selbst wieder auf
+  let calc = byTag(wb, S, 'calcPr')[0];
+  if (!calc) {
+    calc = wb.createElementNS(S, wb.documentElement.prefix ? `${wb.documentElement.prefix}:calcPr` : 'calcPr') as El;
+    // Reihenfolge laut Schema: … sheets, functionGroups, externalReferences, definedNames, calcPr …
+    const before = ['definedNames', 'externalReferences', 'functionGroups', 'sheets'].map((n) => firstChild(wb.documentElement as El, S, n)).find(Boolean);
+    wb.documentElement.insertBefore(calc, before?.nextSibling ?? null);
+  }
+  calc.setAttribute('fullCalcOnLoad', '1');
+  zip.file('xl/workbook.xml', serialize(wb));
+  if (zip.file('xl/calcChain.xml')) {
+    zip.remove('xl/calcChain.xml');
+    for (const r of byTag(rels, rels.documentElement.namespaceURI ?? '', 'Relationship')) if ((r.getAttribute('Target') ?? '').endsWith('calcChain.xml')) r.parentNode!.removeChild(r);
+    zip.file('xl/_rels/workbook.xml.rels', serialize(rels));
+    const ct = await zip.file('[Content_Types].xml')?.async('string');
+    if (ct) zip.file('[Content_Types].xml', ct.replace(/<Override[^>]*PartName="\/xl\/calcChain\.xml"[^>]*\/>/, ''));
+  }
+  if (changes.some((ch) => ch.before.startsWith('=') || ch.after.startsWith('='))) warnings.push('Formeln berechnet Excel beim nächsten Öffnen neu.');
+  return { bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), changes, warnings: [...new Set(warnings)] };
+}

@@ -209,7 +209,7 @@ export function Rules() {
   return (
     <div className="rules">
       <p className="quiet">
-        Regeln bestimmen, was ohne Rückfrage erlaubt, immer nachgefragt oder verboten ist. Reihenfolge: Verbote der Firma gehen immer vor, dann gelten Firma, deine Regeln und die Regeln im Ordner. Beispiele: <strong>Read</strong>, <strong>Write(Berichte/**)</strong>, <strong>Shell(ls *)</strong>, <strong>WebFetch(domain:firma.de)</strong>.
+        Was ohne Rückfrage erlaubt, immer nachgefragt oder verboten ist. Verbote der Firma gehen immer vor.
       </p>
       {error && <p className="error-text">{error}</p>}
       {data && (

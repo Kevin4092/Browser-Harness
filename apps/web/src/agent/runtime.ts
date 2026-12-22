@@ -383,7 +383,7 @@ export class AgentRuntime {
         const s = signal();
         if (!s) return h.requestPermission(req);
         return Promise.race([
-          h.requestPermission(req),
+          h.requestPermission(req, s),
           new Promise<never>((_, reject) => s.addEventListener('abort', () => reject(new DOMException('Abgebrochen', 'AbortError')), { once: true })),
         ]);
       },

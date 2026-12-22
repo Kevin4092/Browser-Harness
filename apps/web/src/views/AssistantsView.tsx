@@ -8,7 +8,7 @@ import { useApp } from '../ui/hooks';
 
 export const TOOL_GROUPS: { label: string; hint: string; tools: string[] }[] = [
   { label: 'Lesen und suchen', hint: 'Dateien lesen, Ordner ansehen, suchen', tools: ['Read', 'List', 'Glob', 'Grep', 'SemanticSearch'] },
-  { label: 'Dateien ändern', hint: 'Schreiben, bearbeiten, verschieben, Dokumente erzeugen', tools: ['Write', 'Edit', 'MultiEdit', 'Move', 'Mkdir', 'Delete', 'CreateDocument', 'NotebookEdit', 'PdfFormFields', 'PdfFormFill'] },
+  { label: 'Dateien ändern', hint: 'Schreiben, bearbeiten, verschieben, Dokumente erzeugen', tools: ['Write', 'Edit', 'MultiEdit', 'Move', 'Mkdir', 'Delete', 'CreateDocument', 'OfficeEdit', 'NotebookEdit', 'PdfFormFields', 'PdfFormFill'] },
   { label: 'Python und Shell', hint: 'Auswertungen, Massenänderungen, Hintergrundaufgaben', tools: ['Python', 'Shell', 'JobOutput', 'JobStop'] },
   { label: 'Web', hint: 'Websuche und Webseiten abrufen', tools: ['WebSearch', 'WebFetch'] },
   { label: 'Wissen', hint: 'Wissenssammlungen durchsuchen und ergänzen', tools: ['KnowledgeSearch', 'KnowledgeRead', 'KnowledgeSave'] },
@@ -44,7 +44,7 @@ export function AssistantsView() {
         Assistenten
       </h1>
       <p className="quiet prose">
-        Ein Assistent ist der Agent mit eigener Rolle: eigene Anweisungen, feste Wissenssammlungen, ausgewählte Werkzeuge und Startvorschläge. Wähle ihn im Chat oben oder auf der Startseite.
+        Ein Assistent hat eine feste Rolle mit eigenen Anweisungen und eigenem Wissen. Du wählst ihn oben im Chat.
       </p>
       <div className="kb-actions">
         <button type="button" className="btn btn-primary" onClick={() => setDraft({ ...EMPTY })}>

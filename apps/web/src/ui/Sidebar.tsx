@@ -10,6 +10,7 @@ import {
   BookmarkSimple,
   CaretDown,
   CaretRight,
+  Clock,
   ChartBar,
   DownloadSimple,
   Folder,
@@ -36,14 +37,13 @@ export function Sidebar() {
   const view = useApp((s) => s.view);
   const isAdmin = useApp((s) => !!s.user?.roles.includes('admin'));
   const user = useApp((s) => s.user);
+  const waiting = useApp((s) => Object.keys(s.scheduleIssues).length > 0);
   return (
     <nav className="sidebar" aria-label="Seitenleiste">
       <div className="sidebar-head">
-        <button type="button" className="wordmark" onClick={() => app.go(app.state.folders.length || app.state.session.messages.length ? 'work' : 'start')}>
-          Browser Harness
-        </button>
-        <button type="button" className="icon-btn" title="Neue Sitzung" aria-label="Neue Sitzung" onClick={() => void app.newSession().then(() => app.go(app.state.folders.length ? 'work' : 'start'))}>
-          <PencilSimple size={18} />
+        <button type="button" className="quiet-btn new-session-btn" onClick={() => void app.newSession().then(() => app.go(app.state.folders.length ? 'work' : 'start'))}>
+          <PencilSimple size={16} aria-hidden />
+          Neue Sitzung
         </button>
       </div>
       <button type="button" className="nav-btn side-palette" data-tour="palette" onClick={() => app.openDialog({ type: 'palette' })}>
@@ -58,6 +58,7 @@ export function Sidebar() {
       <div className="sidebar-nav">
         <NavButton view="knowledge" current={view} icon={<Books size={18} aria-hidden />} label="Wissen" />
         <NavButton view="assistants" current={view} icon={<Robot size={18} aria-hidden />} label="Assistenten" />
+        <NavButton view="schedules" current={view} icon={<Clock size={18} aria-hidden />} label={waiting ? 'Geplant · wartet' : 'Geplant'} />
         <NavButton view="settings" current={view} icon={<GearSix size={18} aria-hidden />} label="Einstellungen" />
         {isAdmin && <NavButton view="admin" current={view} icon={<ChartBar size={18} aria-hidden />} label="Verwaltung" />}
         <NavButton view="help" current={view} icon={<Question size={18} aria-hidden />} label="Hilfe" tour="hilfe" />
