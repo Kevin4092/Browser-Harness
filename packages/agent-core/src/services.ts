@@ -35,6 +35,8 @@ export interface ExtractOptions {
   maxChars?: number;
   /** Nur dieses Tabellenblatt (XLSX) */
   sheet?: string;
+  /** Höchstens so viele Zeilen je Tabellenblatt (XLSX, Standard 500) */
+  maxRows?: number;
 }
 
 export type CreateDocumentSpec =
@@ -69,6 +71,59 @@ export interface OfficeEditResult {
   warnings: string[];
 }
 
+/** Seiten aus PDFs und Bildern zu einem PDF zusammenstellen */
+export interface PdfAssembleSpec {
+  sources: {
+    name: string;
+    bytes: Uint8Array;
+    /** Seiten in gewünschter Reihenfolge, z. B. "1-3,5,8-"; leer = alle */
+    pages?: string;
+    /** Drehung im Uhrzeigersinn: 90, 180, 270 */
+    rotate?: number;
+  }[];
+  /** "Seite 1 von 5" unten auf jede Seite */
+  pageNumbers?: boolean;
+  /** Schräger Schriftzug über jede Seite, z. B. "ENTWURF" */
+  stamp?: string;
+  /** Ergebnis in Dateien zu je n Seiten aufteilen */
+  splitEvery?: number;
+}
+
+export interface PdfAssembleResult {
+  files: { bytes: Uint8Array; pages: number }[];
+  warnings: string[];
+}
+
+/** Tabelle als Datensätze: erste nicht leere Zeile = Überschriften, Werte wie angezeigt in deutscher Schreibweise */
+export interface DataTable {
+  sheet?: string;
+  headers: string[];
+  rows: Record<string, string>[];
+  warnings: string[];
+}
+
+/** Ordnet Platzhalter und Spalten einander zu: „Straße_Nr.“ und „straße nr“ meinen dasselbe Feld */
+export const fieldKey = (s: string): string => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+export interface TemplateResult {
+  bytes: Uint8Array;
+  /** Platzhalter bzw. Formularfelder, für die es keinen Wert gab */
+  missing: string[];
+  warnings: string[];
+}
+
+export interface PackedFile {
+  /** Relativer Pfad mit "/", bereits von unzulässigen Zeichen und ".." befreit */
+  path: string;
+  bytes: Uint8Array;
+}
+
+export interface UnpackResult {
+  files: PackedFile[];
+  /** Nicht ausgepackt, mit Grund */
+  skipped: { name: string; reason: string }[];
+}
+
 export interface DocumentService {
   /** Erkennt die Dokumentart anhand von Pfad und (optional) ersten Bytes */
   detect(path: string, head?: Uint8Array): DocumentKind;
@@ -82,6 +137,17 @@ export interface DocumentService {
   fillPdfForm(bytes: Uint8Array, values: Record<string, string | boolean>, flatten?: boolean): Promise<Uint8Array>;
   /** Bestehende .docx/.xlsx gezielt ändern; wirft bei nicht gefundenem oder mehrdeutigem Text */
   editOffice?(bytes: Uint8Array, kind: 'docx' | 'xlsx', spec: OfficeEditSpec): Promise<OfficeEditResult>;
+  assemblePdf?(spec: PdfAssembleSpec): Promise<PdfAssembleResult>;
+  readTable?(bytes: Uint8Array, path: string, sheet?: string): Promise<DataTable>;
+  /** Platzhalter einer Word-Vorlage bzw. Felder eines PDF-Formulars */
+  listPlaceholders?(bytes: Uint8Array, kind: 'docx' | 'pdf'): Promise<string[]>;
+  /** Füllt eine Word-Vorlage oder ein PDF-Formular; Namen werden ohne Rücksicht auf Groß-/Kleinschreibung und Trennzeichen zugeordnet */
+  fillTemplate?(bytes: Uint8Array, kind: 'docx' | 'pdf', values: Record<string, string>): Promise<TemplateResult>;
+  /** Inhalt eines ZIP-Archivs auflisten, ohne auszupacken */
+  listArchive?(bytes: Uint8Array): Promise<{ path: string; size: number }[]>;
+  /** ZIP-Archiv auspacken bzw. Anhänge einer E-Mail (eml/msg) holen */
+  unpack?(bytes: Uint8Array, path: string): Promise<UnpackResult>;
+  pack?(files: PackedFile[]): Promise<Uint8Array>;
 }
 
 // ───────────────────────── Code-Ausführung ─────────────────────────

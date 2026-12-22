@@ -27,7 +27,7 @@ describe('Beispiel-Erweiterungen', () => {
   it('buero-grundlagen gilt für alle, buchhaltung nur für die Buchhaltung', async () => {
     const m = makeApp();
     const dev = await asUser(m, 'Entwicklung').config();
-    expect(dev.commands!.map((c) => c.name)).toEqual(['brief', 'zusammenfassen']);
+    expect(dev.commands!.map((c) => c.name)).toEqual(['brief', 'serienbrief', 'vergleichen', 'zusammenfassen']);
     expect(dev.commands!.find((c) => c.name === 'brief')!.argumentHint).toBe('<Empfänger und Anlass>');
     expect(dev.agents).toEqual([{ name: 'korrekturleser', description: expect.stringContaining('Rechtschreibung') }]);
     expect(dev.outputStyles!.map((s) => s.name)).toEqual(['behoerdendeutsch-vermeiden']);

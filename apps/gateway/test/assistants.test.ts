@@ -75,7 +75,7 @@ describe('Assistenten', () => {
     const mine = (await anna.assistantList()).assistants;
     const v = mine.find((a) => a.name === 'Vertragsprüfer')!;
     expect(v).toMatchObject({ id: 'erweiterung:buero-grundlagen:vertragspruefer', icon: 'Scales', source: 'company', editable: false, outputStyle: 'behoerdendeutsch-vermeiden' });
-    expect(v.tools).toEqual(['Read', 'Glob', 'Grep', 'List', 'KnowledgeSearch', 'KnowledgeRead']);
+    expect(v.tools).toEqual(['Read', 'Glob', 'Grep', 'List', 'Compare', 'KnowledgeSearch', 'KnowledgeRead']);
     expect(v.starters).toHaveLength(3);
     expect(v.systemPrompt).toContain('Prüfer für Verträge');
     expect(v.knowledgeBases).toEqual([kb.id]);

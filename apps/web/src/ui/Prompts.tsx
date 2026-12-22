@@ -31,6 +31,9 @@ export function permissionHeading(req: PermissionRequest): { node: ReactNode; da
     case 'code':
       return { node: p.language === 'python' ? <>Darf ich dieses Python-Programm ausführen?</> : <>Darf ich diesen Befehl ausführen?</>, danger };
     case 'text':
+      if (req.toolName === 'MailMerge') return { node: <>Darf ich diese Dokumente aus {b(req.title)} erstellen?</>, danger };
+      if (req.toolName === 'Unpack') return { node: <>Darf ich {b(req.title)} entpacken?</>, danger };
+      if (req.toolName === 'Copy') return { node: <>Darf ich {b(req.title)} kopieren?</>, danger };
       return { node: <>Darf ich „{req.toolLabel}“ ausführen{req.title ? <>: {b(req.title)}</> : null}?</>, danger };
   }
 }

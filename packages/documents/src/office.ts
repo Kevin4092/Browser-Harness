@@ -46,7 +46,7 @@ function cellText(cell: XLSX.CellObject | undefined): string {
   return s;
 }
 
-export function sheetToMarkdown(ws: XLSX.WorkSheet, name: string): { md: string; rows: number; cols: number } {
+export function sheetToMarkdown(ws: XLSX.WorkSheet, name: string, maxRows = MAX_SHEET_ROWS): { md: string; rows: number; cols: number } {
   const ref = ws['!ref'];
   if (!ref) return { md: `## Blatt „${name}“ (leer)`, rows: 0, cols: 0 };
   const range = XLSX.utils.decode_range(ref);
@@ -59,7 +59,7 @@ export function sheetToMarkdown(ws: XLSX.WorkSheet, name: string): { md: string;
   lines.push(`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`);
   let shown = 0;
   let r = range.s.r;
-  for (; r <= range.e.r && shown < MAX_SHEET_ROWS; r++) {
+  for (; r <= range.e.r && shown < maxRows; r++) {
     const cells: string[] = [];
     let any = false;
     for (let c = range.s.c; c <= lastCol; c++) {
@@ -104,7 +104,7 @@ export function extractSpreadsheet(bytes: Uint8Array, options: ExtractOptions = 
     } else sheets.push({ name, rows: 0, cols: 0 });
   }
   for (const name of names) {
-    const { md } = sheetToMarkdown(wb.Sheets[name], name);
+    const { md } = sheetToMarkdown(wb.Sheets[name], name, options.maxRows);
     parts.push(md);
   }
   const { text } = truncateText(parts.join('\n\n'), options.maxChars);

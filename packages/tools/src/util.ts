@@ -1,5 +1,5 @@
 import type { DocumentKind, ExtractedDocument, ExtractOptions, ToolContext } from '@bh/agent-core';
-import { extname, normalizePath } from '@bh/fs';
+import { dirname, extname, joinPath, normalizePath } from '@bh/fs';
 
 export const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'xml', 'html', 'htm', 'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
@@ -159,4 +159,23 @@ export function parsePageRange(s: string | undefined): [number, number] | undefi
   const a = Number(m[1]);
   const b = m[2] ? Number(m[2]) : a;
   return [Math.min(a, b), Math.max(a, b)];
+}
+
+/** Freier Dateiname: "a.pdf", sonst "a (2).pdf" …; taken = in diesem Lauf schon vergebene Namen */
+export async function freePath(ctx: ToolContext, path: string, taken = new Set<string>()): Promise<string> {
+  const p = normalizePath(path);
+  const name = p.slice(p.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  for (let i = 1; ; i++) {
+    const candidate = i === 1 ? p : joinPath(dirname(p), `${stem} (${i})${ext}`);
+    if (taken.has(candidate.toLowerCase()) || (await ctx.fs.stat(candidate))) continue;
+    taken.add(candidate.toLowerCase());
+    return candidate;
+  }
+}
+
+/** Kurze Aufzählung mit „… und n weitere“ */
+export function shortList(items: string[], max = 10): string {
+  return items.slice(0, max).map((i) => `- ${i}`).join('\n') + (items.length > max ? `\n- … und ${items.length - max} weitere` : '');
 }

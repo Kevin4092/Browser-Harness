@@ -1,12 +1,13 @@
 /**
  * @bh/documents — DocumentService: Dokumente lesen (PDF, Word, Excel, PowerPoint, ODF, E-Mail, Bilder)
- * und erzeugen (DOCX, PDF, XLSX, PPTX); PDF-Formulare ausfüllen.
+ * und erzeugen (DOCX, PDF, XLSX, PPTX); PDF-Formulare und Vorlagen ausfüllen, PDF-Seiten umstellen, Archive.
  * Läuft im Web Worker (ohne DOM) und in Node.
  */
 import type {
   CreateDocumentSpec, DocumentKind, DocumentService, ExtractedDocument, ExtractOptions, PdfFormField,
 } from '@bh/agent-core';
 import { extname } from '@bh/fs';
+import { listZip, pack, unpack } from './archive.js';
 import { createDocx } from './create-docx.js';
 import { createPdf } from './create-pdf.js';
 import { createPptx } from './create-pptx.js';
@@ -19,6 +20,9 @@ import {
   extractSpreadsheet,
 } from './office.js';
 import { extractPdf, renderPdfPages, setPdfWorkerSrc, setPdfjsLoader } from './pdf.js';
+import { assemblePdf } from './pdf-pages.js';
+import { readTable } from './table.js';
+import { docxPlaceholders, fillDocxTemplate, fillPdfTemplate } from './template.js';
 import { errMsg } from './util.js';
 
 export { setPdfWorkerSrc, setPdfjsLoader } from './pdf.js';
@@ -100,5 +104,12 @@ export function createDocumentService(options: DocumentServiceOptions = {}): Doc
     listPdfFormFields: (bytes: Uint8Array): Promise<PdfFormField[]> => listPdfFormFields(bytes),
     fillPdfForm: (bytes, values, flatten) => fillPdfForm(bytes, values, flatten),
     editOffice: (bytes, kind, spec) => (kind === 'docx' ? editDocx(bytes, spec) : editXlsx(bytes, spec)),
+    assemblePdf,
+    readTable: async (bytes, path, sheet) => readTable(bytes, path, sheet),
+    listPlaceholders: async (bytes, kind) => (kind === 'docx' ? docxPlaceholders(bytes) : (await listPdfFormFields(bytes)).map((f) => f.name)),
+    fillTemplate: (bytes, kind, values) => (kind === 'docx' ? fillDocxTemplate(bytes, values) : fillPdfTemplate(bytes, values)),
+    listArchive: listZip,
+    unpack,
+    pack,
   };
 }

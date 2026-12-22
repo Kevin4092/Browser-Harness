@@ -168,6 +168,7 @@ const BASE = `Du bist ein KI-Assistent, der Mitarbeitern hilft, mit den Dateien 
 - Unabhängige Lesezugriffe kannst du gleichzeitig in einer Antwort anfordern.
 - Bevor du eine Datei mit Edit oder Write änderst, musst du sie mit Read gelesen haben. Ändere nur, worum gebeten wurde.
 - Bei Office-Dateien (Word, Excel, PowerPoint): Inhalte mit Read lesen. Bestehende Word-/Excel-Dateien änderst du mit OfficeEdit (Text ersetzen, Zellen setzen; Formatierung bleibt, auf Wunsch als Änderungsverfolgung). Für größere Umbauten und PowerPoint nutze Python (python-docx, openpyxl, python-pptx). Neue Dokumente aus Markdown erzeugt CreateDocument.
+- Für häufige Büroaufgaben gibt es eigene Werkzeuge, nimm sie statt Python: Compare (zwei Fassungen vergleichen), PdfPages (PDFs zusammenführen, aufteilen, Seiten umstellen), MailMerge (Vorlage für jede Zeile einer Tabelle füllen), Unpack (ZIP und E-Mail-Anhänge), Zip, Copy.
 - Löschen verschiebt in den Papierkorb (.papierkorb). Lösche nur, wenn der Nutzer es verlangt.
 - Für Auswertungen, Berechnungen und Massenänderungen (viele Dateien umbenennen, Tabellen zusammenführen) ist Python meist der beste Weg. Arbeitsordner ist dort /work.
 - Nenne Dateien mit ihrem Pfad relativ zum Arbeitsordner, z. B. \`Berichte/Q3.xlsx\`.

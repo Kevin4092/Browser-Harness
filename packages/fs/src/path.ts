@@ -64,3 +64,14 @@ export function isInside(child: string, parent: string): boolean {
   const p = normalizePath(parent);
   return p === '' || c === p || c.startsWith(p + '/');
 }
+
+/** Macht aus beliebigem Text einen Datei- oder Ordnernamen, den auch Windows annimmt. */
+export function safeName(name: string): string {
+  const s = name
+    .normalize('NFC')
+    .replace(/[\x00-\x1f<>:"/\\|?*]/g, '_')
+    .replace(/[. ]+$/, '')
+    .trim();
+  if (!s) return 'unbenannt';
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s) ? `_${s}` : s;
+}

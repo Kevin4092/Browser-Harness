@@ -10,6 +10,7 @@
     "@bh/agent-core": "*",
     "@bh/fs": "*",
     "@bh/model-client": "*",
+    "diff": "^9.0.0",
     "minisearch": "^7.2.0"
   }
 }

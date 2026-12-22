@@ -68,6 +68,20 @@ export function describeTool(entry: ToolEntry): ToolDescription {
       return { icon: 'form', verb: 'Liest die Formularfelder aus', object: base(i.path) };
     case 'PdfFormFill':
       return { icon: 'form', verb: 'Füllt das Formular', object: base(i.path), suffix: 'aus' };
+    case 'Compare':
+      return { icon: 'search', verb: 'Vergleicht', object: base(i.old_path), suffix: `mit ${base(i.new_path)}` };
+    case 'PdfPages':
+      return { icon: 'document', verb: 'Stellt', object: base(i.output_path), suffix: `aus ${plural(Array.isArray(i.sources) ? i.sources.length : 0, 'Quelle', 'Quellen')} zusammen` };
+    case 'MailMerge':
+      return { icon: 'document', verb: 'Füllt die Vorlage', object: base(i.template), suffix: `mit ${base(i.data)}` };
+    case 'Unpack': {
+      const paths = Array.isArray(i.paths) ? i.paths : [];
+      return { icon: 'move', verb: 'Entpackt', object: paths.length === 1 ? base(paths[0]) : plural(paths.length, 'Datei', 'Dateien') };
+    }
+    case 'Zip':
+      return { icon: 'write', verb: 'Packt', object: base(i.output_path) };
+    case 'Copy':
+      return { icon: 'move', verb: 'Kopiert', object: base(i.from), suffix: `nach ${str(i.to)}` };
     case 'Python':
       return { icon: 'python', verb: i.run_in_background ? 'Python im Hintergrund:' : 'Python:', object: str(i.description) || str(i.code).split('\n')[0]!.slice(0, 60) || '…' };
     case 'Shell':

@@ -3,18 +3,18 @@ import {
   PDFCheckBox, PDFDropdown, PDFButton, PDFDocument, PDFOptionList, PDFRadioGroup, PDFSignature, PDFTextField,
 } from 'pdf-lib';
 
-async function load(bytes: Uint8Array): Promise<PDFDocument> {
+export async function loadPdf(bytes: Uint8Array): Promise<PDFDocument> {
   try {
     return await PDFDocument.load(bytes, { ignoreEncryption: false, updateMetadata: false });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (/encrypted/i.test(msg)) throw new Error('Das PDF ist verschlüsselt/passwortgeschützt; Formular kann nicht bearbeitet werden.');
+    if (/encrypted/i.test(msg)) throw new Error('Das PDF ist verschlüsselt/passwortgeschützt und kann nicht bearbeitet werden.');
     throw new Error(`PDF konnte nicht geladen werden: ${msg}`);
   }
 }
 
 export async function listPdfFormFields(bytes: Uint8Array): Promise<PdfFormField[]> {
-  const doc = await load(bytes);
+  const doc = await loadPdf(bytes);
   const out: PdfFormField[] = [];
   for (const f of doc.getForm().getFields()) {
     const name = f.getName();
@@ -31,7 +31,7 @@ export async function listPdfFormFields(bytes: Uint8Array): Promise<PdfFormField
 }
 
 export async function fillPdfForm(bytes: Uint8Array, values: Record<string, string | boolean>, flatten = false): Promise<Uint8Array> {
-  const doc = await load(bytes);
+  const doc = await loadPdf(bytes);
   const form = doc.getForm();
   const fields = new Map(form.getFields().map((f) => [f.getName(), f]));
   const problems: string[] = [];

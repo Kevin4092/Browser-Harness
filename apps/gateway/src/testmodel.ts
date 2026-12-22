@@ -31,6 +31,10 @@ export const TEST_MODEL_HELP = `Ich bin das **Testmodell**, eine regelbasierte S
 - \`websuche Wetter Hamburg\`
 - \`frag mich ob ich Tee oder Kaffee möchte\`
 - \`erstelle bericht.docx mit Quartalsübersicht\`
+- \`vergleiche alt.docx mit neu.docx\`
+- \`führe a.pdf und b.pdf zusammen in gesamt.pdf\`
+- \`serienbrief vorlage.docx mit adressen.xlsx in Briefe\`
+- \`entpacke unterlagen.zip\`
 - \`unteragent: Fasse die Dateien zusammen\`
 
 Im Planmodus lege ich einen kleinen Plan vor.`;
@@ -68,6 +72,8 @@ type Intent =
   | { kind: 'read'; path: string; limit?: number }
   | { kind: 'plan'; text: string }
   | { kind: 'task'; prompt: string; agent?: string }
+  /** Ein Werkzeugaufruf ohne Zwischenschritte */
+  | { kind: 'tool'; name: string; args: Record<string, unknown>; text: string }
   | { kind: 'none' };
 
 export function detectIntent(text: string): Intent {
@@ -85,6 +91,19 @@ export function detectIntent(text: string): Intent {
   if ((m = t.match(/^(?:web-?suche|suche\s+(?:im\s+)?(?:web|internet))\s*:?\s+([\s\S]+)$/i))) return { kind: 'websearch', query: unq(m[1]!) };
   if ((m = t.match(/^(?:unteragent|delegiere|recherchiere)\s*:?\s+([\s\S]+)$/i))) return { kind: 'task', prompt: m[1]!.trim() };
   if ((m = t.match(/^(?:frag|frage|fragen sie)\s+(?:mich|uns)\b\s*([\s\S]*)$/i))) return { kind: 'ask', rest: m[1]!.trim() };
+
+  // Bürowerkzeuge mit einem Aufruf
+  if ((m = t.match(/^vergleiche\s+(\S+\.\w+)\s+(?:mit|und)\s+(\S+\.\w+)/i))) {
+    return { kind: 'tool', name: 'Compare', args: { old_path: unq(m[1]!), new_path: unq(m[2]!) }, text: 'Ich vergleiche die beiden Dateien.' };
+  }
+  if ((m = t.match(/^führe\s+([\s\S]+?)\s+zusammen\s+(?:in|zu)\s+(\S+\.pdf)/i))) {
+    const sources = m[1]!.split(/\s*,\s*|\s+und\s+/i).map((p) => ({ path: unq(p) }));
+    return { kind: 'tool', name: 'PdfPages', args: { sources, output_path: unq(m[2]!) }, text: 'Ich führe die Dateien zusammen.' };
+  }
+  if ((m = t.match(/^serienbrief\s+(\S+\.\w+)\s+mit\s+(\S+\.\w+)\s+in\s+(\S+)/i))) {
+    return { kind: 'tool', name: 'MailMerge', args: { template: unq(m[1]!), data: unq(m[2]!), output_dir: unq(m[3]!) }, text: 'Ich fülle die Vorlage für jede Zeile der Tabelle.' };
+  }
+  if ((m = t.match(/^entpacke\s+(\S+\.(?:zip|eml|msg))/i))) return { kind: 'tool', name: 'Unpack', args: { paths: [unq(m[1]!)] }, text: 'Ich entpacke die Datei.' };
 
   // Dokumente: erstelle bericht.docx ...
   if ((m = t.match(new RegExp(`(?:erstelle|schreibe|erzeuge|mach(?:e)?)\\s+(?:(?:ein(?:e|en)?|das|die|den)\\s+)?(?:(?:dokument|bericht|datei)\\s+)?${Q}?([^\\s"“”„'«»]+\\.(docx|xlsx|pptx|pdf))${Q}?(?:\\s+(?:mit|über|zum thema|zu)\\s*:?\\s*([\\s\\S]+)|\\s*:\\s*([\\s\\S]+))?\\s*$`, 'i')))) {
@@ -337,7 +356,7 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
 
   // Planmodus: nur Lesewerkzeuge plus ExitPlanMode
   // Python/Shell laufen im Planmodus schreibgeschützt und zählen nicht als ändernd
-  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument', 'OfficeEdit'].some(has);
+  const mutating = ['Write', 'Edit', 'Delete', 'CreateDocument', 'OfficeEdit', 'PdfPages', 'MailMerge', 'Unpack'].some(has);
   if (has('ExitPlanMode') && !mutating) {
     return withThink(
       { text: 'Ich habe mir die Aufgabe angesehen und lege dir einen Plan vor.', calls: [{ name: 'ExitPlanMode', args: { plan: genericPlan(userText) } }] },
@@ -390,6 +409,8 @@ export function planReply(messages: ChatMessage[], toolNames: Set<string>, opts:
       return has('List') ? call('List', { path: intent.path }, 'Ich liste den Ordnerinhalt auf.') : unavailable('List');
     case 'read':
       return has('Read') ? call('Read', { path: intent.path, ...(intent.limit ? { limit: intent.limit } : {}) }, `Ich lese \`${intent.path}\`.`) : unavailable('Read');
+    case 'tool':
+      return has(intent.name) ? call(intent.name, intent.args, intent.text) : unavailable(intent.name);
     case 'plan':
       return has('Todo') ? call('Todo', { todos: todosFrom(intent.text) }, 'Ich lege eine Aufgabenliste an.') : { text: genericPlan(intent.text) };
     default: {

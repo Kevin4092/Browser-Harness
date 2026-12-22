@@ -15,35 +15,35 @@ import type { OfficeEditResult, OfficeEditSpec } from '@bh/agent-core';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 
-const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
-type El = Element;
+export type El = Element;
 
-function parse(xml: string): Document {
+export function parse(xml: string): Document {
   const errors: string[] = [];
   const doc = new DOMParser({ errorHandler: { warning: () => {}, error: (msg: string) => void errors.push(msg), fatalError: (msg: string) => void errors.push(msg) } }).parseFromString(xml, 'text/xml');
   if (errors.length) throw new Error(`Die Datei ist beschädigt (XML): ${errors[0]}`);
   return doc as unknown as Document;
 }
 
-const serialize = (doc: Document) => new XMLSerializer().serializeToString(doc as never);
+export const serialize = (doc: Document) => new XMLSerializer().serializeToString(doc as never);
 
-function byTag(root: Document | El, ns: string, name: string): El[] {
+export function byTag(root: Document | El, ns: string, name: string): El[] {
   return Array.from(root.getElementsByTagNameNS(ns, name) as unknown as ArrayLike<El>);
 }
 
-function childEls(el: El): El[] {
+export function childEls(el: El): El[] {
   return Array.from(el.childNodes as unknown as ArrayLike<Node>).filter((n): n is El => n.nodeType === 1);
 }
 
-function firstChild(el: El, ns: string, name: string): El | undefined {
+export function firstChild(el: El, ns: string, name: string): El | undefined {
   return childEls(el).find((c) => c.namespaceURI === ns && c.localName === name);
 }
 
-function setText(doc: Document, el: El, text: string): void {
+export function setText(doc: Document, el: El, text: string): void {
   while (el.firstChild) el.removeChild(el.firstChild);
   el.appendChild(doc.createTextNode(text));
   if (/^\s|\s$|\s\s/.test(text)) el.setAttributeNS(XML_NS, 'xml:space', 'preserve');
@@ -58,14 +58,14 @@ function textEl(doc: Document, ns: string, qname: string, text: string): El {
 
 // ───────────────────────── Word ─────────────────────────
 
-interface Seg {
+export interface Seg {
   t: El;
   start: number;
   len: number;
 }
 
 /** w:t-Elemente, die direkt zu diesem Absatz gehören (nicht zu einem verschachtelten Absatz in einem Textfeld) */
-function segments(p: El): Seg[] {
+export function segments(p: El): Seg[] {
   const segs: Seg[] = [];
   let pos = 0;
   for (const t of byTag(p, W, 't')) {
@@ -79,7 +79,7 @@ function segments(p: El): Seg[] {
   return segs;
 }
 
-const paragraphText = (p: El) =>
+export const paragraphText = (p: El) =>
   segments(p)
     .map((s) => s.t.textContent ?? '')
     .join('');
@@ -183,7 +183,7 @@ class WordEditor {
   }
 }
 
-const WORD_PARTS = /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/;
+export const WORD_PARTS = /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/;
 
 function partLabel(name: string): string {
   if (name.includes('header')) return 'Kopfzeile';

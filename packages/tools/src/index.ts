@@ -1,8 +1,12 @@
 import type { Tool } from '@bh/agent-core';
 import { CreateDocumentTool, OfficeEditTool, PdfFormFieldsTool, PdfFormFillTool } from './documents.js';
-import { DeleteTool, EditTool, GlobTool, GrepTool, ListTool, MkdirTool, MoveTool, MultiEditTool, ReadTool, WriteTool } from './files.js';
+import { UnpackTool, ZipTool } from './archive.js';
+import { CompareTool } from './compare.js';
+import { CopyTool, DeleteTool, EditTool, GlobTool, GrepTool, ListTool, MkdirTool, MoveTool, MultiEditTool, ReadTool, WriteTool } from './files.js';
 import { KnowledgeReadTool, KnowledgeSaveTool, KnowledgeSearchTool } from './knowledge.js';
 import { AskTool, ExitPlanModeTool, MemoryTool, SkillTool, TaskTool, TodoTool, ToolSearchTool } from './meta.js';
+import { MailMergeTool } from './mailmerge.js';
+import { PdfPagesTool } from './pdf-pages.js';
 import { JobOutputTool, JobStopTool, PythonTool, ShellTool } from './code.js';
 import { NotebookEditTool } from './notebook.js';
 import { GenerateImageTool } from './image.js';
@@ -19,6 +23,10 @@ export * from './search.js';
 export * from './mcp.js';
 export * from './notebook.js';
 export * from './image.js';
+export * from './compare.js';
+export * from './mailmerge.js';
+export * from './pdf-pages.js';
+export * from './archive.js';
 export * from './util.js';
 
 export interface ToolFeatures {
@@ -47,12 +55,18 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
     MultiEditTool,
     WriteTool,
     MoveTool,
+    CopyTool,
     MkdirTool,
     DeleteTool,
     CreateDocumentTool,
     OfficeEditTool,
     PdfFormFieldsTool,
     PdfFormFillTool,
+    PdfPagesTool,
+    MailMergeTool,
+    CompareTool,
+    UnpackTool,
+    ZipTool,
     NotebookEditTool,
     PythonTool,
     ShellTool,

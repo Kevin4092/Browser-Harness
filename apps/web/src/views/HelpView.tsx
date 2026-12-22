@@ -19,6 +19,8 @@ const EXAMPLES = [
   'Erstelle aus allen Rechnungen im Ordner Rechnungen eine Excel-Tabelle mit Nummer, Datum und Betrag.',
   'Suche in den Verträgen nach Kündigungsfristen und schreib sie in eine Übersicht.',
   'Mach aus @notiz.txt ein ordentliches Protokoll als Word-Datei.',
+  'Vergleiche die beiden Vertragsfassungen und erkläre mir die Unterschiede.',
+  'Führe alle PDFs im Ordner zu einer Datei mit Seitenzahlen zusammen.',
 ];
 
 /** Die Befehle, die man im Alltag braucht; alle übrigen stehen aufklappbar darunter */
@@ -56,6 +58,12 @@ export function HelpView() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Serienbriefe</h2>
+        <p>Schreib in deine Word-Vorlage Platzhalter in doppelten geschweiften Klammern, zum Beispiel {'{{Nachname}}'}. Leg eine Excel- oder CSV-Tabelle dazu, deren Überschriften genauso heißen.</p>
+        <p>Sag mir dann, welche Vorlage und welche Tabelle ich nehmen soll. Für jede Zeile entsteht eine eigene Datei. Word-Seriendruckfelder und PDF-Formulare gehen auch.</p>
       </section>
 
       <section className="settings-section">

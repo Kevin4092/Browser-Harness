@@ -29,6 +29,23 @@ interface Word {
   space: number; // Breite des folgenden Leerzeichens
 }
 
+/** Ersetzt Zeichen, die die PDF-Standardschriften nicht kennen */
+export function pdfTextCleaner(font: PDFFont): (s: string) => string {
+  const allowed = new Set(font.getCharacterSet());
+  return (s) => {
+    let out = '';
+    for (const ch of s) {
+      const cp = ch.codePointAt(0)!;
+      if (ch === '\t') out += '    ';
+      else if (REPLACEMENTS[ch] !== undefined) out += REPLACEMENTS[ch];
+      else if (allowed.has(cp)) out += ch;
+      else if (cp < 0x20) out += '';
+      else out += '?';
+    }
+    return out;
+  };
+}
+
 export async function createPdf(markdown: string, title?: string): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   pdf.setProducer('Browser Harness');
@@ -41,19 +58,7 @@ export async function createPdf(markdown: string, title?: string): Promise<Uint8
     boldItalic: await pdf.embedFont(StandardFonts.HelveticaBoldOblique),
     mono: await pdf.embedFont(StandardFonts.Courier),
   };
-  const allowed = new Set(fonts.regular.getCharacterSet());
-  const clean = (s: string): string => {
-    let out = '';
-    for (const ch of s) {
-      const cp = ch.codePointAt(0)!;
-      if (ch === '\t') out += '    ';
-      else if (REPLACEMENTS[ch] !== undefined) out += REPLACEMENTS[ch];
-      else if (allowed.has(cp)) out += ch;
-      else if (cp < 0x20) out += '';
-      else out += '?';
-    }
-    return out;
-  };
+  const clean = pdfTextCleaner(fonts.regular);
 
   let page: PDFPage = pdf.addPage([PAGE_W, PAGE_H]);
   let y = PAGE_H - MARGIN;

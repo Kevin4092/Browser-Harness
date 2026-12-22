@@ -114,12 +114,14 @@ export class Workspace {
     await this.store.put(entry, st ? await this.fs.readFile(p) : null);
   }
 
-  async write(path: string, data: Uint8Array | string): Promise<void> {
+  /** @param known false, wenn das Modell den Inhalt nicht kennt (Kopie, entpackte Datei): vor dem Ändern ist dann Read nötig */
+  async write(path: string, data: Uint8Array | string, known = true): Promise<void> {
     const p = normalizePath(path);
     await this.backup(p);
     await this.fs.writeFile(p, data);
     const st = await this.fs.stat(p);
-    if (st) this.markRead(st);
+    if (st && known) this.markRead(st);
+    else this.readState.delete(p);
     this.opts.onChange?.([p]);
   }
 

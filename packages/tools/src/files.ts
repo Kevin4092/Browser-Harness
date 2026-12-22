@@ -1,5 +1,5 @@
 import { type ChangePreview, errorResult, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
-import { basename, createMatcher, extname, type FileStat, glob, joinPath, normalizePath } from '@bh/fs';
+import { basename, createMatcher, extname, type FileStat, glob, isInside, joinPath, normalizePath } from '@bh/fs';
 import { renderNotebook } from './notebook.js';
 import {
   adaptLineEndings,
@@ -14,6 +14,7 @@ import {
   mimeForImage,
   numberLines,
   parsePageRange,
+  shortList,
 } from './util.js';
 
 const MAX_TEXT_BYTES = 20 * 1024 * 1024;
@@ -47,6 +48,7 @@ export const ReadTool: Tool<ReadInput> = {
   description: `Liest eine Datei aus dem Arbeitsordner.
 - Textdateien werden mit Zeilennummern ausgegeben (Format: Zeilennummer, Tab, Inhalt). Standard: bis zu 2000 Zeilen ab Zeile 1; mit offset/limit liest du Ausschnitte großer Dateien.
 - PDF, Word (docx), Excel (xlsx/xls/ods/csv), PowerPoint (pptx), E-Mails (eml/msg) und OpenDocument werden in Text/Markdown umgewandelt. Bei PDF wählst du mit pages Seiten aus (z. B. "3-5"), bei Excel mit sheet ein Tabellenblatt.
+- Bei ZIP-Archiven (.zip) wird der Inhalt aufgelistet.
 - Jupyter-Notebooks (.ipynb) werden mit Zellen und Ausgaben gezeigt.
 - Bilder werden dem Modell gezeigt (falls es Bilder sehen kann), sonst per Texterkennung (OCR) gelesen. Gescannte PDF-Seiten werden automatisch per OCR erkannt.
 - Die Zeilennummern gehören nicht zum Inhalt — lass sie beim Bearbeiten (Edit) weg.
@@ -82,6 +84,10 @@ export const ReadTool: Tool<ReadInput> = {
       } catch {
         /* als Text lesen */
       }
+    }
+    if (extname(path) === 'zip' && ctx.services.documents?.listArchive) {
+      const entries = await ctx.services.documents.listArchive(bytes);
+      return { content: `${path} (ZIP-Archiv, ${entries.length} Dateien; auspacken mit Unpack)\n\n${shortList(entries.map((e) => `${e.path} (${formatSize(e.size)})`), 300)}` };
     }
     const offset = Math.max(1, input.offset ?? 1);
     const limit = Math.max(1, Math.min(input.limit ?? 2000, 5000));
@@ -699,6 +705,63 @@ export const MoveTool: Tool<MoveInput> = {
     const to = await resolveMoveTarget(ctx, from, i.to);
     await ctx.workspace.move(from, to);
     return { content: `${from} → ${to}`, display: { type: 'files', paths: [to] } };
+  },
+};
+
+const MAX_COPY_BYTES = 500 * 1024 * 1024;
+
+/** Dateien unter einem Pfad (Datei selbst oder Ordnerinhalt ohne Papierkorb) */
+export async function filesUnder(ctx: ToolContext, path: string): Promise<{ files: FileStat[]; dirs: string[] }> {
+  const st = await ctx.fs.stat(path);
+  if (!st) throw new Error(`Nicht gefunden: ${path}`);
+  if (st.kind === 'file') return { files: [st], dirs: [] };
+  const files: FileStat[] = [];
+  const dirs: string[] = [];
+  for await (const e of ctx.fs.walk(path, { includeDirectories: true, signal: ctx.signal, ignoreNames: [ctx.workspace.trashDir, 'Thumbs.db', 'desktop.ini', '.DS_Store'] })) {
+    if (e.kind === 'file') files.push(e);
+    else dirs.push(e.path);
+  }
+  ctx.signal.throwIfAborted();
+  if (files.reduce((n, f) => n + f.size, 0) > MAX_COPY_BYTES) throw new Error(`${path || 'Der Ordner'} ist größer als ${formatSize(MAX_COPY_BYTES)}.`);
+  return { files, dirs };
+}
+
+export const CopyTool: Tool<MoveInput> = {
+  name: 'Copy',
+  label: 'Kopieren',
+  kind: 'write',
+  description: `Kopiert eine Datei oder einen Ordner samt Inhalt, z. B. eine Vorlage vor dem Ausfüllen. Ist "to" ein vorhandener Ordner, wird hineinkopiert. Überschreibt nichts.`,
+  parameters: {
+    type: 'object',
+    properties: { from: { type: 'string' }, to: { type: 'string' } },
+    required: ['from', 'to'],
+  },
+  paths: (i) => [i.from, i.to],
+  title: (i) => `${i.from} → ${i.to}`,
+  async validate(i, ctx) {
+    const from = normalizePath(i.from);
+    const st = from ? await ctx.fs.stat(from) : null;
+    if (!st) return `Nicht gefunden: ${i.from}`;
+    const target = await resolveMoveTarget(ctx, from, i.to);
+    if (st.kind === 'directory' && isInside(target, from)) return 'Ein Ordner kann nicht in sich selbst kopiert werden.';
+    if (await ctx.fs.stat(target)) return `Ziel existiert bereits: ${target}. Wähle einen anderen Namen.`;
+    return null;
+  },
+  async preview(i, ctx) {
+    return { type: 'text', text: `Kopie: ${normalizePath(i.from)} → ${await resolveMoveTarget(ctx, i.from, i.to)}` };
+  },
+  async run(i, ctx) {
+    const from = normalizePath(i.from);
+    const to = await resolveMoveTarget(ctx, from, i.to);
+    const { files, dirs } = await filesUnder(ctx, from);
+    const target = (p: string) => (p === from ? to : joinPath(to, p.slice(from.length + 1)));
+    if ((await ctx.fs.stat(from))!.kind === 'directory') await ctx.workspace.mkdir(to);
+    for (const d of dirs) await ctx.workspace.mkdir(target(d));
+    for (const f of files) {
+      ctx.signal.throwIfAborted();
+      await ctx.workspace.write(target(f.path), await ctx.fs.readFile(f.path), ctx.workspace.wasRead(f.path));
+    }
+    return { content: `${from} → ${to} kopiert${files.length === 1 ? '' : ` (${files.length} Dateien)`}.`, display: { type: 'files', paths: files.map((f) => target(f.path)) } };
   },
 };
 

@@ -83,6 +83,21 @@ describe('Testmodell über OpenAIClient', () => {
     expect(x.calls[1]!.args).toEqual({ path: 'Umsatz.xlsx', cells: [{ cell: 'B2', value: 1500 }] });
   });
 
+  it('Bürowerkzeuge: ein Aufruf, dann Zusammenfassung', async () => {
+    const { model } = client();
+    const cases: [string, string, any][] = [
+      ['vergleiche alt.docx mit neu.docx', 'Compare', { old_path: 'alt.docx', new_path: 'neu.docx' }],
+      ['führe a.pdf, b.pdf und c.pdf zusammen in d.pdf', 'PdfPages', { sources: [{ path: 'a.pdf' }, { path: 'b.pdf' }, { path: 'c.pdf' }], output_path: 'd.pdf' }],
+      ['serienbrief v.docx mit k.xlsx in Briefe', 'MailMerge', { template: 'v.docx', data: 'k.xlsx', output_dir: 'Briefe' }],
+      ['entpacke x.zip', 'Unpack', { paths: ['x.zip'] }],
+    ];
+    for (const [text, name, args] of cases) {
+      const out = await run(model, text, { [name]: 'Erledigt' }, [...ALL_TOOLS, tool(name)]);
+      expect(out.calls).toEqual([{ name, args }]);
+      expect(out.text).toContain('Erledigt');
+    }
+  });
+
   it('bei Lesefehler kein Edit, sondern Erklärung', async () => {
     const { model } = client();
     const out = await run(model, 'ersetze alt durch neu in weg.txt', { Read: 'Fehler: Datei nicht gefunden' });
