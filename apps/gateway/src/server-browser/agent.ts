@@ -449,6 +449,15 @@ function diff(before: Snapshot, after: Snapshot): string {
 }
 
 /** Was nach einer Aktion anders ist */
+/** Seiten, die automatische Browser abweisen oder erst prüfen. Der Browser tarnt sich nicht, also geht es dort nicht weiter */
+const REFUSED = /captcha|just a moment|nur einen moment|(?:you are|you're|are you) (?:not )?(?:a )?(?:human|robot)|(?:ein mensch|kein roboter|kein bot) (?:sind|bist)|sicherheits(?:über)?prüfung|unusual traffic|ungewöhnlichen datenverkehr|access denied|zugriff verweigert|something has gone wrong[^]{0,200}reference id/i;
+async function refused(session: Session, tab: Tab): Promise<string> {
+  const { text } = await takeSnapshot(session, tab);
+  // Nur fast leere Seiten: Ein Artikel über Captchas ist keine Sperre
+  if (text.length > 1500 || !REFUSED.test(`${tab.title}\n${text}`)) return '';
+  return 'Diese Website lässt automatische Browser nicht hinein. Versuch nicht, das zu umgehen, und öffne sie nicht noch einmal: Such die Angabe auf einer anderen Website und sag dem Nutzer, welche gesperrt war. Zeigt die Seite eine Prüfung zum Anklicken, kann nur der Nutzer sie im Reiter „Browser“ selbst erledigen.\n';
+}
+
 async function report(session: Session, tab: Tab, before: Snapshot, url: string, tabsBefore: Set<string>): Promise<string> {
   const out: string[] = [];
   const opened = session.tabs.filter((t) => !tabsBefore.has(t.id));
@@ -461,7 +470,7 @@ async function report(session: Session, tab: Tab, before: Snapshot, url: string,
   if (await tab.needsLogin()) return [...out, LOGIN].join('\n');
   const after = await takeSnapshot(session, tab);
   // Neue Seite: gleich mitlesen, das spart dem Modell einen Aufruf
-  if (tab.url.split('#')[0] !== url.split('#')[0]) return [...out, 'Es ist jetzt eine andere Seite offen, hier ist ihr Inhalt. Es gelten nur noch diese Kennungen.', (await read(session, { tab: tab.id })).content].join('\n');
+  if (tab.url.split('#')[0] !== url.split('#')[0]) return [...out, `${await refused(session, tab)}Es ist jetzt eine andere Seite offen, hier ist ihr Inhalt. Es gelten nur noch diese Kennungen.`, (await read(session, { tab: tab.id })).content].join('\n');
   out.push(diff(before, after));
   return out.join('\n');
 }
@@ -877,8 +886,9 @@ export async function open(browser: ServerBrowser, session: Session, req: Browse
     if (target.dialog) return { content: `Geöffnet in Tab ${target.id}. Die Seite zeigt einen Dialog, den der Nutzer beantworten muss.` };
     if (await target.needsLogin()) return { content: `Geöffnet in Tab ${target.id}. ${LOGIN}` };
     const page = (await read(session, { tab: target.id })).content;
-    const gone = GONE.test(target.title) || GONE.test(page.slice(0, 2500));
-    return { content: `${gone ? `Diese Adresse gibt es auf ${clean(url.host, 100)} offenbar nicht. Öffne die Startseite ${clean(url.origin, 100)} und such von dort aus.` : 'Geöffnet.'} ${page}` };
+    const wall = await refused(session, target);
+    const gone = !wall && (GONE.test(target.title) || GONE.test(page.slice(0, 2500)));
+    return { content: `${gone ? `Diese Adresse gibt es auf ${clean(url.host, 100)} offenbar nicht. Öffne die Startseite ${clean(url.origin, 100)} und such von dort aus.` : wall || 'Geöffnet.'} ${page}` };
   });
 }
 

@@ -121,6 +121,8 @@ const PAGES: Record<string, (other: string) => string> = {
       <p id="hinweis"></p><button>Weiter</button></form>
       <script>ort.onclick = () => setTimeout(() => orte.hidden = false, 200); for (const o of orte.children) o.onclick = () => { ort.textContent = o.textContent; orte.hidden = true; };</script>`),
   '/weg': () => page('<h1>Fehler 404 - Seite nicht gefunden</h1><p>Hier ist nichts.</p>'),
+  '/sperre': () => page('<h1>Sorry! Something has gone wrong.</h1><p>Please contact customer care with reference ID 0.7e28</p>'),
+  '/artikel': () => page(`<h1>Was ist ein Captcha?</h1><p>${'Ein Captcha prüft, ob ein Mensch die Seite bedient. '.repeat(40)}</p>`),
   // Vorschläge sind schon zu sehen, aber erst nach dem Aufklappen anklickbar (wie auf bahn.de)
   '/fahrplan': () =>
     page(`<h1>Fahrplan</h1><div style="position:relative;height:200px"><label>Start <input id="s" role="combobox" aria-controls="v" aria-expanded="false" autocomplete="off"></label>
@@ -489,13 +491,15 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
     expect(unknown.content).toContain('Drucker');
   });
 
-  it('wartet auf langsam aufklappende Vorschläge und sagt, wenn es eine Adresse nicht gibt', async () => {
+  it('wartet auf langsam aufklappende Vorschläge und sagt, wenn es eine Adresse nicht gibt oder sie Browser abweist', async () => {
     await openPage('/fahrplan');
     const out = await agent('fill', { fields: [{ ref: ref(await read(), /"Start"/), value: 'Kiel Hbf' }] });
     expect(out.content).toContain('1 von 1 Feldern ausgefüllt');
     expect(await read({ what: 'text' })).toContain('gewählt: Kiel Hbf');
     const gone = { content: await openPage('/weg') };
     expect(gone.content).toMatch(/^Diese Adresse gibt es auf .* offenbar nicht\. Öffne die Startseite/);
+    expect(await openPage('/sperre')).toMatch(/^Diese Website lässt automatische Browser nicht hinein/);
+    expect(await openPage('/artikel')).toMatch(/^Geöffnet\./);
   });
 
   it('holt eine Tabelle über alle Seiten, auch bei „Mehr laden“, und klickt dabei nichts Kritisches', async () => {

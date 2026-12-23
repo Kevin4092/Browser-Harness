@@ -368,7 +368,7 @@ mehrere hundert MB je Tab. Plane je gleichzeitigem Nutzer bis zu 1 GB und miss m
   oder die Freigabe abschalten.
 - **Protokolle:** keine Adressen, Inhalte oder Eingaben; nur das übliche Zugriffsprotokoll und Zähler.
 - **Keine Tarnung:** Der Browser gibt sich als Chromium ohne Oberfläche zu erkennen und umgeht keine Captchas. Manche öffentliche
-  Seiten weisen ihn deshalb ab.
+  Seiten weisen ihn deshalb ab. Der Agent erkennt das, sucht auf einer anderen Website weiter und sagt es dem Nutzer.
 - Damit niemand über Python im Browser an diesen Regeln vorbeikommt, hat Python in der Web-App keinen Netzzugriff.
 
 - **Zwischenablage:** Jede Sitzung hat ihre eigene. Seiten können sie nicht lesen; „Kopieren“-Knöpfe der Seiten und die mittlere
