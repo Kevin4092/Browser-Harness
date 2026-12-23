@@ -30,18 +30,39 @@ async function xml(bytes: Uint8Array, name: string): Promise<string> {
 }
 
 describe('Word gezielt ändern', () => {
-  it('ersetzt Text über mehrere Runs und behält die Formatierung der ersten Stelle', async () => {
+  it('ersetzt Text über mehrere Runs und behält deren Formatierung', async () => {
     const r = await editDocx(await makeContract(), { replacements: [{ find: 'beträgt drei Monate', replace: 'beträgt sechs Monate' }] });
     expect(r.changes).toHaveLength(1);
     expect(r.changes[0]!.before).toContain('drei Monate');
     expect(r.changes[0]!.after).toBe('Die Kündigungsfrist beträgt sechs Monate zum Quartalsende.');
     const text = (await svc.extract(r.bytes, 'v.docx')).text;
-    expect(text).toContain('sechs Monate');
+    expect(text).toContain('beträgt **sechs** Monate');
     expect(text).not.toContain('drei');
     // Überschrift unverändert zentriert und fett
     const doc = await xml(r.bytes, 'word/document.xml');
     expect(doc).toContain('w:jc w:val="center"');
     expect(doc).not.toMatch(/xmlns:w="[^"]*"[^>]*xmlns:w=/);
+  });
+
+  it('setzt **fett** im neuen Text als Formatierung und lässt den Rest normal', async () => {
+    const bytes = await svc.create({ format: 'docx', markdown: '## Option 1\n\nText.\n\n**Vorteile:**\n\n- Volle Sicherheit.\n- Planbar.\n\n**Empfohlen.** Danach geht es weiter wie bisher.' });
+    const read = async (b: Uint8Array) => (await svc.extract(b, 'v.docx')).text;
+    const a = await editDocx(bytes, { replacements: [{ find: '**Vorteile:**\n- Volle Sicherheit.\n- Planbar.', replace: '**Vorteile:** Volle Sicherheit; planbar.' }] });
+    expect(await read(a.bytes)).toMatch(/\*\*Vorteile:\*\* Volle Sicherheit; planbar\.\n/);
+    expect(await read(a.bytes)).not.toMatch(/^\s*[-•]/m);
+    // Ein Stück mitten im Satz und mehrere Absätze am Stück
+    const b = await editDocx(a.bytes, { replacements: [{ find: 'geht es weiter', replace: 'geht es **zügig** weiter' }, { find: 'Text.', replace: 'Erstens **A** und\n- **Punkt**: b' }] });
+    const text = await read(b.bytes);
+    expect(text).toContain('**Empfohlen.** Danach geht es **zügig** weiter wie bisher.');
+    expect(text).toContain('Erstens **A** und');
+    expect(text).toMatch(/- \*\*Punkt\*\*: b/);
+    expect(await xml(b.bytes, 'word/document.xml')).not.toMatch(/[\uE000-\uE003]|\*\*/);
+    // Ohne Auszeichnung bleibt fett, was fett war
+    const c = await editDocx(bytes, { replacements: [{ find: 'Empfohlen. Danach geht es weiter wie bisher.', replace: 'Empfohlen. Danach geht es schneller weiter.' }] });
+    expect(await read(c.bytes)).toContain('**Empfohlen.** Danach geht es schneller weiter.');
+    // Ganz neuer Satz: das überwiegende Aussehen, nicht das des ersten Worts
+    const d = await editDocx(bytes, { replacements: [{ find: 'Empfohlen. Danach geht es weiter wie bisher.', replace: 'Hier steht nun etwas völlig anderes.' }] });
+    expect(await read(d.bytes)).toMatch(/\nHier steht nun etwas völlig anderes\./);
   });
 
   it('ändert auch die Kopfzeile', async () => {

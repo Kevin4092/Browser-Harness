@@ -444,8 +444,13 @@ function diff(before: Snapshot, after: Snapshot): string {
   }
   const removed = [...count.values()].reduce((s, n) => s + n, 0);
   if (!added.length && !removed) return 'Sichtbar hat sich nichts geändert.';
-  const shown = added.slice(0, 30).map((l) => (l.length > 200 ? `${l.slice(0, 200)}…` : l));
-  return `${shown.length ? `Neu oder geändert:\n${foreign(shown.join('\n'))}` : 'Nichts Neues.'}${added.length > shown.length ? `\n(${added.length - shown.length} weitere Zeilen, BrowserRead zeigt alles.)` : ''}${removed ? `\n${removed} Zeilen sind verschwunden.` : ''}`;
+  const short = (l: string) => (l.length > 200 ? `${l.slice(0, 200)}…` : l);
+  const shown = added.slice(0, 30).map(short);
+  // Ist viel Neues da (Kalender, Filterfenster), gehen Felder und Knöpfe sonst unter; reine Zahlen sind Kalendertage
+  const fresh = new Set(added);
+  const usable = added.length > shown.length ? after.elements.map((l) => l.trim()).filter((l) => fresh.has(l) && !shown.includes(l) && /^e\d+ (?!link|menuitem|tab )/.test(l) && !/^e\d+ (?:button|gridcell|option) "[^"]*\d{1,2}[^"]*"/.test(l)) : [];
+  const parts = [...shown, ...(usable.length ? ['', 'Neue Felder und Knöpfe:', ...usable.slice(0, 25).map(short)] : [])];
+  return `${shown.length ? `Neu oder geändert:\n${foreign(parts.join('\n'))}` : 'Nichts Neues.'}${added.length > shown.length ? `\n(${added.length - shown.length} weitere Zeilen, BrowserRead zeigt alles.)` : ''}${removed ? `\n${removed} Zeilen sind verschwunden.` : ''}`;
 }
 
 /** Was nach einer Aktion anders ist */

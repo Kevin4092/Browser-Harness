@@ -5,6 +5,7 @@
 import type { ResearchSourceKind, ToolContext } from '@bh/agent-core';
 import { basename, DEFAULT_IGNORE, dirname, extname } from '@bh/fs';
 import { DOCUMENT_KINDS, detectKind, loadDocument, TEXT_EXTENSIONS } from '../util.js';
+import { fetchPage } from '../web.js';
 import { hasFolder } from './store.js';
 import { excerpt, normalizeUrl, type Rankable, scorer, siteOf, urlKey } from './sources.js';
 import type { DocKind } from './types.js';
@@ -55,7 +56,7 @@ export function webAccess(ctx: ToolContext): WebAccess {
     rank,
     async load(signal) {
       await allowed(url, signal);
-      const page = await gw.webFetch(url, MAX_PAGE_CHARS, signal);
+      const page = await fetchPage(ctx, url, MAX_PAGE_CHARS, signal);
       const final = normalizeUrl(page.url) ?? url;
       // Nach einer Weiterleitung gelten die Regeln auch für das Ziel
       if (siteOf(final) !== siteOf(url)) await allowed(final, signal);

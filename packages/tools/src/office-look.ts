@@ -6,7 +6,7 @@ import { parsePageList } from './util.js';
 const KINDS = new Set(['docx', 'xlsx', 'pptx']);
 
 /** Aufforderung zur Selbstkontrolle; der Inhalt zählt so viel wie das Aussehen */
-export const REVIEW = 'Stimmen alle Zahlen und Summen, und steht nichts darin, was weder der Nutzer noch die Dateien nennen (Namen, Kunden, Gründe, Zusagen)? Sonst entfernen oder als [Platzhalter] bzw. „Beispiel“ kennzeichnen.';
+export const REVIEW = 'Stimmen alle Zahlen und Summen, und steht nichts darin, was weder der Nutzer noch die Dateien nennen (Namen, Kunden, Gründe, Zusagen)? Sonst entfernen oder als [Platzhalter] bzw. „Beispiel“ kennzeichnen. Ist jede Empfehlung heute noch möglich (Produkt, Programm oder Verlängerung noch erhältlich)? Was du nicht nachgesehen hast, schlägst du jetzt nach oder nennst es offen als ungeprüft.';
 
 export interface Look {
   images?: string[];

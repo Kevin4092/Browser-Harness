@@ -16,7 +16,7 @@ Stand 11.11.2026. Ziel: so viel wie möglich von Claude Code übernehmen. Alle z
 | Grep `type`-Filter | Grep `type` | ✅ | Dateiarten wie pdf, word, excel, text |
 | Bash | Shell + Python | 🟡 | simuliert im Browser, kein echter Prozess |
 | Bash `run_in_background`, BashOutput, KillShell | Hintergrundaufgaben | ✅ | lange Python-/Shell-Läufe im Hintergrund, Ausgabe abholen, beenden |
-| WebFetch mit `prompt` | WebFetch `prompt` | ✅ | Seite wird vom (kleinen) Modell gezielt ausgewertet statt roh zurückgegeben |
+| WebFetch mit `prompt` | WebFetch `prompt` | ✅ | Seite wird vom (kleinen) Modell gezielt ausgewertet statt roh zurückgegeben; liest auch PDFs |
 | WebSearch `allowed_domains` / `blocked_domains` | WebSearch | ✅ | |
 | TodoWrite | Todo | ✅ | |
 | Task (Unteragenten) | Task | ✅ | parallel, recherche/allgemein |

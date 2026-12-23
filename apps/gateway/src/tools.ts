@@ -90,6 +90,13 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
       let title = '';
       let markdown: string;
       let cut = false;
+      // PDFs liest die App selbst aus, das Gateway reicht sie nur durch
+      if (type === 'application/pdf' || (/^(application\/octet-stream|)$/.test(type) && page.body.subarray(0, 5).toString('latin1') === '%PDF-')) {
+        if (page.truncated) throw new HttpError(413, 'Das PDF ist zu groß zum Abrufen.');
+        const pdf: WebFetchResult = { url: page.url, title: '', markdown: '', contentType: 'application/pdf', truncated: false, data: page.body.toString('base64') };
+        count('web-fetch', true);
+        return c.json(pdf);
+      }
       if (type === 'text/html' || type === 'application/xhtml+xml' || type === '') {
         const html = decode(page.body, page.contentType);
         cut = html.length > MAX_HTML_CHARS;

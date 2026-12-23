@@ -158,6 +158,65 @@ describe('Farben im Skript', () => {
 });
 
 describe('readScriptResult', () => {
+  describe('Word: Listen, Vorlagen und Abstände, die der Editor sonst kommentarlos übergeht', () => {
+    class Style { constructor(private name: string) {} GetName() { return this.name; } GetType() { return 'paragraph'; } }
+    const styles = ['Normal', 'List Bullet', 'Heading 1'].map((n) => new Style(n));
+    /** Wie im Editor: falsche Angaben liefern false und ändern nichts */
+    class ParaPr { SetStyle(v: unknown): unknown { return v instanceof Style; } SetNumPr(): unknown { return false; } SetBullet(): unknown { return undefined; } }
+    class Paragraph {
+      num: unknown = 'liste';
+      style = styles[1]!;
+      after: number | undefined;
+      Paragraph = { RemoveNumPr: () => void (this.num = null) };
+      GetClassType() { return 'paragraph'; }
+      GetStyle() { return this.style; }
+      GetNumbering() { return this.num; }
+      SetStyle(v: unknown): unknown { if (!(v instanceof Style)) return false; this.style = v; return true; }
+      SetNumbering(v: unknown): unknown { if (!v) return false; this.num = v; return true; }
+      SetNumPr(): unknown { return false; }
+      SetBullet(): unknown { return undefined; }
+      SetSpacing(v: unknown): unknown { if (typeof v !== 'number') throw new Error('Buchstabenabstand'); return true; }
+      SetSpacingBefore() {}
+      SetSpacingAfter(v: number) { this.after = v; }
+      SetSpacingLine() {}
+      GetParaPr() { return Object.assign(new ParaPr(), { Parent: this }); }
+    }
+    const setup = () => {
+      const list = [new Paragraph(), new Paragraph()];
+      const doc = { GetElement: (i: number) => list[i] ?? null, GetAllStyles: () => styles, GetStyle: (n: string) => styles.find((x) => x.GetName() === n) ?? null, GetAllParagraphs: () => list, CreateNumbering: () => ({ GetLevel: () => 'neu' }) };
+      vi.stubGlobal('AscBuilder', { ApiParagraph: Paragraph, ApiParaPr: ParaPr });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'docx', { helpers: true }), { CreateRGBColor: () => ({}), GetDocument: () => doc }));
+      return { list, run };
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('entfernt Aufzählungen auf jedem naheliegenden Weg', () => {
+      for (const code of ['p.SetNumbering(null)', 'p.SetBullet(false)', 'p.SetNumPr(null)', 'p.GetParaPr().SetNumPr(null)', 'p.SetStyle("normal")', 'bh.format(p, {bullet: false})', 'bh.format(0, {bullet: false})']) {
+        const { list, run } = setup();
+        expect(run(`var p = Api.GetDocument().GetElement(0); ${code};`), code).toEqual({ ok: null });
+        expect([list[0]!.num, list[0]!.style.GetName()], code).toEqual([null, 'Normal']);
+        expect(list[1]!.num, code).toBe('liste');
+      }
+    });
+
+    it('macht Aufzählungspunkte mit derselben Liste wie im übrigen Dokument', () => {
+      const { list, run } = setup();
+      list[0]!.num = null;
+      list[0]!.style = styles[0]!;
+      expect(run('bh.format(0, {bullet: true});')).toEqual({ ok: null });
+      expect([list[0]!.num, list[0]!.style.GetName()]).toEqual(['liste', 'List Bullet']);
+    });
+
+    it('versteht Abstände und meldet Unbekanntes', () => {
+      const { list, run } = setup();
+      run('Api.GetDocument().GetElement(0).SetSpacing({after: 60}); bh.format([1], {gap: 3});');
+      expect(list.map((p) => p.after)).toEqual([60, 60]);
+      expect(run('Api.GetDocument().GetElement(0).SetStyle("Quatsch");').error).toMatch(/„Quatsch“ gibt es nicht\. Vorhanden: Normal/);
+      expect(run('Api.GetDocument().GetElement(0).SetNumPr({});').error).toContain('bullet: true');
+      expect(run('bh.format(9, {pt: 5});').error).toContain('Position 9');
+    });
+  });
+
   it('unterscheidet Wert, Fehler und ausgebliebene Antwort', () => {
     expect(readScriptResult('{"ok":[1,2]}')).toEqual({ value: [1, 2] });
     expect(readScriptResult('{"ok":null}')).toEqual({ value: null });

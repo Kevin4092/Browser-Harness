@@ -24,6 +24,8 @@ export interface ToolResult {
   /** Bilder für das Modell (werden als Nutzer-Nachricht angehängt, wenn das Modell Bilder kann) */
   images?: string[];
   isError?: boolean;
+  /** Ein schreibendes Werkzeug lief, hat aber nichts verändert */
+  unchanged?: boolean;
   /** Strukturierte Daten für die Oberfläche (Diff, Tabelle, Bilder …) */
   display?: ToolDisplay;
 }

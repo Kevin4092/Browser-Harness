@@ -206,6 +206,9 @@ export class Agent {
   private abortCtl: AbortController | null = null;
   private unattended = false;
   private failures = new Map<string, number>();
+  /** Das Modell dreht sich im Kreis: Vor dem nächsten Schritt denkt es nach */
+  private rethink = false;
+  private last: { key: string; n: number } | undefined;
   /** Werkzeuge, die in dieser Runde immer wieder gleich scheitern, mit der Meldung */
   private stuck = new Map<string, string>();
   private _running = false;
@@ -523,6 +526,8 @@ export class Agent {
     const turn = this.state.turns.length;
     this.workspace.setTurn(turn);
     this.failures.clear();
+    this.rethink = false;
+    this.last = undefined;
     this.stuck.clear();
     this.turnModel = sendOpts.model ?? null;
     this.unattended = !!sendOpts.unattended;
@@ -593,7 +598,7 @@ export class Agent {
             messages: [{ role: 'system', content: system }, ...this.state.messages],
             tools: tools.map(toToolSpec),
             signal,
-            thinking: blunt ? false : thinking,
+            thinking: blunt ? false : this.rethink && this.thinkingMode !== 'off' ? true : thinking,
             priority: this.opts.isSubagent ? 'background' : 'interactive',
           },
           (e) => {
@@ -603,6 +608,7 @@ export class Agent {
             else if (e.type === 'retry') this.emit({ type: 'retry', attempt: e.attempt, delayMs: e.delayMs, reason: e.reason });
           },
         );
+        this.rethink = false;
         if (res.usage) {
           const u = this.state.usage;
           u.promptTokens += res.usage.prompt_tokens;
@@ -910,7 +916,7 @@ export class Agent {
   }
 
   private async executeTool(call: ToolCall, tools: Map<string, Tool>, signal: AbortSignal, truncated: boolean): Promise<ToolResult> {
-    const start = Date.now();
+    let start = Date.now();
     const hidden = new Set<string>();
     const name = call.function.name;
     const tool = tools.get(name) ?? this.opts.tools.find((t) => t.name === name);
@@ -927,14 +933,27 @@ export class Agent {
           content: `${r.content.slice(0, max)}\n\n…(Ausgabe nach ${max} Zeichen gekürzt; ${r.content.length - max} Zeichen ausgelassen. Grenze die Abfrage ein, z. B. mit offset/limit oder einem genaueren Muster.)`,
         };
       }
-      // Auch erfolgreiche Aufrufe drehen sich im Kreis, z. B. immer neues Lesen einer Seite, auf der das Gesuchte nicht steht
-      if (!r.isError && tool?.kind === 'read' && !r.images?.length && r.content.length > 40) {
-        const key = `${name}=${r.content}`;
-        const n = (this.failures.get(key) ?? 0) + 1;
-        this.failures.set(key, n);
-        if (n >= REPEATED * 2) r = { content: `Nicht noch einmal: Genau dieses Ergebnis hast du schon ${n - 1}-mal bekommen. Das Gesuchte ist auf diesem Weg nicht zu finden. Schließ ab und sag dem Nutzer ehrlich, was du gefunden hast und was fehlt.`, isError: true };
+      // Auch erfolgreiche Aufrufe drehen sich im Kreis, z. B. immer neues Lesen einer Seite, auf der das Gesuchte nicht steht,
+      // oder ein Skript, das nichts bewirkt
+      const idle = r.unchanged || tool?.kind === 'read';
+      if (!r.isError && !r.images?.length && tool && tool.kind !== 'meta' && (!idle || r.unchanged || r.content.length > 40)) {
+        let n = 1;
+        if (idle) {
+          const key = `${name}=${r.content}`;
+          n = (this.failures.get(key) ?? 0) + 1;
+          this.failures.set(key, n);
+          this.last = undefined;
+        } else {
+          // Was etwas ändert, zählt nur direkt hintereinander; ein anderer Anzeigetext macht keinen neuen Versuch
+          const { description: _shown, ...rest } = input;
+          const key = `${name}=${JSON.stringify(rest)}=${r.content}`;
+          n = this.last?.key === key ? this.last.n + 1 : 1;
+          this.last = { key, n };
+        }
+        if (n >= REPEATED) this.rethink = true;
+        if (n >= REPEATED * 2) r = { content: `${idle ? '' : `${r.content}\n\n`}Nicht noch einmal: Genau dieses Ergebnis hast du schon ${n - 1}-mal bekommen. ${tool.kind === 'read' ? 'Das Gesuchte ist auf diesem Weg nicht zu finden. Schließ ab und sag dem Nutzer ehrlich, was du gefunden hast und was fehlt.' : 'Dieser Weg führt nicht zum Ziel. Nimm ein anderes Werkzeug, oder lass den Punkt so stehen, erledige den Rest und sag dem Nutzer ehrlich, was nicht ging.'}`, isError: true };
         else if (n >= REPEATED) r = { ...r, content: `${r.content}\n\nHinweis: Dieses Ergebnis hast du jetzt zum ${n}. Mal unverändert bekommen. Geh einen anderen Weg oder schließ ab und sag dem Nutzer, was offen ist.` };
-      }
+      } else this.last = undefined;
       if (r.isError) {
         const key = `${name}:${call.function.arguments}`;
         const n = (this.failures.get(key) ?? 0) + 1;
@@ -944,6 +963,7 @@ export class Agent {
         const often = (this.failures.get(same) ?? 0) + 1;
         if (!denied) this.failures.set(same, often);
         if (often === STUCK) this.stuck.set(name, r.content.slice(0, 300));
+        if (often >= 3 || n >= 3) this.rethink = true;
         if (often >= 3 && n < 3) r = { ...r, content: `${r.content}\n\nHinweis: Dieselbe Meldung kam jetzt ${often}-mal. Dieser Weg führt nicht zum Ziel. Nimm ein anderes Werkzeug oder schließe ab und sage dem Nutzer, was offen ist.` };
         if (n >= 3) r = { ...r, content: `${r.content}\n\nHinweis: Dieser Aufruf ist ${n}-mal fehlgeschlagen. Wiederhole ihn nicht unverändert, sondern ändere dein Vorgehen oder frage den Nutzer.` };
       }
@@ -1030,6 +1050,7 @@ export class Agent {
           /* Titel optional */
         }
         let decision: PermissionDecision;
+        const asked = Date.now();
         try {
           decision = await this.opts.host.requestPermission({
             callId: call.id,
@@ -1045,6 +1066,8 @@ export class Agent {
         } catch {
           decision = { decision: 'deny' };
         }
+        // Die Bedenkzeit des Nutzers ist keine Laufzeit des Werkzeugs
+        start += Date.now() - asked;
         if (signal.aborted) throw new DOMException('Abgebrochen', 'AbortError');
         if (decision.decision === 'deny') {
           return finish(

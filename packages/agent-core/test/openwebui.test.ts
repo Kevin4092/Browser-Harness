@@ -78,6 +78,38 @@ describe('Festgefahrene Modelle', () => {
     expect(runs).toBeLessThan(13);
   });
 
+  it('bremst schreibende Werkzeuge, die nichts bewirken, und lässt das Modell nachdenken', async () => {
+    let runs = 0;
+    const make = (r: () => object) => ({ ...tools().find((t) => t.name === 'Read')!, name: 'Skript', kind: 'write' as const, description: '', parameters: { type: 'object', properties: {} }, validate: undefined, preview: undefined, title: () => 'x', paths: undefined, run: async () => (runs++, r()) });
+    const run = async (tool: object, args: (n: number) => Record<string, unknown>, calls: number) => {
+      const thinking: unknown[] = [];
+      runs = 0;
+      const model = new ScriptedModel([...Array.from({ length: calls }, (_, i) => ({ tools: [{ name: 'Skript', arguments: args(i) }] })), 'Ende']);
+      const spy = { chat: (r: never, cb: never) => (thinking.push((r as { thinking?: unknown }).thinking), model.chat(r, cb)) };
+      const agent = new Agent({ model: spy as never, profile, fs: new MemoryFs('P'), tools: [tool as never], host: autoHost, mode: 'auto' } as never);
+      agent.setMode?.('auto' as never);
+      await agent.send('los');
+      return { thinking, results: agent.state.messages.filter((m) => m.role === 'tool').map((m) => String(m.content)) };
+    };
+    // Immer neue Skripte, die nichts ändern
+    const idle = await run(make(() => ({ content: 'ok', unchanged: true })), (i) => ({ code: `versuch ${i}` }), 14);
+    expect(idle.results[1]).toBe('ok');
+    expect(idle.results[2]).toContain('zum 3. Mal unverändert');
+    expect(idle.results[5]).toContain('Nicht noch einmal');
+    expect(idle.results.at(-1)).toContain('gesperrt');
+    expect(idle.thinking[2]).not.toBe(true);
+    expect(idle.thinking[3]).toBe(true);
+    // Verschiedene Änderungen mit derselben Meldung sind normale Arbeit
+    const busy = await run(make(() => ({ content: 'gespeichert' })), (i) => ({ code: `zeile ${i}` }), 14);
+    expect(busy.results.every((r) => r === 'gespeichert')).toBe(true);
+    expect(runs).toBe(14);
+    // Dieselbe Änderung immer wieder, nur mit anderem Anzeigetext, dagegen nicht
+    const again = await run(make(() => ({ content: 'gespeichert' })), (i) => ({ code: 'gleich', description: `Versuch ${i}` }), 7);
+    expect(again.results[2]).toContain('zum 3. Mal unverändert');
+    expect(again.results[5]).toContain('gespeichert');
+    expect(again.results[5]).toContain('Nicht noch einmal');
+  });
+
   it('fragt ohne Denkprozess nach, wenn das Modell nur gedacht hat, bis die Länge aufgebraucht war', async () => {
     const thinking: unknown[] = [];
     const cut = { message: { role: 'assistant' as const, content: null }, finishReason: 'length' as const };

@@ -47,6 +47,32 @@ describe('SSRF-Schutz', () => {
     expect(() => checkUrl(new URL('https://geheim.firma.de/'), { allowlist: ['firma.de'], blocklist: ['geheim.firma.de'] })).toThrow(/gesperrt/);
   });
 
+  it('rechnet Zeitangaben mit Zeitzone in deren Ortszeit um', () => {
+    const time = (attrs: string, text: string) => htmlToMarkdown(`<p>Ende: <local-time ${attrs}>${text}</local-time></p>`, 'https://x.test/').markdown;
+    // In Weltzeit ist es schon der nächste Tag
+    expect(time('timezone="America/Los_Angeles" format="date" datetime="1/13/2027 6:59:59 AM"', '1/13/2027 6:59:59 AM')).toBe('Ende: 2027-01-12');
+    expect(time('timezone="Europe/Berlin" datetime="2026-07-01T22:30:00"', 'x')).toBe('Ende: 2026-07-02 00:30 (Europe/Berlin)');
+    expect(time('timezone="Mars/Krater" datetime="2026-07-01T22:30:00Z"', 'bleibt')).toBe('Ende: bleibt');
+    expect(time('datetime="2026-07-01T22:30:00Z"', 'bleibt')).toBe('Ende: bleibt');
+    expect(time('timezone="Europe/Berlin" datetime="bald"', 'bald')).toBe('Ende: bald');
+  });
+
+  it('reicht PDFs unverändert durch, aber keine abgeschnittenen und keine anderen Dateien', async () => {
+    const body = Buffer.from('%PDF-1.7 Inhalt');
+    const get = async (contentType: string, truncated = false, b = body) => {
+      const { app } = makeApp({}, { fetchPage: async (url) => ({ url, status: 200, contentType, body: b, truncated }) });
+      const res = await post(app, '/api/tools/web-fetch', { url: 'https://example.com/a.pdf' });
+      return { status: res.status, body: (await res.json()) as { data?: string; markdown?: string; contentType?: string } };
+    };
+    for (const type of ['application/pdf', 'application/octet-stream']) {
+      const r = await get(type);
+      expect(r.body).toMatchObject({ contentType: 'application/pdf', markdown: '' });
+      expect(Buffer.from(r.body.data!, 'base64').equals(body)).toBe(true);
+    }
+    expect((await get('application/pdf', true)).status).toBe(413);
+    expect((await get('application/octet-stream', false, Buffer.from('PK'))).status).toBe(415);
+  });
+
   it('wandelt HTML in Markdown und kürzt', async () => {
     const html = `<html><head><title>Testseite</title></head><body><nav>Menü</nav><article><h1>Überschrift</h1><p>Link: <a href="/seite">hier</a></p>${'<p>Ein langer Absatz mit Text, der genug Inhalt für die Lesbarkeitsprüfung bietet.</p>'.repeat(25)}</article><script>alert(1)</script></body></html>`;
     const { app } = makeApp({}, {

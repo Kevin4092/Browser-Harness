@@ -48,6 +48,10 @@ const PASTE_HANDLER = `
   });`;
 
 const PAGES: Record<string, (other: string) => string> = {
+  '/kalender': () =>
+    page(`<button type="button" onclick="d.hidden=false">Datum wählen</button><div role="dialog" aria-label="Hinfahrt" id="d" hidden>
+      ${Array.from({ length: 200 }, (_, i) => `<button type="button" aria-label="Tag ${i + 1}">${i + 1}</button><br>`).join('')}
+      <input type="number" aria-label="Stunde"><input type="number" aria-label="Minute"><button type="button">Übernehmen</button></div>`),
   '/ablage-a': () =>
     page(`<button type="button" style="position:absolute;left:0;top:0;width:300px;height:100px" onclick="const t=document.createElement('textarea');document.body.append(t);t.value='GEHEIM-KNOPF';t.select();document.execCommand('copy');t.remove();navigator.clipboard?.writeText('GEHEIM-API').catch(()=>{})">Kopier-Knopf</button>
       <input aria-label="Quelle" value="GEHEIM-AUS-A" style="position:absolute;left:0;top:150px;width:300px;height:40px">`),
@@ -635,6 +639,18 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(await openPage('/anderes')).toContain('Geöffnet');
     expect(await read()).toContain('angekommen');
+  });
+
+  it('nennt nach dem Öffnen eines großen Fensters dessen Felder statt nur der ersten Zeilen', async () => {
+    await openPage('/kalender');
+    const before = (await agent('read', {})).content;
+    const after = (await agent('act', { action: 'click', ref: /(e\d+) button "Datum wählen"/.exec(before)![1] })).content;
+    expect(after).toContain('weitere Zeilen');
+    const list = after.slice(after.indexOf('Neue Felder und Knöpfe:'));
+    expect(list).toMatch(/e\d+ \S+ "Stunde"/);
+    expect(list).toMatch(/e\d+ \S+ "Minute"/);
+    expect(list).toMatch(/e\d+ button "Übernehmen"/);
+    expect(list).not.toContain('"Tag 150"');
   });
 
   it('liefert Bilder und nimmt Eingaben an', async () => {

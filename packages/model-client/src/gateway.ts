@@ -239,6 +239,8 @@ export interface WebFetchResult {
   markdown: string;
   contentType: string;
   truncated: boolean;
+  /** Nur bei PDFs: der Inhalt als Base64; markdown ist dann leer */
+  data?: string;
 }
 
 export interface OcrResult {

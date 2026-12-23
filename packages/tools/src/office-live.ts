@@ -53,6 +53,17 @@ const COLORS = `(function(){
   /* Naheliegende Namen, die Modelle erwarten, aber der Editor nicht kennt */
   var also = function (o, n, f) { if (o && !o[n]) o[n] = f; }, said = function () { var c = this.GetDocContent && this.GetDocContent(); return c ? c.GetText().trim() : ''; }, gone = function () { return this.Delete(); };
   ['ApiParagraph', 'ApiTable', 'ApiDrawing', 'ApiShape'].forEach(function (k) { if (B[k] && B[k].prototype.Delete) also(B[k].prototype, 'Remove', gone); });
+  /* Word: Diese Aufrufe lehnt der Editor sonst kommentarlos ab. Vorlagen gehen auch mit Namen; „keine Liste“ entfernt Aufzählung und Einzug */
+  if (B.ApiParagraph && B.ApiParaPr && Api.GetDocument && !Api.GetPresentation) (function () {
+    var plain = function (o) { var q = o.Paragraph || (o.Parent && o.Parent.Paragraph); if (!q || !q.RemoveNumPr) throw new Error('Das ist kein Absatz.'); q.RemoveNumPr(); var a = o.Paragraph ? o : o.Parent, s = a.GetStyle && a.GetStyle(); if (s && /^(list (bullet|number|paragraph)|listenabsatz|aufzählungszeichen|listennummer)/i.test(s.GetName())) { var n = Api.GetDocument().GetStyle('Normal'); if (n) a.SetStyle(n); } return true; };
+    var style = function (v) { if (typeof v !== 'string') return v; var q = v.toLowerCase(), l = Api.GetDocument().GetAllStyles().filter(function (x) { return !x.GetType || x.GetType() === 'paragraph'; }), s = l.filter(function (x) { return x.GetName().toLowerCase() === q; })[0]; if (!s) throw new Error('Formatvorlage „' + v + '“ gibt es nicht. Vorhanden: ' + l.map(function (x) { return x.GetName(); }).slice(0, 40).join(', ')); return s; };
+    /* SetSpacing ist der Buchstabenabstand; mit {before, after, line} sind Absatz und Zeile gemeint (Zwanzigstel Punkt, 240 = einzeilig) */
+    wrap(B.ApiParagraph.prototype, 'SetSpacing', function (o, self, a) { var v = a[0]; if (!v || typeof v !== 'object') return o.apply(self, a); if (v.before !== undefined) self.SetSpacingBefore(+v.before); if (v.after !== undefined) self.SetSpacingAfter(+v.after); if (v.line !== undefined) self.SetSpacingLine(+v.line, v.lineRule || 'auto'); return true; });
+    [B.ApiParagraph.prototype, B.ApiParaPr.prototype].forEach(function (p) {
+      wrap(p, 'SetStyle', function (o, self, a) { a[0] = style(a[0]); var r = o.apply(self, a), q = self.Paragraph || (self.Parent && self.Parent.Paragraph); if (q && q.RemoveNumPr && a[0] && /^(normal|standard)$/i.test(a[0].GetName())) q.RemoveNumPr(); return r; });
+      ['SetNumbering', 'SetNumPr', 'SetBullet'].forEach(function (n) { wrap(p, n, function (o, self, a) { if (!a[0]) return plain(self); var r = o.apply(self, a); if (r === false || (n === 'SetBullet' && !a[0].Bullet)) throw new Error(n + ' hat nicht geklappt. Aufzählung: bh.format(absatz, {bullet: true}), keine: {bullet: false}.'); return r; }); });
+    });
+  })();
   if (Api.GetPresentation) try {
     if (B.ApiDrawing) also(B.ApiDrawing.prototype, 'GetText', said); if (B.ApiShape) also(B.ApiShape.prototype, 'GetText', said);
     var P = Api.GetPresentation(), all = function () { var o = []; for (var i = 0; i < P.GetSlidesCount(); i++) o.push(P.GetSlideByIndex(i)); return o; }, by = function (i) { return P.GetSlideByIndex(i); };
@@ -80,7 +91,9 @@ const COMMON = `methods: function (o) { var r = []; for (var k in o) if (/^[A-Z]
 /** Word und PowerPoint: Text und Form in einem Aufruf gestalten */
 const FORMAT = `cells: function (t) { var o = [], w; for (var r = 0; (w = t.GetRow(r)) && w.GetCellsCount && (!t.GetRowsCount || r < t.GetRowsCount()); r++) for (var k = 0; k < w.GetCellsCount(); k++) o.push(w.GetCell(k)); return o; },
     format: function (o, f) {
-      var self = this, t = o && o.GetClassType ? o.GetClassType() : '';
+      var self = this;
+      if (typeof o === 'number' && !Api.GetPresentation) { var at = o; o = Api.GetDocument().GetElement(at); if (!o) throw new Error('An Position ' + at + ' steht nichts. bh.outline() zeigt die Positionen.'); }
+      var t = o && o.GetClassType ? o.GetClassType() : '';
       if (Array.isArray(o)) { o.forEach(function (x) { self.format(x, f); }); return o; }
       if (!t) throw new Error('bh.format braucht einen Absatz, eine Form, eine Tabelle oder eine Liste davon.');
       if (t === 'table') { this.cells(o).forEach(function (c) { self.format(c.GetContent().GetAllParagraphs(), f); }); return o; }
@@ -91,6 +104,10 @@ const FORMAT = `cells: function (t) { var o = [], w; for (var r = 0; (w = t.GetR
       if (f.italic !== undefined) o.SetItalic(f.italic);
       if (f.font) o.SetFontFamily(f.font);
       if (f.align && o.SetJc) o.SetJc(f.align === 'block' ? 'both' : f.align);
+      if (f.gap !== undefined && o.SetSpacingAfter) { o.SetSpacingBefore(0); o.SetSpacingAfter(Math.round(f.gap * 20)); }
+      if (f.style && o.SetStyle) o.SetStyle(f.style);
+      if (f.bullet === false) o.SetBullet(null);
+      else if (f.bullet) { if (Api.GetPresentation && Api.CreateBullet) o.SetBullet(Api.CreateBullet('•')); else { var l = Api.GetDocument().GetAllParagraphs().filter(function (x) { var s = x.GetStyle(); return s && /^list bullet$/i.test(s.GetName()) && x.GetNumbering(); })[0]; try { o.SetStyle('List Bullet'); } catch (e) {} o.SetNumbering(l ? l.GetNumbering() : Api.GetDocument().CreateNumbering('bullet').GetLevel(0)); } }
       return o;
     },`;
 
@@ -269,7 +286,7 @@ return true;`;
 export function editScript(kind: LiveKind, spec: OfficeEditSpec): string | null {
   // ^ und Umbrüche haben in der Suche des Editors eine eigene Bedeutung
   const texts = [...(spec.replacements ?? []).flatMap((r) => [r.find, r.replace]), ...(spec.comments ?? []).map((c) => c.find)];
-  if (texts.some((t) => /[\n\r\t^]/.test(t)) || (kind === 'docx' && spec.replacements?.some((r) => /^#{1,6}\s/.test(r.replace))) || (kind === 'docx' && texts.some((t) => t.length > 250))) return null;
+  if (texts.some((t) => /[\n\r\t^]/.test(t)) || (kind === 'docx' && spec.replacements?.some((r) => /^#{1,6}\s|\*\*[^*]+\*\*/.test(r.replace))) || (kind === 'docx' && texts.some((t) => t.length > 250))) return null;
   const data = { replacements: kind === 'docx' && spec.trackChanges ? spec.replacements?.map((r) => { const h = wordHunks(r.find, r.replace); return h.length === 1 && h[0]!.to - h[0]!.from === r.find.length ? r : { ...r, hunks: h.reverse() }; }) : spec.replacements, comments: spec.comments, track: spec.trackChanges, cells: spec.cells?.map((c) => ({ ...c, value: c.formula ? `=${c.formula.replace(/^=/, '')}` : c.value })), author: spec.author || 'Browser Harness' };
   return `var S = ${JSON.stringify(data)};${kind === 'docx' ? WORD_EDIT : kind === 'xlsx' ? CELL_EDIT : SLIDE_EDIT}`;
 }
@@ -298,7 +315,7 @@ export const OfficeScriptTool: Tool<OfficeScriptInput> = {
   description: `Arbeitet live im Office-Editor neben dem Chat an einer .docx-, .xlsx- oder .pptx-Datei: JavaScript mit der Document-Builder-API (globales Objekt Api). Der Nutzer sieht die Änderung sofort und kann sie mit Strg+Z zurücknehmen; gespeichert wird von selbst. Nutze es für gezielte Änderungen, die OfficeEdit nicht kann: Formatierung, neue Absätze, Tabellen, Diagramme, einzelne Formen. Text oder Zellwerte ersetzen, Zeilen und Spalten in Tabellen einfügen oder streichen (Word und Excel): OfficeEdit, dort gehen Summen, Formeln und Diagramme mit. Ganze Folien neu gestalten, einfügen, umsortieren: SlidesEdit. Lies die Datei vorher mit Read; nimm für bestehende Office-Dateien nicht Python.
 Der Code ist ein Funktionsrumpf, synchron, ohne import und ohne Netz. return gibt Werte zurück, z. B. um erst etwas nachzusehen. Farben immer als "#RRGGBB".
 Nimm zuerst die Helfer bh.… (Maße in cm, Schrift in pt). Direkt in der API gelten EMU (1 cm = 360000; SetPosition und SetSize auf Folien nehmen auch cm), in Word und PowerPoint halbe Punkt (SetFontSize(24) = 12 pt) und Nummern ab 0. return bh.methods(objekt) nennt alle Methoden eines Objekts; rate keine Namen.
-bh.format(ziel, {pt, color, bold, italic, font, align}) gestaltet Text; ziel in Word: Absatz, Fundstelle oder Tabelle, in PowerPoint: Form oder Tabelle (dort auch fill, line), in Excel: Bereich "A1:C1", bei mehreren Blättern "Blatt!A1:C1" (auch fill, number). bh.numbers(diagramm, "#,##0.00 €") setzt das Zahlenformat eines Diagramms; Formate immer englisch schreiben, angezeigt wird 1.240,50 €. Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
+bh.format(ziel, {pt, color, bold, italic, font, align, gap, style, bullet}) gestaltet Text (gap: Abstand nach dem Absatz in pt; style: Name einer Word-Formatvorlage; bullet: true macht einen Aufzählungspunkt daraus, false wieder einen gewöhnlichen Absatz); ziel in Word: Position aus bh.outline(), Absatz, Fundstelle, Tabelle oder eine Liste davon, in PowerPoint: Form oder Tabelle (dort auch fill, line), in Excel: Bereich "A1:C1", bei mehreren Blättern "Blatt!A1:C1" (auch fill, number). bh.numbers(diagramm, "#,##0.00 €") setzt das Zahlenformat eines Diagramms; Formate immer englisch schreiben, angezeigt wird 1.240,50 €. Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
 Word:
   return bh.outline() // Übersicht mit Positionen und Formatvorlagen
   bh.paragraph("§ 4 Schluss", "Heading 2"); bh.paragraph("Text"); bh.table([["Artikel","Preis"],["Schraube","0,45 €"]]); bh.image("bilder/plan.png", 16); // ans Ende, mit Position als letztem Wert dort; bh.font("Montserrat") für das ganze Dokument
@@ -306,6 +323,7 @@ Word:
   bh.row(8, ["4","Bondrucker","2","189,00 €","378,00 €"], "Zwischensumme"); // Tabelle an Position 8: fügt eine NEUE Zeile vor der Zeile mit „Zwischensumme“ ein
   bh.cell(8, "Gesamtbetrag", "7.732,00 €"); // Summenzeile: füllt die letzte Zelle; in Zeilen mit mehreren Werten die Spalte nach dem Kopf nennen: bh.cell(8, "Bondrucker", "Menge", "3")
   // Statt Text gehen auch Nummern ab 0 (Kopf = 0): bh.cell(8, 5, 4, "…"). Nach bh.row verschieben sie sich, Text nicht. bh.cells(8) liest alle; d.GetElement(8).GetRow(6).Remove() löscht eine Zeile
+  bh.format([4, 5, 9], {gap: 3}); // Dokument soll auf weniger Seiten passen: zuerst Text kürzen und Abstände verringern, Schrift nicht unter 9 pt
   bh.format(bh.headings(), {color: "#1E5631"}); // alle Überschriften samt Titel; bh.headings(1) nur Ebene 1, 0 = Titel
   d.Search("Text", true)[0].SetBold(true); // auch SetColor("#C00000"), SetHighlight("yellow"), AddComment(text, autor), Delete
   d.SetTrackRevisions(true) schaltet die Änderungsverfolgung ein (am Ende wieder aus).
@@ -385,7 +403,7 @@ PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein 
         }
       } else if (!changed) out.push('Wie es aussieht, zeigt dir DocumentView.');
     }
-    return { content: out.join('\n'), images: look, isError: !!error || undefined, ...(changed ? { display: { type: 'diff' as const, path: p, before, after } } : {}) };
+    return { content: out.join('\n'), images: look, isError: !!error || undefined, ...(r.bytes || r.unsaved ? {} : { unchanged: true }), ...(changed ? { display: { type: 'diff' as const, path: p, before, after } } : {}) };
   },
 };
 

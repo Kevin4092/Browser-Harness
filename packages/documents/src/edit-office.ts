@@ -103,16 +103,44 @@ export function stripMarkdown(s: string): string {
     .replace(/^\s*[-*]\s+/gm, '');
 }
 
+/** Unsichtbare Zeichen für „ab hier fett“ und den ersetzten Bereich, bis bold() sie in Formatierung umsetzt */
+const [B_ON, B_OFF, R_ON, R_OFF] = ['\uE000', '\uE001', '\uE002', '\uE003'];
+const MARKS = /[\uE000-\uE003]/g;
+
+/** **fett** im neuen Text wird Formatierung; tidy räumt den Rest auf */
+function markBold(s: string, tidy: (s: string) => string = (x) => x.replace(/\*\*|__/g, '')): string {
+  const marked = tidy(s.replace(/\*\*(?=\S)([^*\n]+?)\*\*/g, `${B_ON}$1${B_OFF}`));
+  return marked.includes(B_ON) ? `${R_ON}${marked}${R_OFF}` : marked;
+}
+
 interface ParagraphStyles {
   /** Kennungen der Überschriften Ebene 1 bis 6 */
   headings: string[];
   bullet?: string;
+  /** Aufzählung (w:numId), falls die Vorlage selbst kein Zeichen mitbringt */
+  bulletNum?: string;
+}
+
+/** Die erste Liste im Dokument, deren oberste Ebene ein Zeichen statt einer Zahl hat */
+async function bulletNum(zip: JSZip): Promise<string | undefined> {
+  const xml = await zip.file('word/numbering.xml')?.async('string');
+  if (!xml) return undefined;
+  const doc = parse(xml);
+  const val = (el: El | undefined) => el?.getAttributeNS(W, 'val');
+  const bullets = new Set(byTag(doc, W, 'abstractNum').filter((a) => val(firstChild(byTag(a, W, 'lvl')[0] ?? a, W, 'numFmt')) === 'bullet').map((a) => a.getAttributeNS(W, 'abstractNumId')));
+  return byTag(doc, W, 'num').find((n) => bullets.has(val(firstChild(n, W, 'abstractNumId')) ?? null))?.getAttributeNS(W, 'numId') ?? undefined;
 }
 
 async function paragraphStyles(zip: JSZip): Promise<ParagraphStyles> {
   const xml = await zip.file('word/styles.xml')?.async('string');
   const byName = new Map(xml ? byTag(parse(xml), W, 'style').filter((s) => s.getAttributeNS(W, 'type') === 'paragraph').map((s) => [(firstChild(s, W, 'name')?.getAttributeNS(W, 'val') ?? '').toLowerCase(), s.getAttributeNS(W, 'styleId') ?? '']) : []);
-  return { headings: [1, 2, 3, 4, 5, 6].map((n) => byName.get(`heading ${n}`) ?? byName.get(`überschrift ${n}`) ?? ''), bullet: byName.get('list bullet') ?? byName.get('aufzählungszeichen') };
+  const bullet = byName.get('list bullet') ?? byName.get('aufzählungszeichen');
+  const own = xml && bullet && byTag(parse(xml), W, 'style').find((s) => s.getAttributeNS(W, 'styleId') === bullet);
+  return {
+    headings: [1, 2, 3, 4, 5, 6].map((n) => byName.get(`heading ${n}`) ?? byName.get(`überschrift ${n}`) ?? ''),
+    bullet,
+    bulletNum: own && !byTag(own, W, 'numPr').length ? await bulletNum(zip) : undefined,
+  };
 }
 
 /** „§ 6 Schluss“ → „§ 7 Schluss“: gleiche Zählweise und nicht kleiner, oder derselbe Text mit anderer Nummer */
@@ -153,6 +181,85 @@ class WordEditor {
       const to = Math.min(b, s.start + s.len) - s.start;
       setText(this.doc, s.t, text.slice(0, from) + (first ? replace : '') + text.slice(to));
       first = false;
+    }
+  }
+
+  /** Ersetzt wie replaceDirect, aber bei gemischter Formatierung nur die geänderten Wörter, damit Fettes fett bleibt und Normales normal */
+  replaceKept(p: El, a: number, b: number, replace: string): void {
+    const hit = segments(p).filter((s) => s.start + s.len > a && s.start < b);
+    const look = (s: Seg) => {
+      const rPr = s.t.parentNode && firstChild(s.t.parentNode as El, W, 'rPr');
+      return rPr ? new XMLSerializer().serializeToString(rPr as never) : '';
+    };
+    if (replace.includes(R_ON)) {
+      this.replaceDirect(p, a, b, replace);
+      this.bold(p);
+      return;
+    }
+    if (replace.includes('\n') || new Set(hit.map(look)).size < 2) return this.replaceDirect(p, a, b, replace);
+    const old = paragraphText(p).slice(a, b);
+    const hunks = wordHunks(old, replace);
+    if (hunks.length === 1 && hunks[0]!.to - hunks[0]!.from === old.length) {
+      // Ganz neuer Text: Er bekommt das Aussehen, das bisher überwog
+      const len = (s: Seg) => Math.min(b, s.start + s.len) - Math.max(a, s.start);
+      const main = hit.reduce((x, y) => (len(y) > len(x) ? y : x));
+      const parts = hit.map((s) => [s, Math.max(a, s.start), Math.min(b, s.start + s.len)] as const);
+      for (const [s, from, to] of parts.reverse()) this.replaceDirect(p, from, to, s === main ? replace : '');
+      return;
+    }
+    for (const h of hunks.reverse()) {
+      if (h.to > h.from) this.replaceDirect(p, a + h.from, a + h.to, h.text);
+      else {
+        // Reine Einfügung: ans Ende der Stelle davor, am Anfang vor die erste
+        const at = a + h.from;
+        const s = segments(p).find((x) => x.len && x.start < at && x.start + x.len >= at) ?? segments(p).find((x) => x.start === at);
+        if (s) setText(this.doc, s.t, (s.t.textContent ?? '').slice(0, at - s.start) + h.text + (s.t.textContent ?? '').slice(at - s.start));
+      }
+    }
+  }
+
+  /** Setzt die Zeichen aus markBold in Formatierung um: Im ersetzten Bereich ist nur fett, was so ausgezeichnet war */
+  private bold(p: El): void {
+    const doc = this.doc;
+    let [inside, on] = [false, false];
+    for (const s of segments(p)) {
+      const text = s.t.textContent ?? '';
+      if (!inside && !/[\uE000-\uE003]/.test(text)) continue;
+      const run = s.t.parentNode as El;
+      const pieces: { text: string; inside: boolean; on: boolean }[] = [];
+      for (const part of text.split(/([\uE000-\uE003])/)) {
+        if (part === R_ON) inside = true;
+        else if (part === R_OFF) inside = false;
+        else if (part === B_ON) on = true;
+        else if (part === B_OFF) on = false;
+        else if (part) pieces.push({ text: part, inside, on });
+      }
+      if (run?.localName !== 'r' || run.namespaceURI !== W) {
+        setText(doc, s.t, text.replace(MARKS, ''));
+        continue;
+      }
+      // Was im selben Lauf neben dem Text steht (Tabulator, Bild), bleibt beim ersten bzw. letzten Stück
+      const kids = childEls(run).filter((c) => c.localName !== 'rPr');
+      const at = kids.indexOf(s.t);
+      const rPr = firstChild(run, W, 'rPr');
+      (pieces.length ? pieces : [{ text: '', inside: false, on: false }]).forEach((piece, i, all) => {
+        const r = doc.createElementNS(W, 'w:r') as El;
+        const look = (rPr ? rPr.cloneNode(true) : doc.createElementNS(W, 'w:rPr')) as El;
+        if (piece.inside) {
+          for (const c of childEls(look)) if (c.namespaceURI === W && (c.localName === 'b' || c.localName === 'bCs')) look.removeChild(c);
+          if (piece.on) {
+            // Reihenfolge laut Schema: Vorlage und Schriftart stehen vor fett
+            const next = childEls(look).find((c) => c.localName !== 'rStyle' && c.localName !== 'rFonts') ?? null;
+            look.insertBefore(doc.createElementNS(W, 'w:b'), next);
+          }
+        }
+        if (childEls(look).length) r.appendChild(look);
+        if (i === 0) for (const k of kids.slice(0, at)) r.appendChild(k);
+        r.appendChild(textEl(doc, W, 'w:t', piece.text));
+        if (i === all.length - 1) for (const k of kids.slice(at + 1)) r.appendChild(k);
+        run.parentNode!.insertBefore(r, run);
+      });
+      run.parentNode!.removeChild(run);
     }
   }
 
@@ -273,6 +380,15 @@ class WordEditor {
     const s = this.doc.createElementNS(W, 'w:pStyle') as El;
     s.setAttributeNS(W, 'w:val', style);
     pPr.appendChild(s);
+    if (!m[1] && styles.bulletNum) {
+      const num = this.doc.createElementNS(W, 'w:numPr') as El;
+      for (const [name, value] of [['w:ilvl', '0'], ['w:numId', styles.bulletNum]] as const) {
+        const el = this.doc.createElementNS(W, name) as El;
+        el.setAttributeNS(W, 'w:val', value);
+        num.appendChild(el);
+      }
+      pPr.appendChild(num);
+    }
     if (sect) pPr.appendChild(sect);
     p.insertBefore(pPr, p.firstChild);
     if (m[1]) for (const r of byTag(p, W, 'r')) { const rPr = firstChild(r, W, 'rPr'); if (rPr) r.removeChild(rPr); }
@@ -314,7 +430,7 @@ function pairLines(ps: El[], find: string, replace: string, tracked: boolean): [
     const own = i === slots - 1 ? mid.slice(i) : mid.slice(i, i + 1);
     // Das Zeichen einer Überschrift oder Aufzählung steckt schon im Format des Absatzes
     const same = (a: string, b = '') => /^(#{1,6}|[-*•])\s/.exec(a)?.[1] === /^(#{1,6}|[-*•])\s/.exec(b)?.[1];
-    const clean = own.map((l, k) => (tracked || (k === 0 && same(old[head + i]!, l)) ? stripMarkdown(l) : l.replace(/\*\*|__/g, '')));
+    const clean = own.map((l, k) => (tracked ? stripMarkdown(l) : markBold(l, k === 0 && same(old[head + i]!, l) ? stripMarkdown : undefined)));
     return [p, clean.join(tracked ? ' ' : '\n')];
   });
 }
@@ -381,7 +497,7 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
         if (now === text) continue;
         if (!original.has(p)) original.set(p, text);
         if (spec.trackChanges) for (const h of wordHunks(text, now).reverse()) part.ed.replaceTracked(p, h.from, h.to, h.text);
-        else part.ed.replaceDirect(p, 0, text.length, now);
+        else part.ed.replaceKept(p, 0, text.length, now);
         if (!now) emptied.add(p);
       }
       if (spans.length) continue;
@@ -394,7 +510,12 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
       }
     }
     const lines = rep.replace.replace(/\r/g, '').trim().split(/\n+/);
-    const replace = lines.length > 1 && spec.trackChanges ? lines.map(stripMarkdown).join(' ') : lines.length > 1 ? lines.map((l) => l.replace(/\*\*|__/g, '')).join('\n') : find === rep.find ? rep.replace : stripMarkdown(rep.replace);
+    // Steht die Fundstelle selbst mit ** im Dokument, sind es dort wirklich Sternchen
+    const literal = find === rep.find && find.includes('**');
+    const bold = !literal && /\*\*(?=\S)[^*\n]+?\*\*/.test(rep.replace);
+    const replace = spec.trackChanges
+      ? lines.length > 1 ? lines.map(stripMarkdown).join(' ') : find === rep.find && !bold ? rep.replace : stripMarkdown(rep.replace)
+      : lines.length > 1 ? lines.map((l) => markBold(l)).join('\n') : bold ? markBold(rep.replace, find === rep.find ? undefined : stripMarkdown) : find === rep.find ? rep.replace : stripMarkdown(rep.replace);
     if (!n) {
       const multi = find.includes('\n') ? ' Bei mehreren Absätzen muss find sie vollständig und lückenlos nennen; sonst ersetze jeden einzeln.' : '';
       throw new Error(`„${short(rep.find)}“ steht nicht im Dokument. Kopiere den Text genau so, wie Read ihn zeigt (ohne Markdown-Zeichen).${multi}`);
@@ -413,8 +534,8 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
           if (!original.has(p)) original.set(p, text);
           // Von hinten, damit die Stellen davor ihre Position behalten
           if (spec.trackChanges) for (const h of wordHunks(find, replace).reverse()) part.ed.replaceTracked(p, at + h.from, at + h.to, h.text);
-          else part.ed.replaceDirect(p, at, at + find.length, replace);
-          cursor = at + replace.length;
+          else part.ed.replaceKept(p, at, at + find.length, replace);
+          cursor = at + replace.replace(MARKS, '').length;
         }
       }
     }
