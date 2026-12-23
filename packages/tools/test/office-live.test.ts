@@ -49,7 +49,8 @@ describe('wrapScript', () => {
         expect(run('return { GetClassType: function () {} };')).toEqual({ ok: null });
         expect(run('throw new Error("kaputt");')).toEqual({ error: 'kaputt' });
         expect(run('throw "nur Text";')).toEqual({ error: 'nur Text' });
-        expect(run('var a = {}; a.a = a; return a;').error).toBeTruthy();
+        expect(run('var a = {}; a.a = a; return a;').ok).toContain('nicht darstellbar');
+        expect(run('return { p: { GetClassType: function () { return "paragraph"; } } };')).toEqual({ ok: { p: '<paragraph>' } });
         expect(run('return typeof bh;')).toEqual({ ok: helpers ? 'object' : 'undefined' });
       }
     }
@@ -214,6 +215,96 @@ describe('readScriptResult', () => {
       expect(run('Api.GetDocument().GetElement(0).SetStyle("Quatsch");').error).toMatch(/„Quatsch“ gibt es nicht\. Vorhanden: Normal/);
       expect(run('Api.GetDocument().GetElement(0).SetNumPr({});').error).toContain('bullet: true');
       expect(run('bh.format(9, {pt: 5});').error).toContain('Position 9');
+    });
+  });
+
+  describe('Aufrufe, die der Editor sonst kommentarlos übergeht', () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const rgbOf = (r: number, g: number, b: number) => ({ r, g, b });
+    const colors = { CreateRGBColor: rgbOf, CreateColorFromRGB: rgbOf, CreateSolidFill: (c: unknown) => ({ fill: c }), CreateNoFill: () => 'leer', CreateStroke: (w: number, f: unknown) => ({ w, f }) };
+
+    it('Word: Ausrichtung, Abstände und false vom Editor', () => {
+      const seen: unknown[] = [];
+      class Paragraph {
+        SetJc(v: string) { seen.push(v); }
+        SetSpacingLine(v: number, rule: string) { seen.push([v, rule]); }
+        SetSpacingAfter(v: number) { seen.push(v); }
+        SetIndLeft(v: number) { seen.push(v); }
+        AddElement(): unknown { return false; }
+      }
+      vi.stubGlobal('AscBuilder', { ApiParagraph: Paragraph });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'docx', { helpers: true }), { ...colors, GetDocument: () => ({ p: new Paragraph() }) }));
+      expect(run('var p = Api.GetDocument().p; p.SetJc("justify"); p.SetJc("zentriert"); p.SetSpacingLine(1.5); p.SetSpacingLine(360);')).toEqual({ ok: null });
+      expect(seen).toEqual(['both', 'center', [360, 'auto'], [360, 'auto']]);
+      expect(run('Api.GetDocument().p.SetJc("mittelmaß");').error).toContain('gibt es nicht');
+      expect(run('Api.GetDocument().p.SetSpacingAfter(6);').error).toContain('Zwanzigstel');
+      expect(run('Api.GetDocument().p.SetIndLeft("1cm");').error).toBeTruthy();
+      expect(run('Api.GetDocument().p.AddElement(1);').error).toBeTruthy();
+    });
+
+    it('Excel: Zahlenformate, Ausrichtung, Werte und Farben', () => {
+      const seen: unknown[] = [];
+      class Range {
+        SetNumberFormat(v: string) { seen.push(v); }
+        SetAlignHorizontal(v: string) { seen.push(v); return ['left', 'right', 'center', 'justify'].includes(v); }
+        SetFillColor(v: unknown) { seen.push(v); }
+        GetNumberFormat() { return this.at === 'T1' ? '@' : 'General'; }
+        SetValue(v: unknown) { seen.push(v); }
+        GetCount() { return 1; }
+        constructor(private at = '') {}
+      }
+      const sheet = { GetRange: (at: string) => new Range(at) };
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'xlsx', { helpers: true }), { ...colors, GetSheets: () => [sheet], GetActiveSheet: () => sheet, GetLocale: () => 1031, SetLocale() {} }));
+      const r = 'var r = Api.GetActiveSheet().GetRange("A1");';
+      expect(run(`${r} r.SetNumberFormat("#.##0,00 €"); r.SetNumberFormat("Standard"); r.SetAlignHorizontal("Center"); r.SetFillColor("#FF0000");`)).toEqual({ ok: null });
+      expect(seen).toEqual(['#,##0.00 €', 'General', 'center', { r: 255, g: 0, b: 0 }]);
+      expect(run(`${r} r.SetNumberFormat("currency");`).error).toContain('kein Zahlenformat');
+      expect(run(`${r} r.SetAlignHorizontal("distributed");`).error).toContain('Möglich');
+      // Als Text formatierte Zellen behalten den Text
+      seen.length = 0;
+      expect(run(`${r} r.SetValue("1.234,50"); Api.GetActiveSheet().GetRange("T1").SetValue("1.234,50");`)).toEqual({ ok: null });
+      expect(seen).toEqual([1234.5, '1.234,50']);
+    });
+
+    it('Folien: Maße in cm, Rahmenfarbe und false vom Editor', () => {
+      const seen: unknown[] = [];
+      class Shape {
+        SetPosition(x: number, y: number) { seen.push([x, y]); }
+        SetLine(v: unknown) { seen.push(v); return typeof v === 'object'; }
+      }
+      class Presentation { RemoveSlides() { return false; } }
+      vi.stubGlobal('AscBuilder', { ApiShape: Shape });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => new Presentation(), CreateShape: () => new Shape() }));
+      expect(run('var s = Api.CreateShape("rect"); s.SetPosition(2, 4); s.SetLine("#000000");')).toEqual({ ok: null });
+      expect(seen[0]).toEqual([720000, 1440000]);
+      expect(run('Api.CreateShape("rect").SetPosition({x: 1});').error).toContain('cm');
+      expect(run('Api.GetPresentation().RemoveSlides(99);').error).toBeTruthy();
+    });
+
+    it('Excel: Spaltenbreite am Bereich nimmt nur das Maß, ein Bereich ist keine Liste', () => {
+      const seen: unknown[] = [];
+      class Range { SetColumnWidth(w: number) { seen.push(w); } }
+      const sheet = { GetRange: () => new Range() };
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'xlsx', { helpers: true }), { ...colors, GetSheets: () => [sheet], GetActiveSheet: () => sheet, GetLocale: () => 1031, SetLocale() {} }));
+      const r = 'var r = Api.GetActiveSheet().GetRange("A1");';
+      expect(run(`${r} r.SetColumnWidth(0, 4);`).error).toContain('nur das Maß');
+      expect(run(`${r} for (var i = 0; i < r.length; i++) {}`).error).toContain('ForEach');
+      expect(run(`${r} r.SetFreezePanes();`).error).toContain('FreezeRows');
+      expect(seen).toEqual([]);
+    });
+
+    it('Folien: „kein Punkt“ steht ausdrücklich da, sonst erbt der Absatz ihn', () => {
+      const seen: unknown[] = [];
+      class Paragraph { SetBullet(v: unknown) { seen.push(v); } SetNumbering() { seen.push('geerbt'); } }
+      vi.stubGlobal('AscBuilder', { ApiParagraph: Paragraph });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, CreateNumbering: (t: string) => ({ Bullet: t }), GetPresentation: () => new (class {})(), p: () => new Paragraph() }));
+      expect(run('Api.p().SetBullet(false); Api.p().SetNumbering(null);')).toEqual({ ok: null });
+      expect(seen).toEqual([{ Bullet: 'None' }, { Bullet: 'None' }]);
+    });
+
+    it('bh-Hilfen lehnen unbekannte Optionen ab', () => {
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => new (class {})() }));
+      expect(run('bh.box(1, {text: "x", size: 12});').error).toContain('nimm „pt“');
     });
   });
 

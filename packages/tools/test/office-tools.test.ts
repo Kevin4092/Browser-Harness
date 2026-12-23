@@ -4,6 +4,8 @@ import { MemoryFs } from '@bh/fs';
 import { profileFor, ScriptedModel } from '@bh/model-client';
 import { describe, expect, it } from 'vitest';
 import { compareTexts, createDefaultTools, withoutPageFurniture } from '../src/index.js';
+import { CreateDocumentTool, OfficeEditTool } from '../src/documents.js';
+import { unknownField } from '../src/util.js';
 
 const documents = createDocumentService();
 type Call = { name: string; arguments: Record<string, unknown> };
@@ -187,5 +189,24 @@ describe('Unpack, Zip und Copy', () => {
     const fs = new MemoryFs('P', { 'a.txt': 'x' });
     await run(fs, [{ name: 'Copy', arguments: { from: 'a.txt', to: 'b.txt' } }, { name: 'Zip', arguments: { paths: ['a.txt'], output_path: 'a.zip' } }], 'readonly');
     expect(files(fs)).toEqual(['a.txt']);
+  });
+});
+
+describe('Unbekannte Felder', () => {
+  it('werden gemeldet statt still übergangen', async () => {
+    expect(unknownField({ cells: [{ cell: 'A1', val: 1 }] }, OfficeEditTool.parameters)).toContain('cells[0].val');
+    expect(unknownField({ sheets: [{ name: 'A', rows: [], column_widths: [1] }] }, CreateDocumentTool.parameters)).toContain('column_widths');
+    expect(unknownField({ slides: [{ title: 'x', elements: [{ x: 1, width: 5 }] }] }, CreateDocumentTool.parameters)).toContain('slides[0].elements[0].width');
+    expect(unknownField({ path: 'a.xlsx', cells: [{ cell: 'A1', value: null }] }, OfficeEditTool.parameters)).toBeNull();
+    // Neue Dokumente entstehen trotzdem, mit Hinweis; an vorhandenen wird nichts Falsches geändert
+    const fs = new MemoryFs('P', {});
+    const { results } = await run(fs, [
+      { name: 'CreateDocument', arguments: { path: 'n.xlsx', sheets: [{ name: 'A', rows: [['Zahl'], [7]], column_widths: [9] }] } },
+      { name: 'OfficeEdit', arguments: { path: 'n.xlsx', cells: [{ cell: 'A2' }] } },
+    ]);
+    expect(results[0]).toContain('n.xlsx erstellt');
+    expect(results[0]).toContain('column_widths');
+    expect(results[1]).toContain('braucht value');
+    expect(await text(fs, 'n.xlsx')).toContain('7');
   });
 });

@@ -1,10 +1,11 @@
 import { type CreateDocumentSpec, type DesignChoice, errorResult, type LetterSpec, type OfficeEditResult, type OfficeEditSpec, type SheetChart, type SheetCell, type SlideSpec, type Tool, type ToolContext } from '@bh/agent-core';
+import type { JsonSchema } from '@bh/model-client';
 import { editScript, readScriptResult, wrapScript } from './office-live.js';
 import { basename, extname, normalizePath } from '@bh/fs';
 import { lookAt, REVIEW } from './office-look.js';
 import { typedColumn } from './browser-table.js';
 import { otherTemplates, deckReport, DESIGN_SCHEMA, findTemplate, loadImages, slideImages, SLIDE_HELP, SLIDE_PROPERTIES } from './slides.js';
-import { formatSize } from './util.js';
+import { formatSize, unknownField } from './util.js';
 
 interface CreateInput {
   path: string;
@@ -170,6 +171,9 @@ ${SLIDE_HELP}`,
     const f = formatOf(i)!;
     const docs = ctx.services.documents!;
     const notes: string[] = [];
+    // Nur melden: Ablehnen hieße, das ganze Dokument noch einmal schreiben zu lassen
+    const unknown = unknownField({ ...i, description: undefined }, CreateDocumentTool.parameters);
+    if (unknown) notes.push(`Hinweis: ${unknown} Es wurde übergangen; ergänze den Inhalt bei Bedarf gezielt.`);
     let spec: CreateDocumentSpec;
     try {
       const template = f === 'docx' || f === 'pptx' ? await findTemplate(ctx, f, i.template, true) : undefined;
@@ -285,6 +289,9 @@ function changeText(r: OfficeEditResult, kind: OfficeKind): { before: string; af
   return { before: r.changes.map((c) => c.before).join('\n\n'), after: r.changes.map((c) => c.after).join('\n\n') };
 }
 
+/** cells darf auch formula nennen */
+let EDIT_SCHEMA: JsonSchema;
+
 export const OfficeEditTool: Tool<OfficeEditInput> = {
   name: 'OfficeEdit',
   label: 'Office-Datei ändern',
@@ -349,6 +356,13 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
     const p = normalizePath(i.path);
     const kind = officeKind(p);
     if (!kind) return 'OfficeEdit kann nur .docx-, .xlsx- und .pptx-Dateien ändern. Für .doc/.xls/.ppt nutze Python, für Textdateien Edit.';
+    const unknown = unknownField({ ...i, description: undefined }, EDIT_SCHEMA);
+    if (unknown) return unknown;
+    // Ohne value würde die Zelle still geleert
+    const empty = i.cells?.find((c) => c.value === undefined && (c as { formula?: string }).formula === undefined);
+    if (empty) return `Die Zelle ${empty.cell ?? ''} braucht value (null leert sie).`;
+    const half = i.replacements?.find((r) => typeof r.find !== 'string' || typeof r.replace !== 'string');
+    if (half) return 'Jeder Eintrag in replacements braucht find und replace.';
     if (kind === 'docx' && gridOps(i)) return 'insert_rows, insert_columns, delete, sort, add_sheets und add_charts gibt es nur bei Excel. Für eine Word-Tabelle gib in table die ganze Tabelle als Markdown an, so wie sie danach aussehen soll.';
     if (kind !== 'docx' && i.table?.length) return kind === 'xlsx' ? 'table gibt es nur bei Word. Für Excel nimm cells, insert_rows, insert_columns oder delete.' : 'table gibt es nur bei Word. Tabellen auf Folien änderst du mit SlidesEdit.';
     if (kind === 'docx' && !i.replacements?.length && !i.comments?.length && !i.table?.length) return 'Für Word-Dateien sind replacements, comments oder table nötig.';
@@ -407,3 +421,6 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
     };
   },
 };
+
+const cellsSchema = OfficeEditTool.parameters.properties!.cells!;
+EDIT_SCHEMA = { ...OfficeEditTool.parameters, properties: { ...OfficeEditTool.parameters.properties, cells: { ...cellsSchema, items: { ...cellsSchema.items, properties: { ...cellsSchema.items!.properties, formula: { type: 'string' } } } } } };

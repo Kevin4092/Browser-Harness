@@ -1,3 +1,4 @@
+import type { JsonSchema } from '@bh/model-client';
 import type { DocumentKind, ExtractedDocument, ExtractOptions, ToolContext } from '@bh/agent-core';
 import { basename, dirname, extname, glob, joinPath, normalizePath } from '@bh/fs';
 
@@ -225,4 +226,20 @@ export const germanDate = (iso: string): string => iso.replace(/(\d{4})-(\d{2})-
 /** Kurze Aufzählung mit „… und n weitere“ */
 export function shortList(items: string[], max = 10): string {
   return items.slice(0, max).map((i) => `- ${i}`).join('\n') + (items.length > max ? `\n- … und ${items.length - max} weitere` : '');
+}
+
+/** Falsch geschriebene Felder nicht still übergehen: erstes Feld, das das Schema nicht kennt, als Fehlertext */
+export function unknownField(value: unknown, schema: JsonSchema | undefined, at = ''): string | null {
+  if (!schema || !value || typeof value !== 'object') return null;
+  if (Array.isArray(value)) return value.reduce<string | null>((e, v, i) => e ?? unknownField(v, schema.items, `${at}[${i}]`), null);
+  const known = schema.properties;
+  if (!known) return null;
+  for (const [key, v] of Object.entries(value)) {
+    if (v === undefined || v === null || v === '') continue;
+    const name = at ? `${at}.${key}` : key;
+    if (!(key in known)) return `Das Feld „${name}“ gibt es nicht. Möglich: ${Object.keys(known).join(', ')}.`;
+    const inner = unknownField(v, known[key], name);
+    if (inner) return inner;
+  }
+  return null;
 }

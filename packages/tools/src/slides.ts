@@ -1,6 +1,7 @@
 /** Folien: Beschreibung für das Modell, Bilder und Vorlagen laden, bestehende Präsentationen umbauen. */
 import { type DeckChanges, type DesignChoice, errorResult, type SlideSpec, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
 import { basename, extname, normalizePath } from '@bh/fs';
+import { unknownField } from './util.js';
 import { deckProblems, lookAt, rangeText, REVIEW } from './office-look.js';
 
 export const DESIGNS = ['nacht', 'klar', 'wald', 'koralle', 'graphit', 'sachlich'];
@@ -191,6 +192,11 @@ ${SLIDE_HELP}`,
   async validate(i, ctx) {
     const p = normalizePath(i.path);
     if (extname(p) !== 'pptx') return 'SlidesEdit ändert nur .pptx-Dateien.';
+    // insert nennt im Schema nur after und title, kennt aber alle Felder von replace
+    const { insert, replace } = SlidesEditTool.parameters.properties!;
+    const fields = { ...insert, items: { ...insert!.items, properties: { ...replace!.items!.properties, after: { type: 'integer' } } } };
+    const unknown = unknownField({ ...i, description: undefined }, { ...SlidesEditTool.parameters, properties: { ...SlidesEditTool.parameters.properties, insert: fields } });
+    if (unknown) return unknown;
     if (!i.replace?.length && !i.insert?.length && !i.delete?.length && !i.order?.length && !i.design && !i.template) return 'Gib an, was sich ändern soll: replace, insert, delete, order, design oder template.';
     if (!(await ctx.fs.stat(p))) return `${p} gibt es nicht. Neue Präsentationen erstellt CreateDocument.`;
     if (!ctx.workspace.wasRead(p)) return `Lies ${p} zuerst mit Read, bevor du die Datei änderst.`;
