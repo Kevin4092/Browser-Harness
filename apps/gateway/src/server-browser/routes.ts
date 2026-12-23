@@ -4,10 +4,11 @@
  */
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { stream } from 'hono/streaming';
 import { type AppEnv, type Ctx, errorBody } from '../context.js';
-import { act, check, open, read, write } from './agent.js';
+import { act, check, collect, fill, open, read, write } from './agent.js';
 import { CdpError } from './cdp.js';
-import { parseAct, parseCheck, parseInputs, parseOpen, parseRead, parseWrite } from './input.js';
+import { parseAct, parseCheck, parseCollect, parseFill, parseInputs, parseOpen, parseRead, parseWrite } from './input.js';
 import { BrowserError, clampViewport, ServerBrowser, type Session } from './session.js';
 
 const NOT_FOUND = 'Diese Browser-Sitzung gibt es nicht mehr.';
@@ -96,6 +97,36 @@ export function serverBrowserRoutes(ctx: Ctx): { api: Hono<AppEnv>; browser: Ser
   agent('/agent/read', false, (s, b) => read(s, parseRead(b)));
   agent('/agent/act', false, (s, b) => act(browser!, s, parseAct(b)));
   agent('/agent/write', false, (s, b) => write(s, parseWrite(b)));
+  agent('/agent/fill', false, (s, b) => fill(browser!, s, parseFill(b)));
+  // Hunderte Seiten dauern Minuten: Leerzeichen halten die Verbindung durch Proxys offen und stören JSON nicht
+  api.post('/agent/collect', async (c) => {
+    const req = parseCollect(await json(c));
+    const s = browser!.ofUser(c.get('user')!.id);
+    if (!s) return c.json({ content: NO_BROWSER, isError: true });
+    const signal = c.req.raw.signal;
+    c.header('Content-Type', 'application/json');
+    c.header('X-Accel-Buffering', 'no');
+    return stream(c, async (out) => {
+      let gone = false;
+      out.onAbort(() => void (gone = true));
+      const beat = setInterval(() => {
+        s.touch();
+        void out.write(' ');
+      }, 10_000);
+      const abort = new AbortController();
+      out.onAbort(() => abort.abort());
+      try {
+        const reply = await s.inTurn(() => collect(browser!, s, req, AbortSignal.any([signal, abort.signal])));
+        ctx.metrics.inc('bh_browser_agent_total', 'Aktionen des Agenten im Browser', { op: 'collect' });
+        if (!gone) await out.write(JSON.stringify(reply));
+      } catch (e) {
+        if (!(e instanceof BrowserError)) console.error('Tabelle im Browser:', e);
+        if (!gone) await out.write(JSON.stringify({ content: e instanceof BrowserError ? e.message : 'Die Tabelle konnte nicht gelesen werden.', isError: true }));
+      } finally {
+        clearInterval(beat);
+      }
+    });
+  });
   api.post('/agent/check', async (c) => {
     const req = parseCheck(await json(c));
     const user = c.get('user')!.id;

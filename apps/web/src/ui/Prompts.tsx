@@ -33,6 +33,7 @@ export function permissionHeading(req: PermissionRequest): { node: ReactNode; da
       return { node: p.language === 'python' ? <>Darf ich dieses Python-Programm ausführen?</> : p.language === 'javascript' ? <>Darf ich das im Dokument ändern{p.description ? <>: {b(p.description)}</> : null}?</> : <>Darf ich diesen Befehl ausführen?</>, danger };
     case 'text':
       if (req.toolName === 'BrowserAct') return { node: <>Darf ich das im Browser tun: {b(req.title)}?</>, danger: danger || !!req.always };
+      if (req.toolName === 'BrowserFill') return { node: <>Darf ich diese Felder im Browser ausfüllen?</>, danger };
       if (req.toolName === 'BrowserWrite') return { node: <>Darf ich diesen Text in die Seite schreiben?</>, danger };
       if (req.toolName === 'BrowserOpen') return { node: <>Darf ich {b(req.title)} im Browser öffnen?</>, danger: danger || !!req.always };
       if (req.toolName === 'MailMerge') return { node: <>Darf ich diese Dokumente aus {b(req.title)} erstellen?</>, danger };

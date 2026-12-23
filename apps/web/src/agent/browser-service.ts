@@ -9,5 +9,7 @@ export function browserService(gateway: GatewayClient): BrowserService {
     read: (req, signal) => gateway.browserAgent('read', req, signal),
     act: (req, signal) => gateway.browserAgent('act', req, signal),
     write: (req, signal) => gateway.browserAgent('write', req, signal),
+    fill: (req, signal) => gateway.browserAgent('fill', req, signal),
+    collect: (req, signal) => gateway.browserAgent('collect', req, signal),
   };
 }

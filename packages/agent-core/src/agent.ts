@@ -194,6 +194,7 @@ export interface ContextBreakdown {
 const FILE_TOOLS_FOR_NESTED = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'List', 'Glob', 'Grep', 'NotebookEdit', 'CreateDocument', 'OfficeEdit', 'SlidesEdit']);
 
 /** So oft darf ein Werkzeug in einer Runde mit derselben Meldung scheitern */
+const REPEATED = 3;
 const STUCK = 6;
 
 export class Agent {
@@ -925,6 +926,14 @@ export class Agent {
           ...r,
           content: `${r.content.slice(0, max)}\n\n…(Ausgabe nach ${max} Zeichen gekürzt; ${r.content.length - max} Zeichen ausgelassen. Grenze die Abfrage ein, z. B. mit offset/limit oder einem genaueren Muster.)`,
         };
+      }
+      // Auch erfolgreiche Aufrufe drehen sich im Kreis, z. B. immer neues Lesen einer Seite, auf der das Gesuchte nicht steht
+      if (!r.isError && tool?.kind === 'read' && !r.images?.length && r.content.length > 40) {
+        const key = `${name}=${r.content}`;
+        const n = (this.failures.get(key) ?? 0) + 1;
+        this.failures.set(key, n);
+        if (n >= REPEATED * 2) r = { content: `Nicht noch einmal: Genau dieses Ergebnis hast du schon ${n - 1}-mal bekommen. Das Gesuchte ist auf diesem Weg nicht zu finden. Schließ ab und sag dem Nutzer ehrlich, was du gefunden hast und was fehlt.`, isError: true };
+        else if (n >= REPEATED) r = { ...r, content: `${r.content}\n\nHinweis: Dieses Ergebnis hast du jetzt zum ${n}. Mal unverändert bekommen. Geh einen anderen Weg oder schließ ab und sag dem Nutzer, was offen ist.` };
       }
       if (r.isError) {
         const key = `${name}:${call.function.arguments}`;

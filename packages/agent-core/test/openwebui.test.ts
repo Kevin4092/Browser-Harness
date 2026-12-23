@@ -64,6 +64,20 @@ describe('Festgefahrene Modelle', () => {
     expect(runs).toBe(7);
   });
 
+  it('bremst auch Aufrufe, die gelingen, aber immer dasselbe liefern', async () => {
+    let runs = 0;
+    const same = { ...tools().find((t) => t.name === 'Read')!, name: 'Gleich', kind: 'read' as const, isReadOnly: true, description: '', inputSchema: { type: 'object', properties: {} }, validate: undefined, title: () => 'x', paths: undefined, permission: undefined, run: async () => (runs++, { content: 'Eine Seite, auf der das Gesuchte leider nicht zu finden ist.' }) };
+    const model = new ScriptedModel([...Array.from({ length: 13 }, (_, i) => ({ tools: [{ name: 'Gleich', arguments: { path: `versuch ${i}` } }] })), 'nicht gefunden']);
+    const agent = new Agent({ model, profile, fs: new MemoryFs('P'), tools: [same as never], host: autoHost });
+    await agent.send('los');
+    const results = agent.state.messages.filter((m) => m.role === 'tool').map((m) => String(m.content));
+    expect(results[1]).not.toContain('Hinweis');
+    expect(results[2]).toContain('zum 3. Mal unverändert');
+    expect(results[5]).toContain('Nicht noch einmal');
+    expect(results.at(-1)).toContain('gesperrt');
+    expect(runs).toBeLessThan(13);
+  });
+
   it('fragt ohne Denkprozess nach, wenn das Modell nur gedacht hat, bis die Länge aufgebraucht war', async () => {
     const thinking: unknown[] = [];
     const cut = { message: { role: 'assistant' as const, content: null }, finishReason: 'length' as const };

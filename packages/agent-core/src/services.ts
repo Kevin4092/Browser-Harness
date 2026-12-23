@@ -4,7 +4,7 @@
  * GatewayClient aus @bh/model-client (Web, OCR, Embeddings, MCP).
  */
 import type { FileSystem } from '@bh/fs';
-import type { BrowserActRequest, BrowserCheck, BrowserCheckRequest, BrowserOpenRequest, BrowserReadRequest, BrowserReply, BrowserWriteRequest, GatewayClient } from '@bh/model-client';
+import type { BrowserActRequest, BrowserCheck, BrowserCheckRequest, BrowserCollectRequest, BrowserFillRequest, BrowserOpenRequest, BrowserReadRequest, BrowserReply, BrowserWriteRequest, GatewayClient } from '@bh/model-client';
 
 // ───────────────────────── Dokumente ─────────────────────────
 
@@ -571,6 +571,8 @@ export interface BrowserService {
   read(req: BrowserReadRequest, signal?: AbortSignal): Promise<BrowserReply>;
   act(req: BrowserActRequest & { ticket?: string }, signal?: AbortSignal): Promise<BrowserReply>;
   write(req: BrowserWriteRequest & { ticket?: string }, signal?: AbortSignal): Promise<BrowserReply>;
+  fill(req: BrowserFillRequest, signal?: AbortSignal): Promise<BrowserReply>;
+  collect(req: BrowserCollectRequest, signal?: AbortSignal): Promise<BrowserReply>;
 }
 
 /** Zentral hinterlegte Word- und PowerPoint-Vorlagen der Firma */

@@ -155,6 +155,10 @@ export function describeTool(entry: ToolEntry): ToolDescription {
       const label = /^Geklickt: .*?„(.+)“\.$/m.exec(str(r?.content))?.[1];
       return { icon: 'web', verb: label ? 'Klickt im Browser auf' : verb, object: label };
     }
+    case 'BrowserFill':
+      return { icon: 'edit', verb: 'Füllt im Browser das Formular aus', suffix: Array.isArray(i.fields) ? `(${i.fields.length} ${i.fields.length === 1 ? 'Feld' : 'Felder'})` : undefined };
+    case 'BrowserTable':
+      return { icon: 'web', verb: 'Speichert die Tabelle aus dem Browser in', object: str(i.path).split('/').pop() };
     case 'BrowserWrite':
       return { icon: 'edit', verb: 'Schreibt in die Seite im Browser' };
     case 'KnowledgeSearch':

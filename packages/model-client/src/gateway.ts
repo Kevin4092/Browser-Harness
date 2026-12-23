@@ -535,7 +535,7 @@ export class GatewayClient {
   }
 
   /** Aufrufe für die Werkzeuge des Agenten */
-  async browserAgent<T = BrowserReply>(op: 'open' | 'read' | 'check' | 'act' | 'write', body: unknown, signal?: AbortSignal): Promise<T> {
+  async browserAgent<T = BrowserReply>(op: 'open' | 'read' | 'check' | 'act' | 'write' | 'fill' | 'collect', body: unknown, signal?: AbortSignal): Promise<T> {
     return (await this.browserFetch('POST', `/agent/${op}`, body, signal)).json() as Promise<T>;
   }
 

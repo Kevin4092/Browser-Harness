@@ -2,13 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import { Agent, autoHost, type BrowserService, type HostCallbacks, type PermissionRequest } from '@bh/agent-core';
 import { MemoryFs } from '@bh/fs';
-import { profileFor, ScriptedModel } from '@bh/model-client';
+import { type BrowserTable, profileFor, ScriptedModel } from '@bh/model-client';
+import { parseNumber, typedColumn } from '../src/browser-table.js';
 import { createDefaultTools } from '../src/index.js';
 
 type Mode = 'ask' | 'auto' | 'plan' | 'readonly';
 type Decision = Awaited<ReturnType<HostCallbacks['requestPermission']>>;
 
-function setup(steps: ConstructorParameters<typeof ScriptedModel>[0], opts: { mode?: Mode; decision?: Decision; risky?: boolean; host?: HostCallbacks } = {}) {
+function setup(steps: ConstructorParameters<typeof ScriptedModel>[0], opts: { mode?: Mode; decision?: Decision; risky?: boolean; host?: HostCallbacks; table?: BrowserTable } = {}) {
   const calls: [string, any][] = [];
   const asked: PermissionRequest[] = [];
   const service: BrowserService = {
@@ -20,13 +21,16 @@ function setup(steps: ConstructorParameters<typeof ScriptedModel>[0], opts: { mo
     read: async (req) => (calls.push(['read', req]), { content: '<webseite>Inhalt</webseite>' }),
     act: async (req) => (calls.push(['act', req]), { content: 'geklickt' }),
     write: async (req) => (calls.push(['write', req]), { content: 'geschrieben' }),
+    fill: async (req) => (calls.push(['fill', req]), { content: 'ausgefüllt' }),
+    collect: async (req) => (calls.push(['collect', req]), opts.table ? { content: '', table: opts.table } : { content: 'keine Tabelle', isError: true }),
   };
   const host: HostCallbacks = opts.host ?? { ...autoHost, requestPermission: async (req) => (asked.push(req), opts.decision ?? { decision: 'allow' }) };
   const model = new ScriptedModel(steps);
-  const agent = new Agent({ model, profile: profileFor('testmodell'), fs: new MemoryFs('P', {}), tools: createDefaultTools({ webSearch: false, webFetch: false, knowledge: false, semanticSearch: false, serverBrowser: true }), host, services: { browser: service }, onEvent: () => undefined });
+  const fs = new MemoryFs('P', {});
+  const agent = new Agent({ model, profile: { ...profileFor('testmodell'), vision: false }, fs, tools: createDefaultTools({ webSearch: false, webFetch: false, knowledge: false, semanticSearch: false, serverBrowser: true }), host, services: { browser: service, documents: {} as never }, onEvent: () => undefined });
   agent.setMode(opts.mode ?? 'auto');
   const results = () => agent.state.messages.filter((m) => m.role === 'tool').map((m) => String(m.content));
-  return { agent, calls, asked, results, ops: () => calls.map((c) => c[0]), model };
+  return { agent, fs, calls, asked, results, ops: () => calls.map((c) => c[0]), model };
 }
 
 const click = { tools: [{ name: 'BrowserAct', arguments: { action: 'click', ref: 'e1' } }] };
@@ -89,5 +93,47 @@ describe('Browser-Werkzeuge', () => {
     await t.agent.send('los');
     expect(t.calls.filter((c) => c[0] === 'write')).toEqual([]);
     expect(t.calls.filter((c) => c[0] === 'act').map((c) => c[1].action)).toEqual(['scroll']);
+  });
+
+  it('fragt für ein ganzes Formular einmal und zeigt dabei alle Werte', async () => {
+    const t = setup([{ tools: [{ name: 'BrowserFill', arguments: { fields: [{ ref: 'e1', value: 'Kiel' }, { ref: 'e2', value: true }] } }] }, 'fertig'], { mode: 'ask' });
+    await t.agent.send('los');
+    expect(t.asked.map((a) => a.toolName)).toEqual(['BrowserFill']);
+    expect(t.calls.at(-1)).toEqual(['fill', { fields: [{ ref: 'e1', value: 'Kiel' }, { ref: 'e2', value: 'ja' }], tab: undefined }]);
+  });
+
+  it('speichert eine Tabelle als CSV, ohne dass Inhalte zu Formeln werden', async () => {
+    const table = { title: 'Aufträge', lang: 'de', head: ['Nr.', 'Kunde', 'Betrag'], rows: [['1', '=1+1', '1.000,50 €'], ['2', 'A; B', '20,00 €']], pages: 2 };
+    const t = setup([{ tools: [{ name: 'BrowserTable', arguments: { path: 'a.csv', next: 'Weiter' } }] }, 'fertig'], { table });
+    await t.agent.send('los');
+    expect(t.calls).toEqual([['collect', { next: 'Weiter', table: undefined, tab: undefined }]]);
+    expect(t.results()[0]).toContain('2 Zeilen von 2 Seiten');
+    expect(t.results()[0]).toContain('Summe Betrag: 1.020,50 €');
+    expect(await t.fs.readText('a.csv')).toContain(`1;"'=1+1";1.000,50 €\r\n2;"A; B";20,00 €`);
+  });
+
+  it('zeigt Bilder nur Modellen, die sehen können', async () => {
+    const t = setup([{ tools: [{ name: 'BrowserRead', arguments: { what: 'image' } }] }, 'fertig']);
+    await t.agent.send('los');
+    expect(t.results()[0]).toContain('keine Bilder sehen');
+    expect(t.ops()).toEqual([]);
+  });
+});
+
+describe('Werte aus Webtabellen', () => {
+  it('erkennt deutsche und englische Zahlen, Prozente und Daten', () => {
+    expect(parseNumber('1.145,50 €', false)).toEqual({ value: 1145.5, unit: '€', decimals: 2 });
+    expect(parseNumber('-3,5 %', false)).toMatchObject({ value: -3.5, unit: '%' });
+    expect(parseNumber('$1,145.50', true)).toMatchObject({ value: 1145.5, unit: '$' });
+    for (const text of ['1.14', '0431 5550', '12.10.2026', 'A-17', '1,2,3']) expect(parseNumber(text, false), text).toBeNull();
+    expect(typedColumn('Datum', ['01.09.2026', ''], false)).toEqual({ kind: 'date', cells: ['2026-09-01', ''] });
+    expect(typedColumn('Quote', ['12,5 %'], false).cells).toEqual([{ v: 0.125, z: '0.0%' }]);
+  });
+
+  it('lässt Nummern, gemischte Währungen und unklare Spalten als Text', () => {
+    expect(typedColumn('Kundennummer', ['1001', '1002'], false).kind).toBe('text');
+    expect(typedColumn('Betrag', ['1 €', '1 $'], false).kind).toBe('text');
+    expect(typedColumn('Menge', ['1', 'ca. 2'], false).kind).toBe('text');
+    expect(typedColumn('Datum', ['31.02.2026'], false).kind).toBe('text');
   });
 });

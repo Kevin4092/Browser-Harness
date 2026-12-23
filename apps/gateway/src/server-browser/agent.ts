@@ -4,7 +4,7 @@
  * (Ticket) für alles, was absendet, speichert, löscht oder bestätigt.
  */
 import { randomUUID } from 'node:crypto';
-import type { BrowserActRequest, BrowserCheck, BrowserCheckRequest, BrowserOpenRequest, BrowserReadRequest, BrowserReply, BrowserWriteRequest } from '@bh/model-client';
+import type { BrowserActRequest, BrowserCheck, BrowserCheckRequest, BrowserCollectRequest, BrowserFillRequest, BrowserOpenRequest, BrowserReadRequest, BrowserReply, BrowserWriteRequest } from '@bh/model-client';
 import { clickReason, criticalLabel, type ElementInfo, elementLabel, type KeyPress, keyReason, urlReason } from './classify.js';
 import { clipboardKey, keyEvent, MOD } from './keys.js';
 import { htmlToText, markdownToHtml } from './markdown.js';
@@ -135,6 +135,22 @@ export function searchText(text: string, term: string): string {
   return out.join('\n');
 }
 
+/** Der sichtbare Ausschnitt als Bild; geschützte Felder und fremde Rahmen sind darin leer */
+async function look(session: Session, tab: Tab): Promise<BrowserReply> {
+  let covered = 0;
+  let data = '';
+  try {
+    covered = await tab.call<number>('cover');
+    data = (await tab.unlessDialog(tab.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 80 }, 8000)))?.data ?? '';
+  } finally {
+    await tab.unlessDialog(tab.call('uncover')).catch(() => undefined);
+  }
+  if (!data) throw new BrowserError('Von dieser Seite kam gerade kein Bild. Versuche es noch einmal oder lies den Text.');
+  // Zwischen Prüfung und Bild könnte ein Anmeldefeld aufgetaucht sein
+  if (await tab.needsLogin()) throw new BrowserError(LOGIN);
+  return { content: `${tabList(session)}\n\nBild des sichtbaren Ausschnitts: ${where(tab)}\n${covered ? `${covered} geschützte Felder oder eingebettete fremde Inhalte sind darin leer. ` : ''}Mehr der Seite: BrowserAct mit scroll, dann erneut.`, images: [`data:image/jpeg;base64,${data}`] };
+}
+
 export async function read(session: Session, req: BrowserReadRequest): Promise<BrowserReply> {
   if (!session.tabs.length) return { content: NO_PAGE, isError: true };
   const tab = await pick(session, req.tab);
@@ -147,6 +163,7 @@ export async function read(session: Session, req: BrowserReadRequest): Promise<B
     if (e instanceof BrowserError && session.tabs.length > 1) throw new BrowserError(`${e.message}\n\n${tabList(session)}`, e.status);
     throw e;
   }
+  if (req.what === 'image') return look(session, tab);
   const what = req.what ?? 'both';
   const offset = Math.max(0, Math.round(req.offset ?? 0));
   const search = req.search?.trim();
@@ -185,6 +202,8 @@ interface Plan {
   target?: string;
   key?: KeyPress;
   option?: Option;
+  /** Selbst gebaute Auswahlliste: aufklappen und den Eintrag anklicken */
+  list?: boolean;
 }
 
 interface Option {
@@ -305,6 +324,7 @@ async function planAct(browser: ServerBrowser, session: Session, req: BrowserAct
       const info = await describe(tab, need('ref'));
       const error = fieldError(info);
       if (error) throw new BrowserError(error);
+      if (info.role === 'combobox' && info.tag !== 'select') return plan(elementLabel(info), null, [info.labels, need('text')], { info, list: true });
       if (info.tag !== 'select') throw new BrowserError(`${req.ref} ist kein gewöhnliches Auswahlfeld. Klicke es an, lies die Seite und klicke den gewünschten Eintrag.`);
       // Bewertet, angezeigt und gemerkt wird genau der Eintrag, der nachher gewählt wird
       const { found, options } = await tab.call<{ found: Option | null; options: string[] }>('option', req.ref, need('text'));
@@ -337,7 +357,24 @@ async function planWrite(session: Session, req: BrowserWriteRequest): Promise<Pl
   return { tab, page: pageLabel(tab), element: elementLabel(info), reason: null, fingerprint: JSON.stringify(['write', tab.id, tab.url, req.ref, req.mode, req.markdown]), info };
 }
 
+/** Alle Felder prüfen, bevor das erste ausgefüllt wird: ein Tippfehler in einer Kennung hinterlässt kein halbes Formular */
+async function planFill(session: Session, req: BrowserFillRequest): Promise<Plan & { infos: ElementInfo[] }> {
+  const tab = await pick(session, req.tab, req.fields[0]!.ref);
+  await guard(tab);
+  const infos: ElementInfo[] = [];
+  for (const f of req.fields) {
+    const info = await describe(tab, f.ref);
+    const error = fieldError(info);
+    if (error) throw new BrowserError(`${elementLabel(info)} (${f.ref}): ${error} Es wurde nichts eingetragen.`);
+    if (info.editable === 'rich') throw new BrowserError(`${f.ref} ist ein Editor. Nimm dafür BrowserWrite. Es wurde nichts eingetragen.`);
+    if (!info.editable && info.tag !== 'select' && !['checkbox', 'radio', 'switch', 'combobox'].includes(info.role)) throw new BrowserError(`${f.ref} ist kein Feld (${elementLabel(info)}). Knöpfe klickst du mit BrowserAct. Es wurde nichts eingetragen.`);
+    infos.push(info);
+  }
+  return { tab, page: pageLabel(tab), element: req.fields.map((f, i) => `${elementLabel(infos[i]!)}: ${clean(f.value, 300)}`).join('\n'), reason: null, fingerprint: '', infos };
+}
+
 function makePlan(browser: ServerBrowser, session: Session, req: BrowserCheckRequest): Promise<Plan> {
+  if (req.kind === 'fill') return planFill(session, req);
   return req.kind === 'open' ? planOpen(browser, session, req) : req.kind === 'act' ? planAct(browser, session, req) : planWrite(session, req);
 }
 
@@ -411,7 +448,8 @@ async function report(session: Session, tab: Tab, before: Snapshot, url: string,
   if (tab.failed) return [...out, FAILED].join('\n');
   if (await tab.needsLogin()) return [...out, LOGIN].join('\n');
   const after = await takeSnapshot(session, tab);
-  if (tab.url !== url) out.push(`Jetzt auf: ${where(tab)}. Frühere Kennungen dieser Seite können veraltet sein.`);
+  // Neue Seite: gleich mitlesen, das spart dem Modell einen Aufruf
+  if (tab.url.split('#')[0] !== url.split('#')[0]) return [...out, 'Es ist jetzt eine andere Seite offen, hier ist ihr Inhalt. Es gelten nur noch diese Kennungen.', (await read(session, { tab: tab.id })).content].join('\n');
   out.push(diff(before, after));
   return out.join('\n');
 }
@@ -432,6 +470,7 @@ export async function act(browser: ServerBrowser, session: Session, req: Browser
   const plan = await planAct(browser, session, req);
   consume(session, plan, req.ticket);
   const tab = plan.tab!;
+  if (plan.list) return fill(browser, session, { fields: [{ ref: req.ref!, value: req.text! }], tab: tab.id });
   if (req.action === 'click' && plan.info?.href && /^https?:/i.test(plan.info.href) && req.ticket) session.agentHosts.add(normalizeHost(new URL(plan.info.href).hostname));
   return busy(session, async () => {
     if (req.action === 'wait') {
@@ -452,86 +491,341 @@ export async function act(browser: ServerBrowser, session: Session, req: Browser
     const before = await takeSnapshot(session, tab);
     const url = tab.url;
     const tabs = new Set(session.tabs.map((t) => t.id));
-    let lead = '';
-    switch (req.action) {
-      case 'click': {
-        let { x, y } = plan.at!;
-        const mouse = (type: string, buttons: number) => tab.unlessDialog(tab.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 }));
-        await mouse('mouseMoved', 0);
-        // Beim Überfahren kann sich etwas anderes unter den Zeiger schieben: noch einmal nachsehen, bevor geklickt wird
-        const now = await locate(tab, req.ref!);
-        const same = (i: ElementInfo | null) => (i ? JSON.stringify([i.role, i.labels, i.href, i.submit]) : '');
-        if (same(now.hit ?? now.info) !== plan.target) throw new BrowserError('Unter dem Mauszeiger liegt jetzt etwas anderes als geprüft, deshalb habe ich nicht geklickt. Lies die Seite mit BrowserRead neu.');
-        ({ x, y } = now);
-        await mouse('mousePressed', 1);
-        await mouse('mouseReleased', 0);
-        lead = `Geklickt: ${plan.element}.`;
+    const lead = await perform(session, tab, req, plan);
+    await settle(session, tab);
+    return { content: `${lead}\n${await report(session, tab, before, url, tabs)}` };
+  });
+}
+
+/** Eine geprüfte Aktion ausführen */
+async function perform(session: Session, tab: Tab, req: BrowserActRequest, plan: Plan): Promise<string> {
+  let lead = '';
+  switch (req.action) {
+    case 'click': {
+      let { x, y } = plan.at!;
+      const mouse = (type: string, buttons: number) => tab.unlessDialog(tab.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 }));
+      await mouse('mouseMoved', 0);
+      // Beim Überfahren kann sich etwas anderes unter den Zeiger schieben: noch einmal nachsehen, bevor geklickt wird
+      const now = await locate(tab, req.ref!);
+      const same = (i: ElementInfo | null) => (i ? JSON.stringify([i.role, i.labels, i.href, i.submit]) : '');
+      if (same(now.hit ?? now.info) !== plan.target) throw new BrowserError('Unter dem Mauszeiger liegt jetzt etwas anderes als geprüft, deshalb habe ich nicht geklickt. Lies die Seite mit BrowserRead neu.');
+      ({ x, y } = now);
+      await mouse('mousePressed', 1);
+      await mouse('mouseReleased', 0);
+      lead = `Geklickt: ${plan.element}.`;
+      break;
+    }
+    case 'type': {
+      const info = plan.info!;
+      const text = info.multiline ? req.text! : req.text!.replace(/[\r\n]+/g, ' ');
+      if (['date', 'datetime-local', 'time', 'month', 'week', 'color', 'range'].includes(info.type)) {
+        const r = await tab.call('setValue', req.ref, text);
+        if (r.error) throw new BrowserError(`Der Wert passt nicht zu diesem Feld. Für Datum: JJJJ-MM-TT, für Uhrzeit: HH:MM.`);
+      } else {
+        const ready = await tab.call('prepare', req.ref, 'replace');
+        if (ready.error) throw new BrowserError(ready.error === 'stale' ? STALE(req.ref!) : 'In dieses Feld kann ich nicht schreiben.');
+        if ((await tab.call<ElementInfo | null>('focusInfo'))?.secret) throw new BrowserError(fieldError({ secret: 'password' } as ElementInfo)!);
+        if (text) await tab.unlessDialog(tab.send('Input.insertText', { text }));
+        else for (const action of ['down', 'up'] as const) await tab.unlessDialog(tab.send('Input.dispatchKeyEvent', keyEvent({ action, key: 'Delete' })));
+      }
+      lead = `Eingetragen in ${plan.element}.`;
+      break;
+    }
+    case 'select': {
+      const r = await tab.call('select', req.ref, req.text, plan.option);
+      if (r.error === 'nooption') throw new BrowserError(noOption(r.options));
+      if (r.error === 'changed') throw new BrowserError('Die Auswahlliste hat sich seit der Prüfung geändert, deshalb habe ich nichts ausgewählt. Lies die Seite mit BrowserRead neu.');
+      if (r.error) throw new BrowserError(STALE(req.ref!));
+      lead = `Ausgewählt: ${clean(r.value, 100)}.`;
+      break;
+    }
+    case 'key': {
+      if (req.ref) {
+        const focused = await tab.call<'ok' | 'stale' | 'nofocus'>('focusRef', req.ref);
+        if (focused === 'stale') throw new BrowserError(STALE(req.ref));
+        if (focused !== 'ok') throw new BrowserError(`${req.ref} nimmt den Fokus nicht an (nicht fokussierbar, gesperrt oder die Seite schiebt ihn weiter), deshalb habe ich keine Taste gedrückt. Klicke das Element stattdessen an.`);
+      }
+      const k = plan.key!;
+      const modifiers = (k.alt ? MOD.alt : 0) | (k.ctrl ? MOD.ctrl : 0) | (k.shift ? MOD.shift : 0);
+      const op = clipboardKey({ key: k.key, modifiers });
+      // Unmittelbar vor dem Tastendruck: Liegt der Fokus noch auf dem, was bewertet wurde?
+      const now = await tab.call<ElementInfo | null>('focusInfo');
+      if (now?.secret) throw new BrowserError(fieldError(now)!);
+      if (focusMark(now) !== focusMark(plan.info) || (!req.ref && now?.focus !== plan.info?.focus)) {
+        throw new BrowserError('Der Fokus liegt jetzt woanders als geprüft, deshalb habe ich keine Taste gedrückt. Lies die Seite mit BrowserRead neu.');
+      }
+      lead = `Taste ${clean(req.text!, 30)} gedrückt.`;
+      if (op === 'paste') {
+        const c = session.clipboard;
+        if (!c) lead = 'Die Zwischenablage ist leer, es wurde nichts eingefügt.';
+        else if (!(c.shared && (session.tab(c.tab)?.shared ?? true))) throw new BrowserError('Das Kopierte stammt aus einem Tab, der nicht für dich freigegeben ist. Ich füge es nicht ein.');
+        else await session.paste(tab, c.text, c.html);
+      } else if (op) {
+        await session.copy(tab, op === 'cut');
+      } else {
+        const text = k.key.length === 1 && !k.ctrl && !k.alt ? k.key : undefined;
+        for (const action of ['down', 'up'] as const) await tab.unlessDialog(tab.send('Input.dispatchKeyEvent', keyEvent({ action, key: k.key, modifiers, ...(text ? { text } : {}) })));
+      }
+      break;
+    }
+    case 'scroll': {
+      const direction = (req.text ?? 'down').toLowerCase();
+      const map: Record<string, string> = { down: 'down', runter: 'down', unten: 'down', up: 'up', hoch: 'up', oben: 'up', top: 'top', anfang: 'top', bottom: 'bottom', ende: 'bottom', left: 'left', links: 'left', right: 'right', rechts: 'right' };
+      const r = await tab.call('scroll', req.ref ?? null, map[direction] ?? 'down');
+      if (r.error) throw new BrowserError(STALE(req.ref!));
+      lead = r.moved ? `Gescrollt${r.atEnd ? ', am Ende angekommen' : ''}.` : 'Weiter lässt sich nicht scrollen.';
+      break;
+    }
+  }
+  return lead;
+}
+
+// ───────────── Formular ausfüllen ─────────────
+
+const YES = /^(ja|yes|true|1|x|an|on|angehakt)$/i;
+const NO = /^(nein|no|false|0|aus|off|nicht angehakt|)$/i;
+
+export async function fill(browser: ServerBrowser, session: Session, req: BrowserFillRequest): Promise<BrowserReply> {
+  const { infos, ...plan } = await planFill(session, req);
+  const tab = plan.tab!;
+  return busy(session, async () => {
+    const before = await takeSnapshot(session, tab);
+    const url = tab.url;
+    const tabs = new Set(session.tabs.map((t) => t.id));
+    const moved = () => !session.tabs.includes(tab) || !!tab.dialog || tab.crashed || tab.url.split('#')[0] !== url.split('#')[0];
+    const step = async (r: BrowserActRequest) => {
+      const p = await planAct(browser, session, { ...r, tab: tab.id });
+      if (p.reason) throw new BrowserError(`Das braucht die Zustimmung des Nutzers (${clean(p.reason, 200)}). Mach es einzeln mit BrowserAct.`);
+      await perform(session, tab, r, p);
+      await tab.unlessDialog(tab.call('quiet', 60, 1000)).catch(() => undefined);
+    };
+    /** Eintrag einer selbst gebauten Liste; must = false: Vorschlagslisten dürfen fehlen */
+    const choose = async (ref: string, value: string, must: boolean) => {
+      let options: string[] = [];
+      for (const end = Date.now() + (must ? 2500 : 700); ; await sleep(120)) {
+        const c = await tab.call<{ ref: string | null; options: string[] }>('choice', ref, value);
+        session.nextRef = Math.max(session.nextRef, Number(c.ref?.slice(1) ?? 0) + 1);
+        if (c.ref) return step({ action: 'click', ref: c.ref });
+        options = c.options;
+        if (Date.now() > end) break;
+      }
+      if (must) throw new BrowserError(options.length ? noOption(options) : 'Nach dem Anklicken ist keine Auswahlliste erschienen. Lies die Seite und wähle mit BrowserAct.');
+    };
+    const problems: string[] = [];
+    let done = 0;
+    for (const [i, f] of req.fields.entries()) {
+      if (moved()) {
+        problems.push(`Ab ${f.ref} nicht mehr ausgefüllt, weil sich die Seite dabei geändert hat.`);
         break;
       }
-      case 'type': {
-        const info = plan.info!;
-        const text = info.multiline ? req.text! : req.text!.replace(/[\r\n]+/g, ' ');
-        if (['date', 'datetime-local', 'time', 'month', 'week', 'color', 'range'].includes(info.type)) {
-          const r = await tab.call('setValue', req.ref, text);
-          if (r.error) throw new BrowserError(`Der Wert passt nicht zu diesem Feld. Für Datum: JJJJ-MM-TT, für Uhrzeit: HH:MM.`);
+      const info = infos[i]!;
+      try {
+        if (info.tag === 'select') await step({ action: 'select', ref: f.ref, text: f.value });
+        else if (info.role === 'checkbox' || info.role === 'switch' || info.role === 'radio') {
+          const value = f.value.trim();
+          let ref = f.ref;
+          let want = YES.test(value) || (value !== '' && value.toLowerCase() === info.name.toLowerCase());
+          if (!want && !NO.test(value)) {
+            const r = info.role === 'radio' ? await tab.call<{ ref: string | null; options: string[] } | null>('radio', f.ref, value) : null;
+            if (!r?.ref) throw new BrowserError(info.role === 'radio' ? noOption(r?.options ?? []) : 'Hier geht nur ja oder nein.');
+            ref = r.ref;
+            want = true;
+          }
+          if ((await tab.call<boolean>('checked', ref)) !== want) {
+            if (!want && info.role === 'radio') throw new BrowserError('Einen Auswahlpunkt kann man nicht abwählen. Wähle stattdessen einen anderen.');
+            await step({ action: 'click', ref });
+            if ((await tab.call<boolean>('checked', ref)) !== want) throw new BrowserError('Der Klick hat den Zustand nicht geändert. Lies die Seite neu.');
+          }
+        } else if (info.editable) {
+          await step({ action: 'type', ref: f.ref, text: f.value });
+          if (info.role === 'combobox' && f.value) await choose(f.ref, f.value, false);
         } else {
-          const ready = await tab.call('prepare', req.ref, 'replace');
-          if (ready.error) throw new BrowserError(ready.error === 'stale' ? STALE(req.ref!) : 'In dieses Feld kann ich nicht schreiben.');
-          if ((await tab.call<ElementInfo | null>('focusInfo'))?.secret) throw new BrowserError(fieldError({ secret: 'password' } as ElementInfo)!);
-          if (text) await tab.unlessDialog(tab.send('Input.insertText', { text }));
-          else for (const action of ['down', 'up'] as const) await tab.unlessDialog(tab.send('Input.dispatchKeyEvent', keyEvent({ action, key: 'Delete' })));
+          await step({ action: 'click', ref: f.ref });
+          await choose(f.ref, f.value, true);
         }
-        lead = `Eingetragen in ${plan.element}.`;
-        break;
-      }
-      case 'select': {
-        const r = await tab.call('select', req.ref, req.text, plan.option);
-        if (r.error === 'nooption') throw new BrowserError(noOption(r.options));
-        if (r.error === 'changed') throw new BrowserError('Die Auswahlliste hat sich seit der Prüfung geändert, deshalb habe ich nichts ausgewählt. Lies die Seite mit BrowserRead neu.');
-        if (r.error) throw new BrowserError(STALE(req.ref!));
-        lead = `Ausgewählt: ${clean(r.value, 100)}.`;
-        break;
-      }
-      case 'key': {
-        if (req.ref) {
-          const focused = await tab.call<'ok' | 'stale' | 'nofocus'>('focusRef', req.ref);
-          if (focused === 'stale') throw new BrowserError(STALE(req.ref));
-          if (focused !== 'ok') throw new BrowserError(`${req.ref} nimmt den Fokus nicht an (nicht fokussierbar, gesperrt oder die Seite schiebt ihn weiter), deshalb habe ich keine Taste gedrückt. Klicke das Element stattdessen an.`);
-        }
-        const k = plan.key!;
-        const modifiers = (k.alt ? MOD.alt : 0) | (k.ctrl ? MOD.ctrl : 0) | (k.shift ? MOD.shift : 0);
-        const op = clipboardKey({ key: k.key, modifiers });
-        // Unmittelbar vor dem Tastendruck: Liegt der Fokus noch auf dem, was bewertet wurde?
-        const now = await tab.call<ElementInfo | null>('focusInfo');
-        if (now?.secret) throw new BrowserError(fieldError(now)!);
-        if (focusMark(now) !== focusMark(plan.info) || (!req.ref && now?.focus !== plan.info?.focus)) {
-          throw new BrowserError('Der Fokus liegt jetzt woanders als geprüft, deshalb habe ich keine Taste gedrückt. Lies die Seite mit BrowserRead neu.');
-        }
-        lead = `Taste ${clean(req.text!, 30)} gedrückt.`;
-        if (op === 'paste') {
-          const c = session.clipboard;
-          if (!c) lead = 'Die Zwischenablage ist leer, es wurde nichts eingefügt.';
-          else if (!(c.shared && (session.tab(c.tab)?.shared ?? true))) throw new BrowserError('Das Kopierte stammt aus einem Tab, der nicht für dich freigegeben ist. Ich füge es nicht ein.');
-          else await session.paste(tab, c.text, c.html);
-        } else if (op) {
-          await session.copy(tab, op === 'cut');
-        } else {
-          const text = k.key.length === 1 && !k.ctrl && !k.alt ? k.key : undefined;
-          for (const action of ['down', 'up'] as const) await tab.unlessDialog(tab.send('Input.dispatchKeyEvent', keyEvent({ action, key: k.key, modifiers, ...(text ? { text } : {}) })));
-        }
-        break;
-      }
-      case 'scroll': {
-        const direction = (req.text ?? 'down').toLowerCase();
-        const map: Record<string, string> = { down: 'down', runter: 'down', unten: 'down', up: 'up', hoch: 'up', oben: 'up', top: 'top', anfang: 'top', bottom: 'bottom', ende: 'bottom', left: 'left', links: 'left', right: 'right', rechts: 'right' };
-        const r = await tab.call('scroll', req.ref ?? null, map[direction] ?? 'down');
-        if (r.error) throw new BrowserError(STALE(req.ref!));
-        lead = r.moved ? `Gescrollt${r.atEnd ? ', am Ende angekommen' : ''}.` : 'Weiter lässt sich nicht scrollen.';
-        break;
+        done++;
+      } catch (e) {
+        if (!(e instanceof BrowserError)) throw e;
+        problems.push(`${elementLabel(info)} (${f.ref}): ${e.message}`);
       }
     }
     await settle(session, tab);
-    return { content: `${lead}\n${await report(session, tab, before, url, tabs)}` };
+    const head = `${done} von ${req.fields.length} Feldern ausgefüllt.${problems.length ? `\nNicht geklappt:\n${problems.join('\n')}` : ''}`;
+    if (moved()) return { content: `${head}\n${await report(session, tab, before, url, tabs)}`, isError: problems.length > 0 };
+    if (await tab.needsLogin()) return { content: `${head}\n${LOGIN}`, isError: true };
+    const after = await takeSnapshot(session, tab);
+    const states = await Promise.all(req.fields.map((f) => tab.call<string | null>('fieldState', f.ref)));
+    // Was die Seite von sich aus dazu zeigt: Fehlermeldungen, neue Felder. Die ausgefüllten Felder stehen schon oben
+    const refs = new Set(req.fields.map((f) => f.ref));
+    const own = (l: string) => [...l.matchAll(/\be\d+\b/g)].some((m) => refs.has(m[0]));
+    const known = new Set([...before.text.split('\n'), ...before.elements].map((l) => l.trim()));
+    const news = [...after.text.split('\n'), ...after.elements].map((l) => l.trim()).filter((l) => l && !known.has(l) && !own(l)).slice(0, 20);
+    return {
+      content: `${head}\nSo steht es jetzt auf der Seite:\n${foreign([...states.filter(Boolean).map((s) => clean(s!, 300)), ...(news.length ? ['', 'Neu auf der Seite:', ...news.map((l) => clean(l, 200))] : [])].join('\n'))}\nEs ist noch nichts abgeschickt. Das darfst du nur, wenn der Nutzer es verlangt hat; sonst sag ihm, dass das noch offen ist.`,
+      ...(problems.length ? { isError: true } : {}),
+    };
+  });
+}
+
+// ───────────── Tabelle über alle Seiten holen ─────────────
+
+const MAX_PAGES = 200;
+const MAX_ROWS = 20_000;
+
+interface RawTable {
+  title: string;
+  rows: string[][];
+}
+
+const MAX_DETAILS = 300;
+
+interface DetailLink {
+  name: string;
+  href: string;
+  head: string[] | null;
+  cells: string[];
+}
+
+/** Alle Unterseiten einer Liste besuchen und ihre Angaben nebeneinanderstellen */
+async function collectDetails(browser: ServerBrowser, session: Session, tab: Tab, req: BrowserCollectRequest, signal?: AbortSignal): Promise<BrowserReply> {
+  // Der Verweis selbst muss einer sein, den der Agent ohne Rückfrage anklicken dürfte
+  const p = await tab.call<{ missing?: boolean; ref?: string }>('pager', req.details);
+  if (p.missing) return { content: `Einen Verweis „${clean(req.details!, 60)}“ gibt es auf der Seite nicht. Nimm bei details die Kennung eines Verweises auf eine der Unterseiten.`, isError: true };
+  session.nextRef = Math.max(session.nextRef, Number(p.ref!.slice(1)) + 1);
+  const plan = await planAct(browser, session, { action: 'click', ref: p.ref, tab: tab.id });
+  if (plan.reason) throw new BrowserError(`Das braucht die Zustimmung des Nutzers (${clean(plan.reason, 200)}). Mach es einzeln mit BrowserAct.`);
+  const start = tab.url;
+  const links = new Map<string, DetailLink>();
+  let lang = 'de';
+  let pattern: unknown;
+  const grab = async () => {
+    await guard(tab);
+    const r = await tab.call<{ auth?: boolean; missing?: boolean; links: DetailLink[]; pattern: unknown; lang: string }>('similarLinks', req.details, pattern ?? null);
+    if (r.auth) throw new BrowserError(LOGIN);
+    if (r.missing) return 0;
+    lang = r.lang;
+    pattern = r.pattern;
+    const before = links.size;
+    for (const l of r.links) if (!urlReason(new URL(l.href))) links.set(l.href, l);
+    return links.size - before;
+  };
+  await grab();
+  if (!links.size) return { content: `${clean(req.details!, 60)} ist kein Verweis auf eine Unterseite, die sich direkt aufrufen lässt. Öffne sie einzeln mit BrowserAct.`, isError: true };
+  const pages = await pageThrough(browser, session, tab, req.next, async () => (await grab()) > 0, () => links.size >= MAX_DETAILS, signal);
+
+  const all = [...links.values()].slice(0, MAX_DETAILS);
+  const wanted = req.fields?.map((f) => f.trim()).filter(Boolean);
+  const found: Map<string, string>[] = [];
+  let note = pages.note;
+  let last = '';
+  for (const l of all) {
+    if (signal?.aborted) throw new BrowserError('Abgebrochen.');
+    const error = await session.navigate(tab, l.href);
+    await settle(session, tab);
+    if (error || tab.blocked || tab.dialog || tab.crashed || (await tab.needsLogin())) {
+      note = `Bei „${clean(l.name, 60)}“ aufgehört: ${tab.dialog ? 'Die Seite zeigt einen Dialog, den der Nutzer beantworten muss.' : tab.blocked ? 'Die Seite leitet auf eine nicht freigegebene Adresse weiter.' : error ? 'Die Seite ließ sich nicht laden.' : 'Die Seite verlangt eine Anmeldung oder ist abgestürzt.'}`;
+      break;
+    }
+    let r: { auth?: boolean; pairs: [string, string][] } = { pairs: [] };
+    // Seiten, die ihren Inhalt nachladen, zeigen kurz noch nichts oder den vorigen Eintrag
+    for (const end = Date.now() + 2500; ; await sleep(150)) {
+      r = await tab.call('pairs', wanted ?? null);
+      if (r.auth || (r.pairs.length && JSON.stringify(r.pairs) !== last) || Date.now() > end) break;
+    }
+    if (r.auth) throw new BrowserError(LOGIN);
+    last = JSON.stringify(r.pairs);
+    found.push(new Map(r.pairs));
+  }
+  if (!tab.dialog && !tab.crashed && tab.url !== start) {
+    await session.navigate(tab, start);
+    await settle(session, tab);
+  }
+  const labels = [...new Set(found.flatMap((m) => [...m.keys()]))];
+  if (!labels.length) return { content: `${note ? `${note}\n` : ''}Auf den ${all.length} Unterseiten habe ich keine Angaben der Form „Beschriftung: Wert“ gefunden. Lies eine davon mit BrowserRead und nenne bei fields die Beschriftungen, die du brauchst.`, isError: true };
+  const match = (f: string) => labels.find((l) => l.toLowerCase() === f.toLowerCase()) ?? labels.find((l) => l.toLowerCase().includes(f.toLowerCase()) || f.toLowerCase().includes(l.toLowerCase()));
+  const columns = wanted?.length ? wanted.map((f) => match(f) ?? f) : labels.slice(0, 40);
+  const missing = columns.filter((c) => !labels.includes(c));
+  if (missing.length) note = `${note ? `${note} ` : ''}Nicht gefunden: ${missing.map((m) => clean(m, 60)).join(', ')}. Vorhanden sind: ${labels.slice(0, 40).map((m) => clean(m, 60)).join(', ')}.`;
+  // Aus einer Tabelle kommen deren Spalten mit, sonst der Name des Verweises
+  const head = all[0]!.head;
+  const own = (l: DetailLink) => (head ? head.map((_, i) => l.cells[i] ?? '') : [l.name]);
+  const extra = columns.filter((c) => !head?.includes(c));
+  return {
+    content: note,
+    table: { title: clean(tab.title.split(/ [–|-] /)[0] ?? '', 80), lang, head: [...(head ?? ['Name']), ...extra], rows: found.map((m, i) => [...own(all[i]!), ...extra.map((c) => m.get(c) ?? '')]), pages: pages.count, details: found.length },
+  };
+}
+
+/** Weiterblättern, bis nichts Neues mehr kommt; look liest die neue Seite und sagt, ob sie Neues brachte */
+async function pageThrough(browser: ServerBrowser, session: Session, tab: Tab, next: string | undefined, look: () => Promise<boolean>, full: () => boolean, signal?: AbortSignal): Promise<{ count: number; note: string }> {
+  let count = 1;
+  let label = next;
+  while (label && count < MAX_PAGES && !full()) {
+    if (signal?.aborted) throw new BrowserError('Abgebrochen.');
+    const p = await tab.call<{ missing?: boolean; ref?: string; name?: string; usable?: boolean }>('pager', label);
+    if (p.missing || !p.usable) {
+      if (count > 1) break;
+      return { count, note: p.missing ? `Einen Knopf „${clean(next!, 60)}“ gibt es auf der Seite nicht, deshalb nur diese eine Seite.` : 'Der Knopf zum Weiterblättern ist gesperrt, es gibt nur diese eine Seite.' };
+    }
+    session.nextRef = Math.max(session.nextRef, Number(p.ref!.slice(1)) + 1);
+    label = p.name || label;
+    const plan = await planAct(browser, session, { action: 'click', ref: p.ref, tab: tab.id });
+    if (plan.reason) return { count, note: `Weitergeblättert wurde nicht: ${clean(plan.reason, 200)}` };
+    await perform(session, tab, { action: 'click', ref: p.ref }, plan);
+    let fresh = false;
+    for (const end = Date.now() + 6000; !fresh && Date.now() < end; ) {
+      await settle(session, tab);
+      fresh = await look();
+      if (!fresh) await sleep(200);
+    }
+    // Unverändert: Das war schon die letzte Seite
+    if (!fresh) break;
+    count++;
+  }
+  return { count, note: count >= MAX_PAGES || full() ? `Nach ${count} Seiten aufgehört; es gibt möglicherweise mehr.` : '' };
+}
+
+export async function collect(browser: ServerBrowser, session: Session, req: BrowserCollectRequest, signal?: AbortSignal): Promise<BrowserReply> {
+  const tab = await pick(session, req.tab, req.next && /^e\d+$/.test(req.next) ? req.next : undefined);
+  await guard(tab);
+  return busy(session, async () => {
+    if (req.details) return collectDetails(browser, session, tab, req, signal);
+    const grab = async (): Promise<{ lang: string; tables: RawTable[] }> => {
+      await guard(tab);
+      const r = await tab.call<{ auth: boolean; lang: string; tables: RawTable[] }>('tables');
+      if (r.auth) throw new BrowserError(LOGIN);
+      return r;
+    };
+    const size = (t: RawTable) => t.rows.length * t.rows[0]!.length;
+    const first = await grab();
+    if (!first.tables.length) return { content: 'Auf der Seite ist keine Tabelle zu sehen. Lies sie mit BrowserRead; Listen ohne Tabelle überträgst du mit CreateDocument.', isError: true };
+    const index = req.table ? req.table - 1 : first.tables.reduce((best, t, i) => (size(t) > size(first.tables[best]!) ? i : best), 0);
+    if (!first.tables[index]) return { content: `Es gibt nur ${first.tables.length} Tabellen auf der Seite.`, isError: true };
+    const title = first.tables[index]!.title;
+    const [head, ...rows] = first.tables[index]!.rows as [string[], ...string[][]];
+    /** Dieselbe Tabelle auf der nächsten Seite: gleicher Kopf, sonst gleiche Stelle */
+    const same = (list: RawTable[]) => list.find((t) => t.rows[0]!.join('\t') === head.join('\t')) ?? (list[index]?.rows[0]!.length === head.length ? list[index] : undefined);
+    const body = (t: RawTable) => (t.rows[0]!.join('\t') === head.join('\t') ? t.rows.slice(1) : t.rows);
+    let last = JSON.stringify(rows);
+    const { count, note } = await pageThrough(
+      browser,
+      session,
+      tab,
+      req.next,
+      async () => {
+        const t = same((await grab()).tables);
+        const now = t && JSON.stringify(body(t));
+        if (!now || now === last) return false;
+        // „Mehr laden“ hängt an, statt zu ersetzen
+        if (last !== '[]' && now.startsWith(last.slice(0, -1))) rows.splice(rows.length - JSON.parse(last).length);
+        last = now;
+        rows.push(...body(t));
+        return true;
+      },
+      () => rows.length >= MAX_ROWS,
+      signal,
+    );
+    return { content: note, table: { title, lang: first.lang, head, rows, pages: count } };
   });
 }
 
@@ -568,7 +862,7 @@ export async function open(browser: ServerBrowser, session: Session, req: Browse
     if (target.blocked) return { content: `Die Seite hat nach ${clean(target.blocked, 100)} weitergeleitet; diese Adresse ist nicht freigegeben. Sag das dem Nutzer (bei Firmen-Anmeldung muss auch deren Adresse in die Freigabeliste).`, isError: true };
     if (target.dialog) return { content: `Geöffnet in Tab ${target.id}. Die Seite zeigt einen Dialog, den der Nutzer beantworten muss.` };
     if (await target.needsLogin()) return { content: `Geöffnet in Tab ${target.id}. ${LOGIN}` };
-    return { content: `Geöffnet in ${where(target)}\nLies die Seite mit BrowserRead, bevor du etwas tust.` };
+    return { content: `Geöffnet. ${(await read(session, { tab: target.id })).content}` };
   });
 }
 
@@ -583,6 +877,7 @@ export async function write(session: Session, req: BrowserWriteRequest & { ticke
   return busy(session, async () => {
     const ready = await tab.call('prepare', req.ref, req.mode);
     if (ready.error) throw new BrowserError(ready.error === 'stale' ? STALE(req.ref) : 'In dieses Feld kann ich nicht schreiben.');
+    if (ready.kind === 'rich' && req.mode === 'append') await tab.call('leaveBlock');
     // Editoren übernehmen die neue Einfügestelle erst nach einem Augenblick
     await sleep(100);
 
@@ -635,7 +930,7 @@ export async function write(session: Session, req: BrowserWriteRequest & { ticke
     const format = wanted.headings || wanted.items ? ` Im Editor stehen jetzt ${state.now.headings} Überschriften und ${state.now.items} Listenpunkte (dein Text hatte ${wanted.headings} und ${wanted.items}).` : '';
     const complete = state.found === blocks.length;
     return {
-      content: `In ${plan.element} geschrieben (${how}). Zurückgelesen: ${state.found} von ${blocks.length} Abschnitten sind da.${format}${complete ? '' : ' Prüfe mit BrowserRead, was fehlt.'}\nDer Inhalt ist noch nicht gespeichert oder veröffentlicht, sofern die Seite das nicht selbst tut.`,
+      content: `In ${plan.element} geschrieben (${how}). Zurückgelesen: ${state.found} von ${blocks.length} Abschnitten sind da.${format}${complete ? ' Du musst nicht nachlesen.' : ' Prüfe mit BrowserRead, was fehlt.'}\nEs steht jetzt nur im Editor. Speichern oder veröffentlichen darfst du es nur, wenn der Nutzer das verlangt hat; sonst sag ihm, dass das noch offen ist.`,
       ...(complete ? {} : { isError: true }),
     };
   });

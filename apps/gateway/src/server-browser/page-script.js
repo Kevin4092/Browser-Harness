@@ -227,7 +227,7 @@
     return el.childNodes;
   }
 
-  function table(el) {
+  function tableRows(el, cellText) {
     const rows = [];
     const rowEls = tagOf(el) === 'table' ? [...el.rows] : [...el.querySelectorAll('[role=row]')];
     for (const tr of rowEls) {
@@ -236,11 +236,40 @@
       const row = [];
       for (const c of cells) {
         if (style(c).display === 'none') continue;
-        row.push(inline(c).replace(/\|/g, '\\|'));
+        row.push(cellText(c));
         for (let i = 1; i < (c.colSpan || 1); i++) row.push('');
       }
       if (row.length) rows.push(row);
     }
+    return rows;
+  }
+
+  const TABLE = 'table,[role=table],[role=grid],[role=treegrid]';
+
+  /** Alle sichtbaren Tabellen als reiner Text, ohne die, in denen nur andere Tabellen liegen */
+  function tables() {
+    if (sensitive()) return { auth: true };
+    const out = [];
+    for (const el of walk(document)) {
+      if (!el.matches(TABLE) || !visible(el) || el.querySelector(TABLE)) continue;
+      const rows = tableRows(el, (c) => (c.querySelector('input,select,textarea') ? inline(c).replace(/\[Feld e\d+(?:: )?|\]\(e\d+\)|[[\]]/g, '').trim() : textOf(c)));
+      const width = rows.reduce((n, r) => Math.max(n, r.length), 0);
+      if (width < 2 || rows.length < 2) continue;
+      // Überschrift: Beschriftung der Tabelle, sonst die nächste Überschrift davor
+      let title = norm(el.caption?.textContent ?? '') || norm(attr(el, 'aria-label'));
+      for (let n = el; n && !title; n = parentOf(n)) {
+        for (let p = n.previousElementSibling; p && !title; p = p.previousElementSibling) {
+          const h = /^h[1-6]$/.test(p.localName) ? p : [...p.querySelectorAll('h1,h2,h3,h4,h5,h6')].at(-1);
+          if (h) title = textOf(h);
+        }
+      }
+      out.push({ title: cut(title, 80), rows: rows.map((r) => Array.from({ length: width }, (_, i) => cut(r[i] ?? '', 2000))) });
+    }
+    return { auth: false, lang: (document.documentElement.lang || 'de').slice(0, 5), tables: out };
+  }
+
+  function table(el) {
+    const rows = tableRows(el, (c) => inline(c).replace(/\|/g, '\\|'));
     if (!rows.length) return '';
     // Einspaltige Tabellen dienen meist nur dem Layout
     const width = Math.max(...rows.map((r) => r.length));
@@ -264,7 +293,13 @@
     if (s.display === 'none') return '';
     if (tag === 'br') return '\n';
     if (tag === 'img') return attr(el, 'alt') ? ` [Bild: ${norm(attr(el, 'alt'))}] ` : '';
-    if (tag === 'svg' || tag === 'canvas') return attr(el, 'aria-label') ? ` [${norm(attr(el, 'aria-label'))}] ` : '';
+    if (tag === 'svg' || tag === 'canvas') {
+      const label = norm(attr(el, 'aria-label'));
+      const box = el.getBoundingClientRect();
+      if (box.width < 120 || box.height < 80 || !visible(el)) return label ? ` [${label}] ` : '';
+      const texts = tag === 'svg' ? cut(norm([...el.querySelectorAll('text')].map((t) => t.textContent).join(' · ')), 600) : '';
+      return `\n[Grafik${label ? ` „${label}“` : ''}${texts ? `: ${texts}` : ''}; Inhalt nur als Bild zu sehen]\n`;
+    }
     if (tag === 'iframe' || tag === 'frame') {
       const d = frameDoc(el);
       if (!d?.body) return visible(el) ? '\n[Eingebetteter Inhalt einer anderen Quelle, nicht lesbar]\n' : '';
@@ -374,7 +409,8 @@
     const role = roleOf(el);
     const button = ['button', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'tab', 'switch', 'klickbar', 'checkbox', 'radio', 'treeitem'].includes(role);
     const labels = [nameOf(el), norm(attr(el, 'aria-label')), norm(attr(el, 'title'))];
-    if (button) labels.push(cut(tag === 'input' ? norm(el.value) : textOf(el), 200));
+    // Bei Kästchen und Auswahlpunkten ist value nur der technische Wert („ja“, „on“), den niemand sieht
+    if (button && role !== 'checkbox' && role !== 'radio') labels.push(cut(tag === 'input' ? norm(el.value) : textOf(el), 200));
     for (const img of el.querySelectorAll('img[alt]')) labels.push(norm(attr(img, 'alt')));
     let href = '';
     if (tag === 'a' && el.hasAttribute('href')) href = el.href;
@@ -540,6 +576,27 @@
     return { kind: info.editable, type: info.type, value: info.editable === 'plain' ? el.value : '' };
   }
 
+  /** Am Seitenende steht oft eine Liste oder Tabelle: Neues gehört dahinter, nicht in den letzten Punkt */
+  function leaveBlock() {
+    const el = deepActive();
+    if (!el?.isContentEditable) return;
+    const doc = el.ownerDocument;
+    const at = () => {
+      const n = doc.getSelection()?.anchorNode;
+      return n && el.contains(n) ? closest(n.nodeType === 1 ? n : n.parentElement, (x) => x === el || /^(li|td|th)$/.test(x.localName)) : el;
+    };
+    // Ein leerer Listenpunkt wird mit einem weiteren Umbruch zum Absatz, wie beim Tippen
+    const separator = doc.queryCommandValue('defaultParagraphSeparator');
+    doc.execCommand('defaultParagraphSeparator', false, 'p');
+    for (let i = 0; i < 8 && at()?.localName === 'li'; i++) if (!doc.execCommand('insertParagraph')) break;
+    if (separator) doc.execCommand('defaultParagraphSeparator', false, separator);
+    if (at() === el) return;
+    const p = doc.createElement('p');
+    p.append(doc.createElement('br'));
+    el.append(p);
+    doc.getSelection().collapse(p, 0);
+  }
+
   function pasteTarget() {
     const el = deepActive();
     if (!el) return null;
@@ -631,6 +688,155 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return { value: norm(found.label) };
+  }
+
+  /** Zustand eines Felds, wie er in der Elementliste steht */
+  function fieldState(ref) {
+    const el = resolve(ref);
+    if (!el) return null;
+    const role = roleOf(el);
+    const shown = role === 'combobox' && tagOf(el) !== 'input' && tagOf(el) !== 'select' ? [`Wert: „${cut(textOf(el), 100)}“`] : [];
+    return `${ref} ${role} "${nameOf(el)}" (${[...stateOf(el).filter((s) => !s.startsWith('Optionen')), ...shown].join('; ')})`;
+  }
+
+  const checked = (ref) => {
+    const el = resolve(ref);
+    return !!el && (el.checked === true || attr(el, 'aria-checked') === 'true');
+  };
+
+  /** Auswahlpunkt derselben Gruppe mit dieser Beschriftung */
+  function radio(ref, wanted) {
+    const el = resolve(ref);
+    if (!el) return null;
+    const w = norm(wanted).toLowerCase();
+    const group = tagOf(el) === 'input' && el.name ? [...(el.form ?? document).querySelectorAll('input[type=radio]')].filter((r) => r.name === el.name && r.form === el.form) : [...(closest(el, (n) => attr(n, 'role') === 'radiogroup') ?? document).querySelectorAll('[role=radio]')];
+    const hit = group.find((r) => nameOf(r).toLowerCase() === w) ?? group.find((r) => String(r.value ?? '').toLowerCase() === w);
+    return { ref: hit ? idFor(hit) : null, options: group.map(nameOf) };
+  }
+
+  /** Eintrag einer aufgeklappten, selbst gebauten Auswahlliste */
+  function choice(ref, wanted) {
+    const field = els.get(ref);
+    const w = norm(wanted).toLowerCase();
+    const items = [...walk(document)].filter((el) => el !== field && (/^(option|treeitem|menuitemradio)$/.test(attr(el, 'role')) || (el.localName === 'li' && closest(el, (n) => attr(n, 'role') === 'listbox'))) && visible(el));
+    const same = items.filter((el) => textOf(el).toLowerCase() === w);
+    const part = items.filter((el) => textOf(el).toLowerCase().includes(w));
+    const hit = same[0] ?? (w && part.length === 1 ? part[0] : null);
+    return { ref: hit ? idFor(hit) : null, options: items.slice(0, 40).map((el) => cut(textOf(el), 60)) };
+  }
+
+  const usable = (el) => visible(el) && !el.disabled && attr(el, 'aria-disabled') !== 'true' && !/(^|[\s_-])disabled([\s_-]|$)/i.test(`${attr(el, 'class')} ${attr(el.parentElement ?? el, 'class')}`);
+
+  /** Knopf zum Weiterblättern: Kennung oder Beschriftung; nach dem Neuladen einer Seite gilt nur noch die Beschriftung */
+  function pager(wanted) {
+    const w = norm(wanted).toLowerCase();
+    let el = resolve(wanted);
+    if (!el) {
+      const all = [...walk(document)].filter((n) => interactive(n) && nameOf(n));
+      const plain = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}>›»→]+/gu, ' ').trim();
+      el = all.find((n) => nameOf(n).toLowerCase() === w) ?? (plain(w) ? all.find((n) => plain(nameOf(n)) === plain(w)) : null) ?? null;
+    }
+    if (!el) return { missing: true };
+    return { ref: idFor(el), name: nameOf(el), usable: usable(el) };
+  }
+
+  /** Alle Verweise, die gebaut sind wie dieser: gleiche Stelle im Aufbau, Adresse nur an einer Stelle anders */
+  function similarLinks(wanted, pattern) {
+    if (sensitive()) return { auth: true };
+    const p = pattern ? {} : pager(wanted);
+    const a = p.ref && closest(resolve(p.ref), (n) => tagOf(n) === 'a' && n.href);
+    if (!a && !pattern) return { missing: true };
+    const parts = (href) => {
+      const u = new URL(href);
+      return [u.origin, ...u.pathname.split('/'), ...[...u.searchParams].flat(), '#', ...u.hash.slice(1).split(/[/?&=]/)];
+    };
+    const place = (el) => {
+      const cell = closest(el, (n) => /^(td|th)$/.test(n.localName));
+      const chain = [];
+      for (let n = el.parentElement; n && chain.length < 3; n = n.parentElement) chain.push(n.localName);
+      return `${chain.join('<')} ${cell?.cellIndex ?? ''}`;
+    };
+    // Auf den folgenden Seiten der Liste gilt das Muster der ersten
+    const { href, at } = pattern ?? { href: a.href, at: place(a) };
+    const base = parts(href);
+    const seen = new Set();
+    const out = [];
+    for (const el of walk(document)) {
+      if (tagOf(el) !== 'a' || !el.href || !/^https?:/.test(el.href) || !visible(el) || place(el) !== at || seen.has(el.href)) continue;
+      const q = parts(el.href);
+      if (q[0] !== base[0] || q.length !== base.length || q.filter((x, i) => x !== base[i]).length > 1) continue;
+      seen.add(el.href);
+      const row = closest(el, (n) => n.localName === 'tr');
+      const t = row && closest(row, (n) => n.localName === 'table');
+      const rows = t ? tableRows(t, textOf) : [];
+      const cells = row ? [...row.cells].map(textOf) : [];
+      out.push({ name: cut(nameOf(el) || textOf(el), 200), href: el.href, head: cells.length && rows[0]?.length === cells.length && rows[0].join() !== cells.join() ? rows[0] : null, cells });
+    }
+    return { links: out, pattern: { href, at }, lang: (document.documentElement.lang || 'de').slice(0, 5) };
+  }
+
+  /** Angaben einer Einzelseite als Beschriftung und Wert */
+  function pairs(fields) {
+    if (sensitive()) return { auth: true };
+    const out = [];
+    const add = (k, v) => {
+      const key = cut(norm(k).replace(/\s*[:*]+$/, ''), 60);
+      if (key && !out.some((x) => x[0] === key)) out.push([key, cut(norm(v), 2000)]);
+    };
+    const inside = (el) => closest(el, (n) => /^(nav|header|footer)$/.test(n.localName) || /^(navigation|banner|contentinfo)$/.test(attr(n, 'role')));
+    for (const el of walk(document)) {
+      if (!visible(el) || inside(el)) continue;
+      const tag = tagOf(el);
+      if (tag === 'dt') {
+        const dd = el.nextElementSibling;
+        if (dd?.localName === 'dd') add(textOf(el), textOf(dd));
+      } else if (tag === 'tr') {
+        if (el.cells.length === 2 && el.cells[1].localName === 'td' && !el.querySelector('table') && [...el.closest('table').rows].every((r) => r.cells.length <= 2) && el.closest('table').rows[0].querySelectorAll('th').length < 2) add(textOf(el.cells[0]), textOf(el.cells[1]));
+      } else if (/^(input|select|textarea)$/.test(tag)) {
+        if (secretKind(el) || /^(hidden|submit|button|search|reset|image|file)$/.test(el.type)) continue;
+        const value = el.type === 'checkbox' ? (el.checked ? 'ja' : 'nein') : el.type === 'radio' ? null : tag === 'select' ? (el.selectedOptions[0]?.label ?? '') : el.value;
+        if (value !== null && nameOf(el)) add(nameOf(el), value);
+      } else if (/^(p|li|div|span)$/.test(tag) && !el.querySelector('p,li,div,table,ul,ol,dl,input,select,textarea')) {
+        for (const line of String(el.innerText ?? '').split('\n')) {
+          const m = /^\s*([^:]{2,40}):\s+(\S.{0,1900})$/.exec(line);
+          if (m && !/^https?$/i.test(m[1])) add(m[1], m[2]);
+        }
+      }
+    }
+    // Ausdrücklich gewünschte Angaben, die nur optisch nebeneinander stehen
+    for (const f of fields ?? []) {
+      const w = norm(f).toLowerCase();
+      if (out.some(([k]) => k.toLowerCase() === w)) continue;
+      for (const el of walk(document)) {
+        if (el.children.length || norm(el.textContent).replace(/\s*:$/, '').toLowerCase() !== w || !visible(el) || inside(el)) continue;
+        const next = el.nextElementSibling ?? el.parentElement?.nextElementSibling;
+        if (next && visible(next) && !next.querySelector('input[type=password]')) {
+          add(f, textOf(next));
+          break;
+        }
+      }
+    }
+    return { pairs: out.slice(0, 60) };
+  }
+
+  /** Vor einem Bild: geschützte Felder und fremde Rahmen kurz ausblenden */
+  let hidden = [];
+  function cover() {
+    uncover();
+    for (const el of walk(document)) {
+      const frame = (el.localName === 'iframe' || el.localName === 'frame') && !frameDoc(el);
+      if (!frame && !(secretKind(el) && el.value)) continue;
+      hidden.push([el, el.style.getPropertyValue('visibility'), el.style.getPropertyPriority('visibility')]);
+      el.style.setProperty('visibility', 'hidden', 'important');
+    }
+    return hidden.length;
+  }
+  function uncover() {
+    for (const [el, value, priority] of hidden) {
+      if (value) el.style.setProperty('visibility', value, priority);
+      else el.style.removeProperty('visibility');
+    }
+    hidden = [];
   }
 
   /** Datums-, Zeit- und ähnliche Felder nehmen keine getippten Zeichen, sondern nur den Wert */
@@ -733,5 +939,5 @@
     return { text: sel.toString(), html: box.innerHTML, editable: !!anchor?.isContentEditable };
   }
 
-  globalThis.__bh = { sensitive, snapshot, locate, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection };
+  globalThis.__bh = { sensitive, snapshot, locate, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection, tables, leaveBlock, fieldState, checked, radio, choice, pager, similarLinks, pairs, cover, uncover };
 })();

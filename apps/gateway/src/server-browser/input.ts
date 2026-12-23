@@ -1,5 +1,5 @@
 /** Prüft Eingaben des Clients streng: nur bekannte Arten mit Werten in festen Grenzen, nie rohe Befehle. */
-import type { BrowserActRequest, BrowserCheckRequest, BrowserInput, BrowserOpenRequest, BrowserReadRequest, BrowserWriteRequest } from '@bh/model-client';
+import type { BrowserActRequest, BrowserCheckRequest, BrowserCollectRequest, BrowserFillRequest, BrowserInput, BrowserOpenRequest, BrowserReadRequest, BrowserWriteRequest } from '@bh/model-client';
 import { normalizeUrl } from './agent.js';
 import { BrowserError } from './session.js';
 
@@ -78,7 +78,7 @@ export const parseOpen = (v: unknown): BrowserOpenRequest & { ticket?: string } 
 
 export const parseRead = (v: unknown): BrowserReadRequest => {
   const r = obj(v);
-  return { tab: opt(r.tab, tabId), what: opt(r.what, (x) => one(x, ['text', 'elements', 'both'] as const)), search: opt(r.search, (x) => str(x, 200)), offset: opt(r.offset, (x) => int(x, 0, 10_000_000)) };
+  return { tab: opt(r.tab, tabId), what: opt(r.what, (x) => one(x, ['text', 'elements', 'both', 'image'] as const)), search: opt(r.search, (x) => str(x, 200)), offset: opt(r.offset, (x) => int(x, 0, 10_000_000)) };
 };
 
 export const parseAct = (v: unknown): BrowserActRequest & { ticket?: string } => {
@@ -91,8 +91,19 @@ export const parseWrite = (v: unknown): BrowserWriteRequest & { ticket?: string 
   return { ref: str(r.ref, 12), markdown: str(r.markdown, 200_000), mode: one(r.mode, ['replace', 'append', 'cursor'] as const), tab: opt(r.tab, tabId), ticket: opt(r.ticket, (x) => str(x, 64)) };
 };
 
+export const parseFill = (v: unknown): BrowserFillRequest => {
+  const r = obj(v);
+  if (!Array.isArray(r.fields) || !r.fields.length || r.fields.length > 60) throw bad('fields: 1 bis 60 Einträge mit ref und value.');
+  return { fields: r.fields.map((f) => ({ ref: str(obj(f).ref, 12), value: str(obj(f).value, 20_000) })), tab: opt(r.tab, tabId) };
+};
+
+export const parseCollect = (v: unknown): BrowserCollectRequest => {
+  const r = obj(v);
+  return { next: opt(r.next, (x) => str(x, 100)), table: opt(r.table, (x) => int(x, 1, 200)), details: opt(r.details, (x) => str(x, 100)), fields: opt(r.fields, (x) => (Array.isArray(x) ? x : [x]).slice(0, 40).map((f) => str(f, 100))), tab: opt(r.tab, tabId) };
+};
+
 export const parseCheck = (v: unknown): BrowserCheckRequest => {
   const r = obj(v);
-  const kind = one(r.kind, ['open', 'act', 'write'] as const);
-  return kind === 'open' ? { kind, ...parseOpen(r) } : kind === 'act' ? { kind, ...parseAct(r) } : { kind, ...parseWrite(r) };
+  const kind = one(r.kind, ['open', 'act', 'write', 'fill'] as const);
+  return kind === 'open' ? { kind, ...parseOpen(r) } : kind === 'act' ? { kind, ...parseAct(r) } : kind === 'fill' ? { kind, ...parseFill(r) } : { kind, ...parseWrite(r) };
 };

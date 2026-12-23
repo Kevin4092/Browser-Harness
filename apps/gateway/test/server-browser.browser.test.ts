@@ -108,6 +108,32 @@ const PAGES: Record<string, (other: string) => string> = {
     page(`<div style="position:relative;height:60px"><button type="button" id="a" style="position:absolute;width:200px;height:50px" onclick="out.textContent='Details offen'">Details</button>
       <button type="button" id="b" hidden style="position:absolute;width:200px;height:50px;z-index:5" onclick="out.textContent='GELÖSCHT'">Löschen</button></div><p id="out">nichts</p>
       <script>a.onmouseover = () => { b.hidden = false; };</script>`),
+  '/maske': () =>
+    page(`<h1>Neuer Vorgang</h1><form action="/abgeschickt">
+      <label>Betreff <input name="betreff"></label>
+      <label>Kategorie <select><option>Netzwerk</option><option>Drucker</option></select></label>
+      <label><input type="radio" name="prio" value="1" checked> normal</label><label><input type="radio" name="prio" value="2"> hoch</label>
+      <label><input type="checkbox" value="ja" onchange="hinweis.textContent='Bitte Telefon angeben'"> Rückruf</label>
+      <label>Bis <input type="date"></label>
+      <div role="combobox" tabindex="0" aria-label="Standort" id="ort" style="cursor:pointer">bitte wählen</div>
+      <ul role="listbox" id="orte" hidden><li role="option">Kiel</li><li role="option">Lübeck</li><li role="option">Alle löschen</li></ul>
+      <div contenteditable="true" aria-label="Notiz">x</div>
+      <p id="hinweis"></p><button>Weiter</button></form>
+      <script>ort.onclick = () => setTimeout(() => orte.hidden = false, 200); for (const o of orte.children) o.onclick = () => { ort.textContent = o.textContent; orte.hidden = true; };</script>`),
+  '/liste': () =>
+    page(`<h1>Aufträge</h1><table id="t"></table><nav><button type="button" id="z">Zurück</button><button type="button" id="w">Weiter</button></nav>
+      <table><tr><th>Klein</th><th>Tabelle</th></tr><tr><td>a</td><td>b</td></tr></table>
+      <script>let s = 0; const zeig = () => { t.innerHTML = '<tr><th>Nr.</th><th>Betrag</th></tr>' + Array.from({ length: s === 2 ? 2 : 5 }, (_, i) => '<tr><td>A-' + (s * 5 + i + 1) + '</td><td>1.000,50 €</td></tr>').join(''); w.disabled = s === 2; };
+      w.onclick = () => setTimeout(() => { s++; zeig(); }, 150); zeig();</script>`),
+  '/mehr': () =>
+    page(`<h1>Kunden</h1><table id="t"><tr><th>Nr.</th><th>Name</th></tr></table><button type="button" id="m">Mehr laden</button><button type="button" id="l">Löschen</button>
+      <script>let n = 0; const mehr = () => { for (let i = 0; i < 3; i++) { const r = t.insertRow(); r.insertCell().textContent = ++n; r.insertCell().textContent = 'Kunde ' + n; } if (n >= 9) m.remove(); }; m.onclick = mehr; mehr();</script>`),
+  '/firmen': () =>
+    page(`<nav><a href="/firma/neu">Neu</a></nav><h1>Firmen</h1><ul id="l"></ul><button type="button" id="w">Weiter</button>
+      <script>let s = 0; const z = () => { l.innerHTML = [1, 2].map((i) => '<li><a href="/firma/' + (s * 2 + i) + '">Firma ' + (s * 2 + i) + '</a> <a href="/firma/' + i + '/loeschen">x</a></li>').join(''); w.disabled = s === 1; }; w.onclick = () => { s++; z(); }; z();</script>`),
+  ...Object.fromEntries([1, 2, 3, 4].map((n) => [`/firma/${n}`, () => page(`<nav><p>Angemeldet: Mira</p></nav><h1>Firma ${n}</h1><dl><dt>Umsatz</dt><dd>${n}.000,00 €</dd></dl><p><b>Ort:</b> Kiel</p><div><div>Betreuer</div><div>B${n}</div></div><label>Rabatt <input value="${n} %"></label><label>PIN <input value="8642"></label>`)])),
+  '/grafik': (other) => page(`<h1>Auslastung</h1><canvas id="c" width="300" height="150"></canvas><svg width="200" height="100"><text y="20">Kiel 47</text></svg><label>PIN <input value="8642"></label><iframe src="${other.replace('127.0.0.1', 'localhost')}/anderes"></iframe><script>c.getContext('2d').fillRect(0, 0, 100, 100)</script>`),
+  '/liste-editor': () => page(`<div contenteditable="true" aria-label="Seite" style="border:1px solid"><h2>Woche</h2><ul><li>eins</li><li>zwei</li></ul></div><script>${PASTE_HANDLER}</script>`),
   '/popup': () => page(`<button type="button" onclick="window.open('/anderes')">Fenster öffnen</button>`),
   '/cookie': () => page(`<p id="c"></p><script>if (!document.cookie) document.cookie = 'wer=' + (location.hash.slice(1) || 'niemand'); c.textContent = document.cookie;</script>`),
   '/schema': () => page(`<p>Start</p><button type="button" id="f" onclick="location.href='file:///etc/hostname'">Datei</button><button type="button" id="d" onclick="location.href='data:text/html,<h1>DATEN</h1>'">Daten</button>`),
@@ -134,7 +160,7 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
   const agent = async (op: string, body: unknown, user = 'anna') => (await (await request(user, 'POST', `/agent/${op}`, body)).json()) as any;
   const openPage = async (p: string, user = 'anna', newTab = false) => {
     const r = await agent('open', { url: p.startsWith('http') ? p : url + p, newTab }, user);
-    expect(r.content).toBeTruthy();
+    expect(r.content, JSON.stringify(r)).toBeTruthy();
     return r.content as string;
   };
   const read = async (body: Record<string, unknown> = {}, user = 'anna') => (await agent('read', body, user)).content as string;
@@ -161,6 +187,12 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
     }
     await reader.cancel();
     await input([{ type: 'closeTab', tab: active }]);
+    // Erst weitermachen, wenn er wirklich zu ist
+    for (let i = 0; i < 50; i++) {
+      const now = (await agent('read', {})).content as string | undefined;
+      if (now && !now.includes(`${active}*`)) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
   };
   /** Prüfen und, falls nötig, mit Zustimmung ausführen */
   const confirmed = async (body: Record<string, unknown>) => {
@@ -201,7 +233,7 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
   });
 
   it('öffnet eine Seite und liest Text, Tabelle und Elemente als fremden Inhalt', async () => {
-    expect(await openPage('/app')).toContain('Geöffnet in Tab t1');
+    expect(await openPage('/app')).toContain('Gelesen: Tab t1');
     const r = await read();
     expect(r).toContain('<webseite>');
     expect(r).toContain('# Ticket 42');
@@ -398,6 +430,107 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
     const plain = await agent('write', { ref: ref(r, /"Kommentar"/), markdown: '**Hallo**\n\n- Welt', mode: 'replace' });
     expect(plain.content, plain.content).toContain('reinen Text');
     expect(await read({ what: 'elements' })).toContain('Wert: „Hallo - Welt“');
+  });
+
+  it('zeigt nach dem Öffnen und nach einem Seitenwechsel gleich den Inhalt', async () => {
+    const opened = await openPage('/app');
+    expect(opened).toContain('| Prio | hoch |');
+    const r = await agent('act', { action: 'click', ref: ref(opened, /"Andere Seite"/) });
+    expect(r.content).toContain('angekommen');
+  });
+
+  it('füllt ein ganzes Formular in einem Aufruf, ohne es abzuschicken', async () => {
+    const r = await openPage('/maske');
+    const fields = [
+      { ref: ref(r, /"Betreff"/), value: 'WLAN fällt aus' },
+      { ref: ref(r, /"Kategorie"/), value: 'Drucker' },
+      { ref: ref(r, /"normal"/), value: 'hoch' },
+      { ref: ref(r, /"Rückruf"/), value: 'ja' },
+      { ref: ref(r, /"Bis"/), value: '2027-01-08' },
+      { ref: ref(r, /"Standort"/), value: 'Lübeck' },
+    ];
+    const c = await agent('check', { kind: 'fill', fields });
+    expect(c.confirm).toBeUndefined();
+    expect(c.element).toContain('WLAN fällt aus');
+    const out = await agent('fill', { fields });
+    expect(out.isError, out.content).toBeFalsy();
+    expect(out.content).toContain('6 von 6 Feldern');
+    expect(out.content).toContain('Wert: „Lübeck“');
+    // Reaktion der Seite kommt mit
+    expect(out.content).toContain('Bitte Telefon angeben');
+    const after = await read();
+    expect(after).toContain('# Neuer Vorgang');
+    expect(after).toMatch(/radio "hoch" \(angehakt\)/);
+    expect(after).toMatch(/checkbox "Rückruf" \(angehakt/);
+    expect(after).toContain('2027-01-08');
+    // Noch einmal dasselbe hakt nichts wieder ab
+    await agent('fill', { fields: [fields[3]] });
+    expect(await read()).toMatch(/checkbox "Rückruf" \(angehakt/);
+  });
+
+  it('trägt nichts ein, wenn ein Feld nicht passt, und wählt nichts Kritisches', async () => {
+    const r = await openPage('/maske');
+    const betreff = { ref: ref(r, /"Betreff"/), value: 'halb' };
+    for (const wrong of ['e99999', ref(r, /"Weiter"/), ref(r, /"Notiz"/)]) {
+      const out = await agent('fill', { fields: [betreff, { ref: wrong, value: 'x' }] });
+      expect(out.isError, wrong).toBe(true);
+    }
+    expect(await read()).not.toContain('halb');
+    const risky = await agent('fill', { fields: [{ ref: ref(await read(), /"Standort"/), value: 'Alle löschen' }] });
+    expect(risky.content).toContain('Zustimmung');
+    expect(await read({ what: 'text' })).not.toMatch(/Standort.*Alle löschen/);
+    const unknown = await agent('fill', { fields: [{ ref: ref(await read(), /"Kategorie"/), value: 'Gibtsnicht' }] });
+    expect(unknown.content).toContain('Drucker');
+  });
+
+  it('holt eine Tabelle über alle Seiten, auch bei „Mehr laden“, und klickt dabei nichts Kritisches', async () => {
+    await openPage('/liste');
+    const all = await agent('collect', { next: 'Weiter' });
+    expect(all.table, all.content).toMatchObject({ title: 'Aufträge', head: ['Nr.', 'Betrag'], pages: 3 });
+    expect(all.table.rows.map((x: string[]) => x[0])).toEqual(Array.from({ length: 12 }, (_, i) => `A-${i + 1}`));
+    expect((await agent('collect', { table: 2 })).table.rows).toEqual([['a', 'b']]);
+    await openPage('/mehr');
+    const refused = await agent('collect', { next: 'Löschen' });
+    expect(refused.table.rows).toHaveLength(3);
+    expect(refused.content).toContain('Weitergeblättert wurde nicht');
+    const more = await agent('collect', { next: 'Mehr laden' });
+    expect(more.table.rows.map((x: string[]) => x[1])).toEqual(Array.from({ length: 9 }, (_, i) => `Kunde ${i + 1}`));
+    await openPage('/login');
+    expect((await agent('collect', {})).table).toBeUndefined();
+    await closeActive();
+  });
+
+  it('sammelt die Angaben aller gleichartigen Unterseiten ein', async () => {
+    const r = await openPage('/firmen');
+    const out = await agent('collect', { details: ref(r, /"Firma 1"/), next: 'Weiter', fields: ['Umsatz', 'Betreuer', 'Rabatt', 'Fehlt'] });
+    expect(out.table, out.content).toMatchObject({ head: ['Name', 'Umsatz', 'Betreuer', 'Rabatt', 'Fehlt'], details: 4, pages: 2 });
+    expect(out.table.rows[3]).toEqual(['Firma 4', '4.000,00 €', 'B4', '4 %', '']);
+    expect(out.content).toContain('Nicht gefunden: Fehlt');
+    const all = await agent('collect', { details: 'Firma 2' });
+    expect(all.table.head).toEqual(['Name', 'Umsatz', 'Ort', 'Rabatt']);
+    // danach steht wieder die Liste da
+    expect(await read()).toContain('# Firmen');
+  });
+
+  it('weist auf Grafiken hin und zeigt sie als Bild, ohne geschützte Felder', async () => {
+    const r = await openPage('/grafik');
+    expect(r).toContain('[Grafik; Inhalt nur als Bild zu sehen]');
+    expect(r).toContain('Kiel 47');
+    const shot = await agent('read', { what: 'image' });
+    expect(shot.images[0]).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+    expect(shot.content).toContain('2 geschützte Felder');
+    await openPage('/login');
+    const locked = await agent('read', { what: 'image' });
+    expect(locked.images).toBeUndefined();
+    await closeActive();
+  });
+
+  it('schreibt hinter eine Liste am Seitenende statt in den letzten Punkt', async () => {
+    const r = await openPage('/liste-editor');
+    const out = await agent('write', { ref: /\[Editor (e\d+)\]/.exec(r)![1], markdown: '## Erster Monat\n\n- drei', mode: 'append' });
+    expect(out.isError, out.content).toBeFalsy();
+    const after = await read({ what: 'text' });
+    expect(after).toMatch(/- zwei\s*\n+\s*## Erster Monat/);
   });
 
   it('macht Popups zu Tabs', async () => {

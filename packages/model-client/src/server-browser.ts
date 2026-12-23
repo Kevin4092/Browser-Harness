@@ -59,7 +59,7 @@ export interface BrowserInputResult {
 
 export interface BrowserReadRequest {
   tab?: string;
-  what?: 'text' | 'elements' | 'both';
+  what?: 'text' | 'elements' | 'both' | 'image';
   search?: string;
   offset?: number;
 }
@@ -85,8 +85,26 @@ export interface BrowserOpenRequest {
   newTab?: boolean;
 }
 
+/** Mehrere Felder eines Formulars auf einmal; value ist Text, Eintrag, Datum oder ja/nein */
+export interface BrowserFillRequest {
+  fields: { ref: string; value: string }[];
+  tab?: string;
+}
+
+/** Tabelle der Seite vollständig holen; next ist Kennung oder Beschriftung des Knopfs zum Weiterblättern */
+export interface BrowserCollectRequest {
+  next?: string;
+  /** Nummer der Tabelle ab 1, sonst die größte */
+  table?: number;
+  /** Ein Verweis auf eine Unterseite als Muster: Alle gleichartigen werden besucht und ihre Angaben zu Spalten */
+  details?: string;
+  /** Welche Angaben der Unterseiten; ohne: alle gefundenen */
+  fields?: string[];
+  tab?: string;
+}
+
 /** Was vor der Ausführung geprüft wird: Seite und Element in Klartext, ggf. eine Pflicht-Rückfrage */
-export type BrowserCheckRequest = ({ kind: 'act' } & BrowserActRequest) | ({ kind: 'write' } & BrowserWriteRequest) | ({ kind: 'open' } & BrowserOpenRequest);
+export type BrowserCheckRequest = ({ kind: 'act' } & BrowserActRequest) | ({ kind: 'write' } & BrowserWriteRequest) | ({ kind: 'open' } & BrowserOpenRequest) | ({ kind: 'fill' } & BrowserFillRequest);
 
 export interface BrowserCheck {
   page: string;
@@ -97,8 +115,22 @@ export interface BrowserCheck {
   error?: string;
 }
 
+export interface BrowserTable {
+  title: string;
+  /** Sprache der Seite, entscheidet über 1.234 und 1,234 */
+  lang: string;
+  head: string[];
+  rows: string[][];
+  pages: number;
+  /** Besuchte Unterseiten */
+  details?: number;
+}
+
 export interface BrowserReply {
   content: string;
+  /** Bilder der Seite als Data-URL */
+  images?: string[];
+  table?: BrowserTable;
   isError?: boolean;
 }
 
