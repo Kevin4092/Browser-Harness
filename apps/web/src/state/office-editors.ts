@@ -503,7 +503,7 @@ export class OfficeEditors {
   private async mark(doc: Doc): Promise<unknown> {
     for (let i = 0; ; i++) {
       const m = await this.ask(doc, MARK, false);
-      if (m !== undefined || i === 50) return m;
+      if (m !== undefined || i === 50 || ![...this.docs.values()].includes(doc)) return m;
       await wait(60);
     }
   }
