@@ -413,3 +413,33 @@ describe('OfficeScript', () => {
     expect(enabled({ services: {}, profile, isSubagent: false })).toBe(false);
   });
 });
+
+describe('Platz auf Folien', () => {
+  const CM = 360000;
+  const par = (text: string, pt: number) => { const q = { size: pt, GetElementsCount: () => 1, GetElement: () => ({ GetTextPr: () => ({ GetFontSize: () => q.size * 2 }) }), GetText: () => text, SetFontSize: (z: number) => { q.size = z / 2; } }; return q; };
+  const body = (lines: string[], pt: number, h: number) => {
+    const ps = lines.map((l) => par(l, pt));
+    const d = { ps, h, GetPosX: () => 4 * CM, GetPosY: () => 4 * CM, GetWidth: () => 28 * CM, GetHeight: () => d.h * CM, GetPlaceholder: () => ({}), GetDocContent: () => ({ GetText: () => lines.join('\r\n'), GetAllParagraphs: () => ps }), SetSize: (_w: number, n: number) => { d.h = n / CM; } };
+    return d;
+  };
+  const room = (d: ReturnType<typeof body>, f: object) => {
+    const Api = { d } as Record<string, unknown>;
+    const r = evaluate(wrapScript(`bh._room({ GetAllDrawings: function () { return [Api.d]; } }, ${JSON.stringify(f)}); return 1;`, 'pptx', { helpers: true }), Api);
+    expect(JSON.parse(r)).toEqual({ ok: 1 });
+    return d;
+  };
+  const LONG = Array.from({ length: 4 }, () => 'Ein Stichpunkt mit einigem Text, der über zwei Zeilen läuft und Platz braucht');
+
+  it('macht das Textfeld kürzer und die Schrift nur dann kleiner, wenn es nötig ist', () => {
+    const full = room(body(LONG, 32, 12.5), { x: 20, y: 15, w: 12, h: 2 });
+    expect(full.h).toBeCloseTo(10.7, 1);
+    expect(full.ps[0]!.size).toBeLessThan(32);
+    expect(full.ps[0]!.size).toBeGreaterThanOrEqual(14);
+    const short = room(body(['Kurz', 'Auch kurz'], 24, 12.5), { x: 20, y: 15, w: 12, h: 2 });
+    expect([Math.round(short.h * 10) / 10, short.ps[0]!.size]).toEqual([10.7, 24]);
+  });
+
+  it('lässt Kästen neben, unter oder mitten im Text in Ruhe', () => {
+    for (const f of [{ x: 33, y: 15, w: 1, h: 1 }, { x: 20, y: 17, w: 12, h: 1 }, { x: 20, y: 6, w: 12, h: 2 }]) expect(room(body(LONG, 32, 12.5), f)).toMatchObject({ h: 12.5, ps: [{ size: 32 }, {}, {}, {}] });
+  });
+});

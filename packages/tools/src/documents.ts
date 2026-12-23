@@ -109,7 +109,7 @@ export const CreateDocumentTool: Tool<CreateInput> = {
   Erfinde nichts: keine Gründe, Zusagen, Ursachen, Kunden, Nummern oder Kontaktdaten, die weder der Nutzer noch die Dateien nennen. Was fehlt, schreibst du als [Platzhalter] und sagst es dem Nutzer.
 - xlsx: aus sheets (Blätter mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen, Anteile als 0.21, Datum als "2026-01-31"; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19"). Mehrere Tabellen auf einem Blatt: Leerzeile, Titelzeile, Überschriften, Daten. charts zeichnet Diagramme aus den Spalten. Vorhandene Daten (.csv, .xlsx) tippst du nie ab: source nennt die Datei, die App übernimmt alle Zeilen. Auswertungen daraus rechnest du als Formel auf dieses Blatt, z. B. "=SUMIFS(Rohdaten!D2:D35,Rohdaten!B2:B35,A3)"; dafür brauchst du kein Python. Änderbare Sätze (Zuschläge, Steuer) stehen einmal in eigenen Zellen. Handelskalkulation: Einkaufspreis + Handlungskosten = Selbstkosten, + Gewinn = Barverkaufspreis; Skonto und Rabatt für Kunden im Hundert, also geteilt durch (1 − Satz), danach Umsatzsteuer; den Betrag als Differenz beider Preise rechnen, damit die Zeile aufgeht.
 - pptx: aus slides. Plane die ganze Präsentation und übergib alle Folien in einem Aufruf.
-Gestaltung: Gibt es eine zentrale Vorlage der Firma, wird sie von selbst verwendet. template nimmt eine andere (Pfad im Ordner oder Name einer zentralen); "keine" nur, wenn der Nutzer ausdrücklich eine andere Gestaltung will, dann gilt design.
+Gestaltung: Gibt es eine zentrale Vorlage der Firma, wird sie von selbst verwendet. template nimmt eine andere (Pfad im Ordner oder Name einer zentralen); "keine" nur, wenn der Nutzer ausdrücklich eine andere Gestaltung will, dann gilt design. Vorhandene Dateien musst du dir für die Gestaltung nicht ansehen.
 Eine bestehende Datei wird ersetzt (vorher gesichert). Zum Ändern: SlidesEdit für Folien, OfficeEdit für Text und Zellen.
 ${SLIDE_HELP}`,
   parameters: {
@@ -290,7 +290,7 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
   label: 'Office-Datei ändern',
   kind: 'write',
   description: `Ändert eine bestehende Word- (.docx), Excel- (.xlsx) oder PowerPoint-Datei (.pptx) gezielt. Layout, Formatierung, Kopf-/Fußzeilen, Bilder und Formeln bleiben erhalten. Lies die Datei vorher mit Read.
-- Word: replacements = [{find, replace, all?}]. find ist Text aus einem einzigen Absatz, genau wie Read ihn zeigt (ohne Markdown-Zeichen wie ** oder #). Er muss eindeutig sein – sonst mehr umgebenden Text angeben oder all: true. Der neue Text übernimmt die Formatierung der Fundstelle. Neue Absätze und Überschriften gehen gleich mit: Zeilenumbruch in replace = eigener Absatz, „## “ davor = Überschrift, „- “ = Aufzählung, z. B. replace: "## Kurzfassung\\nDer Absatz selbst."
+- Word: replacements = [{find, replace, all?}]. find ist Text genau wie Read ihn zeigt, ein Stück aus einem Absatz oder mehrere ganze Absätze hintereinander. Er muss eindeutig sein – sonst mehr umgebenden Text angeben oder all: true. Der neue Text übernimmt die Formatierung der Fundstelle. Neue Absätze und Überschriften gehen gleich mit: Zeilenumbruch in replace = eigener Absatz, „## “ davor = Überschrift, „- “ = Aufzählung, z. B. replace: "## Kurzfassung\\nDer Absatz selbst." (find ist dann nur der Absatz; Überschriften, die schon da sind, bleiben stehen)
 - Word-Tabellen: Willst du Zeilen oder Spalten hinzufügen oder streichen oder mehrere Zellen ändern, gib in table die GANZE Tabelle als Markdown an, so wie sie danach aussehen soll. Die App gleicht ab, was neu ist, wegfällt oder sich ändert; Gestaltung und Breiten bleiben. Denk dabei an Nummern, Summen und Steuer.
 - Word-Kommentare: comments = [{find, text}] hängt eine Anmerkung an die Textstelle find, der Text selbst bleibt unverändert. Nutze das, wenn der Nutzer Hinweise, Rückfragen oder eine Durchsicht möchte. Lässt sich mit replacements kombinieren; find bezieht sich dann auf den neuen Text.
 - track_changes: true markiert die Änderungen als Änderungsverfolgung, die man in Word annehmen oder ablehnen kann. Nutze das bei Verträgen und fremden Dokumenten oder wenn der Nutzer Änderungen nachvollziehen will.
@@ -396,8 +396,13 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
     };
     const what = kind === 'xlsx' ? `${r.changes.length} Zelle${r.changes.length === 1 ? '' : 'n'}` : r.changes.length === 1 ? '1 Stelle' : `${r.changes.length} Stellen`;
     const lines = r.changes.slice(0, 20).map((c) => `- ${c.where}: ${kind === 'xlsx' ? `${c.before || '(leer)'} → ${c.after || '(leer)'}` : paragraphs(c.after)}`);
+    // Auf Folien ist der Platz knapp: die geänderten gleich mitzeigen, das erspart dem Modell einen Umweg
+    const shown = kind === 'pptx' ? [...new Set(r.changes.map((c) => Number(/^Folie (\d+)/.exec(c.where)?.[1])).filter(Boolean))].slice(0, 4) : [];
+    const look = shown.length ? await lookAt(ctx, p, live?.bytes && !readScriptResult(live.result).error ? live.bytes : r.bytes, { pages: shown }) : undefined;
+    const warnings = look?.images ? [...r.warnings.filter((w) => !w.startsWith('Deutlich längerer Text')), `${look.text}\nPasst der Text überall, bist du fertig.`] : r.warnings;
     return {
-      content: [`${p} geändert (${what}).`, ...lines, ...(r.changes.length > 20 ? [`… und ${r.changes.length - 20} weitere`] : []), ...r.warnings].join('\n'),
+      ...(look?.images ? { images: look.images } : {}),
+      content: [`${p} geändert (${what}).`, ...lines, ...(r.changes.length > 20 ? [`… und ${r.changes.length - 20} weitere`] : []), ...warnings].join('\n'),
       display: { type: 'diff', path: p, ...changeText(r, kind) },
     };
   },

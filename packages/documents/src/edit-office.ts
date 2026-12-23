@@ -287,6 +287,48 @@ class WordEditor {
   }
 }
 
+const linesOf = (s: string) => s.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+const plain = (s: string) => stripMarkdown(s).replace(/\s+/g, ' ').trim();
+
+/** Aufeinanderfolgende Absätze (Leerabsätze zählen nicht), die zusammen genau so lauten wie find */
+function spansOf(all: El[], find: string): El[][] {
+  const want = linesOf(find).map(plain);
+  const full = all.filter((p) => paragraphText(p).trim());
+  const text = full.map((p) => plain(paragraphText(p)));
+  const out: El[][] = [];
+  for (let i = 0; i + want.length <= full.length; i++) if (want.every((w, k) => w === text[i + k])) { out.push(full.slice(i, i + want.length)); i += want.length - 1; }
+  return out;
+}
+
+/** Ordnet die neuen Zeilen den alten Absätzen zu: Gleiches bleibt liegen, was zu viel ist, wird leer */
+function pairLines(ps: El[], find: string, replace: string, tracked: boolean): [El, string][] {
+  const old = linesOf(find);
+  const now = linesOf(replace);
+  let head = 0;
+  while (head < Math.min(old.length, now.length) - 1 && plain(old[head]!) === plain(now[head]!)) head++;
+  let tail = 0;
+  while (tail < Math.min(old.length, now.length) - head - 1 && plain(old[old.length - 1 - tail]!) === plain(now[now.length - 1 - tail]!)) tail++;
+  const mid = now.slice(head, now.length - tail);
+  const slots = old.length - head - tail;
+  return ps.slice(head, old.length - tail).map((p, i) => {
+    const own = i === slots - 1 ? mid.slice(i) : mid.slice(i, i + 1);
+    // Das Zeichen einer Überschrift oder Aufzählung steckt schon im Format des Absatzes
+    const same = (a: string, b = '') => /^(#{1,6}|[-*•])\s/.exec(a)?.[1] === /^(#{1,6}|[-*•])\s/.exec(b)?.[1];
+    const clean = own.map((l, k) => (tracked || (k === 0 && same(old[head + i]!, l)) ? stripMarkdown(l) : l.replace(/\*\*|__/g, '')));
+    return [p, clean.join(tracked ? ' ' : '\n')];
+  });
+}
+
+/** Eine Überschrift, von der kein Wort geblieben ist */
+function headingReplaced(p: El, styles: ParagraphStyles, before: string, after: string): boolean {
+  const pPr = firstChild(p, W, 'pPr');
+  const own = pPr && firstChild(pPr, W, 'pStyle')?.getAttributeNS(W, 'val');
+  if (!own || !styles.headings.includes(own)) return false;
+  const words = (s: string) => s.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? [];
+  const left = new Set(words(after));
+  return words(before).length > 0 && !words(before).some((w) => left.has(w));
+}
+
 export const WORD_PARTS = /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/;
 
 function partLabel(name: string): string {
@@ -322,6 +364,7 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
 
   // Originaltexte der Absätze für die Vorschau
   const original = new Map<El, string>();
+  const emptied = new Set<El>();
   const warnings: string[] = [];
 
   for (const rep of reps) {
@@ -329,6 +372,20 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
     let find = rep.find;
     const count = (f: string) => parts.reduce((n, p) => n + p.ed.paragraphs().reduce((m, para) => m + findAll(paragraphText(para), f).length, 0), 0);
     let n = count(find);
+    if (!n && /\n/.test(find.trim())) {
+      // Mehrere Absätze am Stück: Absatz für Absatz abgleichen
+      const spans = parts.flatMap((part) => spansOf(part.ed.paragraphs(), find).map((ps) => ({ part, ps })));
+      if (spans.length > 1 && !rep.all) throw new Error(`„${short(rep.find)}“ kommt ${spans.length}-mal vor. Gib mehr umgebenden Text an oder setze all: true.`);
+      for (const { part, ps } of spans) for (const [p, now] of pairLines(ps, find, rep.replace, !!spec.trackChanges)) {
+        const text = paragraphText(p);
+        if (now === text) continue;
+        if (!original.has(p)) original.set(p, text);
+        if (spec.trackChanges) for (const h of wordHunks(text, now).reverse()) part.ed.replaceTracked(p, h.from, h.to, h.text);
+        else part.ed.replaceDirect(p, 0, text.length, now);
+        if (!now) emptied.add(p);
+      }
+      if (spans.length) continue;
+    }
     if (!n) {
       const alt = stripMarkdown(find);
       if (alt && alt !== find && count(alt)) {
@@ -339,12 +396,15 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
     const lines = rep.replace.replace(/\r/g, '').trim().split(/\n+/);
     const replace = lines.length > 1 && spec.trackChanges ? lines.map(stripMarkdown).join(' ') : lines.length > 1 ? lines.map((l) => l.replace(/\*\*|__/g, '')).join('\n') : find === rep.find ? rep.replace : stripMarkdown(rep.replace);
     if (!n) {
-      const multi = find.includes('\n') ? ' find darf nicht über mehrere Absätze gehen – ersetze jeden Absatz einzeln.' : '';
+      const multi = find.includes('\n') ? ' Bei mehreren Absätzen muss find sie vollständig und lückenlos nennen; sonst ersetze jeden einzeln.' : '';
       throw new Error(`„${short(rep.find)}“ steht nicht im Dokument. Kopiere den Text genau so, wie Read ihn zeigt (ohne Markdown-Zeichen).${multi}`);
     }
-    if (n > 1 && !rep.all) throw new Error(`„${short(rep.find)}“ kommt ${n}-mal vor. Gib mehr umgebenden Text an oder setze all: true.`);
+    // Steht der Text mehrmals da, aber nur ein Absatz lautet genau so (etwa eine Überschrift), ist der gemeint
+    const exact = n > 1 && !rep.all ? parts.flatMap((part) => part.ed.paragraphs().filter((p) => paragraphText(p).trim() === find.trim())) : [];
+    if (n > 1 && !rep.all && exact.length !== 1) throw new Error(`„${short(rep.find)}“ kommt ${n}-mal vor. Gib mehr umgebenden Text an oder setze all: true.`);
     for (const part of parts) {
       for (const p of part.ed.paragraphs()) {
+        if (exact.length === 1 && p !== exact[0]) continue;
         let cursor = 0;
         for (;;) {
           const text = paragraphText(p);
@@ -369,7 +429,14 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
       const before = original.get(p);
       if (before === undefined) return;
       touched = true;
-      changes.push({ where: `${partLabel(part.name)} ${i + 1}`, before, after: paragraphText(p) });
+      const after = paragraphText(p);
+      changes.push({ where: `${partLabel(part.name)} ${i + 1}`, before, after });
+      if (!spec.trackChanges && headingReplaced(p, styles, before, after)) warnings.push(`Die Überschrift „${short(before)}“ gibt es jetzt nicht mehr. Wollte der Nutzer nur eine zusätzliche, setz die alte wieder ein (replace mit Zeilenumbruch).`);
+      if (emptied.has(p) && !spec.trackChanges) {
+        const cell = p.parentNode as El;
+        if (!byTag(p, W, 'sectPr').length && !byTag(p, W, 'drawing').length && !(cell.localName === 'tc' && childEls(cell).filter((c) => c.localName === 'p').length < 2)) cell.removeChild(p);
+        return;
+      }
       if (!spec.trackChanges && (/\n/.test(paragraphText(p)) || (/^#{1,6}\s/.test(paragraphText(p)) && !before.startsWith('#')))) part.ed.splitLines(p, styles, before);
     });
     if (touched) zip.file(part.name, serialize(part.doc));

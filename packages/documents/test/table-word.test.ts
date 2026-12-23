@@ -122,6 +122,25 @@ describe('Absätze beim Ersetzen', () => {
     expect((await docs.extract(n.bytes, 'a.docx')).text).not.toContain('## 1. Miete');
   });
 
+  it('ersetzt mehrere ganze Absätze am Stück', async () => {
+    const text = async (b: Uint8Array) => (await docs.extract(b, 'a.docx')).text;
+    const f = await file('Müller GmbH und Team\n\n## Müller GmbH\n\nEin langer Absatz.\n\nNoch einer.\n\n## Team\n\nEnde.');
+    const r = await edit(f, [{ find: '## Müller GmbH\n\nEin langer Absatz.', replace: '## Kurzfassung\n\nKurz.\n\n## Müller GmbH\n\nMehr.' }]);
+    expect(await text(r.bytes)).toContain('## Kurzfassung\n\nKurz.\n\n## Müller GmbH\n\nMehr.\n\nNoch einer.\n\n## Team');
+    const less = await edit(f, [{ find: 'Ein langer Absatz.\nNoch einer.', replace: 'Kurz.' }]);
+    expect(await text(less.bytes)).toContain('## Müller GmbH\n\nKurz.\n\n## Team');
+    await expect(edit(f, [{ find: 'Ein langer Absatz.\nEnde.', replace: 'x' }])).rejects.toThrow('lückenlos');
+  });
+
+  it('nimmt bei mehreren Fundstellen den Absatz, der genau so lautet, und meldet verlorene Überschriften', async () => {
+    const f = await file('Müller GmbH und Team\n\n## Müller GmbH\n\nText.');
+    const r = await edit(f, [{ find: 'Müller GmbH', replace: 'Kurzfassung' }]);
+    expect((await docs.extract(r.bytes, 'a.docx')).text).toContain('Müller GmbH und Team\n\n## Kurzfassung');
+    expect(r.warnings.join()).toContain('„Müller GmbH“ gibt es jetzt nicht mehr');
+    expect((await edit(f, [{ find: '## Müller GmbH', replace: '## Müller GmbH (Kunde)' }])).warnings).toEqual([]);
+    await expect(edit(f, [{ find: 'Müller', replace: 'x' }])).rejects.toThrow('2-mal');
+  });
+
   it('Änderungsverfolgung markiert nur die geänderten Wörter', async () => {
     const [a, b] = ['Kündbar mit einer Frist von 1 Monat zum Monatsende.', 'Kündbar mit einer Frist von 3 Monaten zum Quartalsende.'];
     const r = await edit(await file(`**Hinweis:** ${a}`), [{ find: a, replace: b }], true);
