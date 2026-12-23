@@ -35,11 +35,19 @@ export const TodoTool: Tool<{ todos: TodoItem[] }> = {
     return null;
   },
   async run(i, ctx) {
-    ctx.todos.set(i.todos.map((t) => ({ content: String(t.content), status: t.status, activeForm: t.activeForm })));
-    const open = i.todos.filter((t) => t.status !== 'completed').length;
-    const inProgress = i.todos.filter((t) => t.status === 'in_progress').length;
+    let todos: TodoItem[] = i.todos.map((t) => ({ content: String(t.content), status: t.status, activeForm: t.activeForm }));
+    // Nur ein Punkt, obwohl noch andere offen sind: gemeint ist dieser eine, die übrigen bleiben stehen
+    const before = ctx.todos.get();
+    const [one] = todos;
+    if (one && todos.length === 1 && before.length > 1 && before.some((t) => t.status !== 'completed')) {
+      const at = before.findIndex((t) => t.content === one.content || (!!one.activeForm && t.activeForm === one.activeForm));
+      todos = at < 0 ? [...before, one] : before.map((t, n) => (n === at ? { ...t, status: one.status } : t));
+    }
+    ctx.todos.set(todos);
+    const open = todos.filter((t) => t.status !== 'completed').length;
+    const inProgress = todos.filter((t) => t.status === 'in_progress').length;
     return {
-      content: `Aufgabenliste aktualisiert (${i.todos.length - open}/${i.todos.length} erledigt).${inProgress > 1 ? ' Hinweis: Es sollte immer nur ein Punkt "in_progress" sein.' : ''}`,
+      content: `Aufgabenliste aktualisiert (${todos.length - open}/${todos.length} erledigt).${inProgress > 1 ? ' Hinweis: Es sollte immer nur ein Punkt "in_progress" sein.' : ''}`,
     };
   },
 };

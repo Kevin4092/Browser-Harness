@@ -258,6 +258,14 @@ function unpack(schema: JsonSchema, v: unknown): unknown {
 /** Prüft Pflichtfelder und Grundtypen nach dem JSON-Schema (bewusst einfach) */
 export function validateAgainstSchema(schema: JsonSchema, input: Record<string, unknown>): string | null {
   unpack(schema, input);
+  // Statt der Liste kam nur ein einzelner Eintrag: {content, status} statt {todos: [{content, status}]}
+  const list = schema.required?.length === 1 ? schema.required[0]! : '';
+  const item = schema.properties?.[list]?.items;
+  if (item?.properties && item.required?.length && input[list] === undefined && item.required.every((k) => input[k] !== undefined) && Object.keys(input).every((k) => k in item.properties! && !(k in schema.properties!))) {
+    const one = { ...input };
+    for (const k of Object.keys(input)) delete input[k];
+    input[list] = [one];
+  }
   for (const key of schema.required ?? []) {
     if (input[key] === undefined || input[key] === null) return `Pflichtparameter "${key}" fehlt.`;
   }

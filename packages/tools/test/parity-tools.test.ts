@@ -24,6 +24,21 @@ const nb = {
   ],
 };
 
+describe('Aufgabenliste', () => {
+  it('versteht einen einzelnen Punkt als Änderung an der Liste', async () => {
+    const todo = (args: Record<string, unknown>) => ({ tools: [{ name: 'Todo', arguments: args }] });
+    const { results } = await run(new MemoryFs('P', {}), [
+      todo({ todos: [{ content: 'Suchen', status: 'in_progress', activeForm: 'Suche' }, { content: 'Schreiben', status: 'pending' }] }),
+      todo({ content: 'Suchen auf der Seite', status: 'completed', activeForm: 'Suche' }),
+      todo({ content: 'Prüfen', status: 'pending' }),
+      todo({ content: 'Prüfen' }),
+      { text: 'fertig' },
+    ]);
+    expect(results.slice(0, 3).map((r) => /\d+\/\d+/.exec(r)?.[0])).toEqual(['0/2', '1/2', '1/3']);
+    expect(results[3]).toContain('todos');
+  });
+});
+
 describe('Notebooks', () => {
   it('liest Zellen mit Ausgaben und bearbeitet sie', async () => {
     const fs = new MemoryFs('P', { 'analyse.ipynb': JSON.stringify(nb) });

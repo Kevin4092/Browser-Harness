@@ -45,6 +45,9 @@ describe('Wenn die Suche nicht weiterhilft, geht es im Browser weiter', () => {
     expect(ok).toContain('28 Euro');
     expect(ok).toContain('# sätze.pdf');
     expect(ok).not.toContain('BrowserOpen');
+    const missing = (await run({ webFetch: async () => text }, [fetchIt('Kilometergeld?'), 'NICHT AUF DER SEITE. Nur Tagessätze.', 'fertig'], true, docs)).results[0]!;
+    expect(missing).toContain('andere Quelle');
+    expect(missing).not.toContain('BrowserOpen');
     const empty = await pdf('');
     const scan = (await run({ webFetch: async () => empty }, [fetchIt(), 'fertig'], true, docs)).results[0]!;
     expect(scan).toContain('Scan');

@@ -129,7 +129,7 @@ export const WebFetchTool: Tool<{ url: string; prompt?: string; max_chars?: numb
     const thin = r.markdown.trim().length < THIN && r.contentType.includes('html') ? orBrowser(ctx, r.url) : '';
     if (i.prompt && ctx.askModel) {
       const answer = await ctx.askModel(`Beantworte anhand dieser Webseite (${r.url}): ${i.prompt}\nZitiere wichtige Stellen wörtlich. Steht die Antwort nicht auf der Seite, beginne mit "${NOT_THERE}" und sag kurz, was stattdessen dort steht.`, r.markdown);
-      return { content: `Quelle: ${r.url} (${r.title})\n\n${answer}${answer.includes(NOT_THERE) ? orBrowser(ctx, r.url) : thin}` };
+      return { content: `Quelle: ${r.url} (${r.title})\n\n${answer}${!answer.includes(NOT_THERE) ? thin : r.contentType === 'application/pdf' ? '\n\nIm Browser stünde in diesem PDF dasselbe. Nimm eine andere Quelle; findest du nach zwei weiteren Versuchen keine, sag offen, was fehlt.' : orBrowser(ctx, r.url)}` };
     }
     return { content: `# ${r.title || r.url}\nQuelle: ${r.url}\n\n${r.markdown}${r.truncated ? '\n\n…(gekürzt)' : ''}${thin}` };
   },
