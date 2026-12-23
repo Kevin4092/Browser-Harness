@@ -191,14 +191,10 @@
   }
 }
 
-/* Zeiger und Rahmen des Agenten. Feste Farbe mit weißem Rand: Darunter liegt eine beliebige Website, nicht unser Design */
-:root {
-  --agent: #e8590c;
-}
-
+/* Zeiger und Rahmen des Agenten: Tinte mit Rand in Grundfarbe, damit beides auf hellen und dunklen Websites und Dokumenten zu sehen ist */
 .browser-stage.is-agent {
-  border-color: var(--agent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--agent) 35%, transparent);
+  border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--wash-3);
 }
 
 .agent-pointer {
@@ -214,10 +210,10 @@
   margin: -4px;
   padding: 4px;
   box-sizing: content-box;
-  border-radius: 6px;
-  outline: 2px solid var(--agent);
-  background: color-mix(in srgb, var(--agent) 14%, transparent);
-  box-shadow: 0 0 0 3px rgb(255 255 255 / 70%);
+  border-radius: var(--r-s);
+  outline: 2px solid var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  box-shadow: 0 0 0 4px var(--bg);
   animation: agent-box 1.8s ease-out forwards;
 }
 
@@ -225,28 +221,29 @@
   position: absolute;
   left: -2px;
   top: -2px;
-  transition: transform 0.32s cubic-bezier(0.3, 0.7, 0.2, 1);
+  transition: transform 0.32s var(--ease);
 }
 
 .agent-cursor svg {
   display: block;
-  fill: var(--agent);
-  stroke: #fff;
+  fill: var(--ink);
+  stroke: var(--bg);
   stroke-width: 1.6;
   stroke-linejoin: round;
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / 45%));
 }
 
 .agent-label {
-  /* dunkler, damit die kleine Schrift lesbar bleibt */
   position: absolute;
   left: 18px;
   top: 18px;
-  padding: 1px 7px;
-  border-radius: 9px;
-  background: #c2410c;
-  color: #fff;
-  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: var(--r-s);
+  background: var(--ink);
+  color: var(--bg);
+  box-shadow: 0 0 0 1px var(--bg);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-medium);
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -258,7 +255,8 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  border: 2px solid var(--agent);
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 1px var(--bg);
   opacity: 0;
   /* erst, wenn der Zeiger angekommen ist */
   animation: agent-click 0.45s ease-out 0.34s;
