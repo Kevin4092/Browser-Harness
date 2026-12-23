@@ -2,7 +2,7 @@
  * Werkzeuge für den Browser auf dem Server: wenige und einfache. Gelesen und geprüft wird im Gateway; was
  * absendet, speichert oder löscht, erzwingt dort die Zustimmung des Nutzers (mustConfirm holt sie ein).
  */
-import { type BrowserService, errorResult, type SheetCell, type Tool, type ToolContext } from '@bh/agent-core';
+import { type BrowserService, errorResult, type SheetCell, type Tool, type ToolContext, urlsIn } from '@bh/agent-core';
 import { basename, extname, normalizePath } from '@bh/fs';
 import type { BrowserAction, BrowserCheck, BrowserCheckRequest, BrowserReply } from '@bh/model-client';
 import { groupSums, typedColumn } from './browser-table.js';
@@ -20,6 +20,12 @@ async function prepare(input: object, request: BrowserCheckRequest, ctx: ToolCon
     checks.set(input, c);
   }
   return c;
+}
+
+/** Oben im Ergebnis steht die Adresse der gezeigten Seite */
+function opened(r: BrowserReply, ctx: ToolContext, url?: string): BrowserReply {
+  if (!r.isError) ctx.urls?.read([...(url ? [url] : []), ...urlsIn(r.content.split('\n').slice(0, 4).join('\n'))]);
+  return r;
 }
 
 const result = (r: BrowserReply) => (r.isError ? errorResult(r.content) : { content: r.content, ...(r.images?.length ? { images: r.images } : {}) });
@@ -50,7 +56,7 @@ export const BrowserOpenTool: Tool<{ url: string; new_tab?: boolean }> = {
     return { type: 'text', text: `Adresse: ${i.url}` };
   },
   async run(i, ctx) {
-    return result(await ctx.services.browser!.open({ url: i.url, newTab: i.new_tab, ticket: checks.get(i)?.confirm?.ticket }, ctx.signal));
+    return result(opened(await ctx.services.browser!.open({ url: i.url, newTab: i.new_tab, ticket: checks.get(i)?.confirm?.ticket }, ctx.signal), ctx, i.url));
   },
 };
 
@@ -72,7 +78,7 @@ export const BrowserReadTool: Tool<{ what?: 'text' | 'elements' | 'both' | 'imag
   title: (i) => [i.tab, i.search && `„${i.search}“`, i.offset ? `ab ${i.offset}` : ''].filter(Boolean).join(' ') || 'aktuelle Seite',
   async run(i, ctx) {
     if (i.what === 'image' && !ctx.profile.vision) return errorResult('Dieses Modell kann keine Bilder sehen. Lies den Text der Seite und sag dem Nutzer, was darin fehlt.');
-    return result(await ctx.services.browser!.read(i, ctx.signal));
+    return result(opened(await ctx.services.browser!.read(i, ctx.signal), ctx));
   },
 };
 
@@ -117,7 +123,7 @@ Formatierte oder längere Texte in Editoren schreibt BrowserWrite. Absenden, Spe
     return { type: 'text', text: `Seite: ${c.page}\nElement: ${c.element}${i.action === 'type' && i.text !== undefined ? `\nText:\n${i.text}` : ''}` };
   },
   async run(i, ctx) {
-    return result(await ctx.services.browser!.act({ ...i, ticket: checks.get(i)?.confirm?.ticket }, ctx.signal));
+    return result(opened(await ctx.services.browser!.act({ ...i, ticket: checks.get(i)?.confirm?.ticket }, ctx.signal), ctx));
   },
 };
 

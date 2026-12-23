@@ -318,6 +318,82 @@ describe('readScriptResult', () => {
       expect(run('bh.format(Api.c, {pt: 12});').error).toContain('SetLegendPos');
     });
 
+    it('zeichnet Diagramme nach dem Färben neu und nennt bei falscher Reihe die vorhandenen', () => {
+      let drawn = 0;
+      class Chart { Chart = { handleUpdateInternalChart: () => void drawn++ }; GetChartType() { return 'doughnut'; } GetAllSeries() { return [1]; } SetSeriesFill(_f: unknown, n: number) { return n === 0; } SetDataPointFill() { return true; } }
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }));
+      expect(run('Api.c.SetDataPointFill("#1F4E79", 0, 0); Api.c.SetSeriesFill("#1F4E79", 0);')).toEqual({ ok: null });
+      expect(drawn).toBe(2);
+      expect(run('Api.c.SetSeriesFill("#1F4E79", 1);').error).toContain('(doughnut) hat 1 Reihe');
+    });
+
+    it('färbt genau den genannten Punkt und stellt auch das Format der Beschriftungen um', () => {
+      type Point = { idx: number; spPr: { c: unknown } };
+      const point = (idx: number): Point => ({ idx, spPr: { c: 'alt' } });
+      const series = { idx: 0, dPt: [point(3)], getNumPts: () => [1, 2, 3, 4], dLbls: { numFmt: { code: 'T€', linked: true, setFormatCode(v: string) { this.code = v; }, setSourceLinked(v: boolean) { this.linked = v; } } } };
+      // Verhält sich wie der Editor: dPt wird nach Position statt nach idx angesprochen
+      class Chart {
+        Chart = { getAllSeries: () => [series], handleUpdateInternalChart() {} };
+        GetChartType() { return 'pie'; }
+        GetAllSeries() { return [1]; }
+        SetDataPointFill(f: unknown, _s: number, n: number) { if (n >= 4) return false; if (!series.dPt[n]) series.dPt.push(point(n)); (series.dPt[n] ?? series.dPt.at(-1)!).spPr.c = f; return true; }
+        SetSeriaNumFormat() { return true; }
+      }
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }));
+      expect(run('Api.c.SetDataPointFill("#112233", 0, 0);')).toEqual({ ok: null });
+      expect(series.dPt.map((d) => [d.idx, d.spPr.c === 'alt'])).toEqual([[0, false], [3, true]]);
+      expect(run('Api.c.SetDataPointFill("#112233", 3);')).toEqual({ ok: null });
+      expect(series.dPt.map((d) => [d.idx, d.spPr.c === 'alt'])).toEqual([[0, false], [3, false]]);
+      expect(run('Api.c.SetDataPointFill("#112233", 0, 9);').error).toContain('punkt ab 0');
+      expect(run("Api.c.SetSeriaNumFormat('0 \"€\"', 0);")).toEqual({ ok: null });
+      expect(series.dLbls.numFmt).toMatchObject({ code: '0 "€"', linked: false });
+    });
+
+    it('schaltet Beschriftungen auch dort um, wo sie an den Reihen eingestellt sind', () => {
+      const labels = (code: string) => ({ val: true, pct: false, numFmt: { formatCode: code }, setShowVal(v: boolean) { this.val = v; }, setShowPercent(v: boolean) { this.pct = v; }, setShowSerName() {}, setShowCatName() {} });
+      const series = [{ idx: 0, dLbls: labels('#,##0') }, { idx: 1, dLbls: labels('0%') }];
+      class Chart { Chart = { getAllSeries: () => series, handleUpdateInternalChart() {} }; SetShowDataLabels() { return true; } }
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart });
+      const run = (code: string) => { expect(JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }))).toEqual({ ok: null }); return series.map((s) => [s.dLbls.val, s.dLbls.pct]); };
+      expect(run('Api.c.SetShowDataLabels(false);')).toEqual([[false, false], [false, false]]);
+      expect(run('Api.c.SetShowDataLabels(true);')).toEqual([[true, false], [false, true]]);
+      expect(run('Api.c.SetShowDataLabels(false, false, true, false);')).toEqual([[true, false], [true, false]]);
+    });
+
+    it('stellt im Kreisdiagramm jede Beschriftung um: Euro zeigt den Wert, Prozent den Anteil', () => {
+      const label = (idx: number) => ({ idx, showVal: false, showPercent: true, numFmt: { code: '0%', setFormatCode(v: string) { this.code = v; }, setSourceLinked() {} }, setShowVal(v: boolean) { this.showVal = v; }, setShowPercent(v: boolean) { this.showPercent = v; } });
+      const dLbls = { ...label(-1), dLbl: [label(0), label(1)] };
+      class Chart { Chart = { getAllSeries: () => [{ idx: 0, dLbls }], handleUpdateInternalChart() {} }; GetAllSeries() { return [1]; } SetAxieNumFormat() { return true; } SetSeriaNumFormat() { return true; } SetDataPointNumFormat() { return true; } }
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart });
+      const run = (code: string) => { expect(JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }))).toEqual({ ok: null }); return [dLbls, ...dLbls.dLbl].map((l) => `${l.numFmt.code} ${l.showVal ? 'Wert' : ''}${l.showPercent ? 'Anteil' : ''}`); };
+      expect(run("bh.numbers(Api.c, '0.0%');")).toEqual(['0.0% Anteil', '0.0% Anteil', '0.0% Anteil']);
+      expect(run("Api.c.SetDataPointNumFormat('0 €', 0, 1);")).toEqual(['0.0% Anteil', '0.0% Anteil', '0 € Wert']);
+      expect(run("bh.numbers(Api.c, '0 €');")).toEqual(['0 € Wert', '0 € Wert', '0 € Wert']);
+    });
+
+    it('lässt aus T€ nicht einfach € werden, erst nach dem Umrechnen', () => {
+      const numFmt = { formatCode: '#,##0" T€"', setFormatCode(v: string) { this.formatCode = v; }, setSourceLinked() {} };
+      class Chart { Chart = { getAllSeries: () => [{ idx: 0, dLbls: { numFmt } }], handleUpdateInternalChart() {} }; GetAllSeries() { return [1]; } SetAxieNumFormat() { return true; } SetSeriaNumFormat() { return true; } SetSeriaValues() { return true; } }
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }));
+      expect(run("bh.numbers(Api.c, '#,##0 €');").error).toContain('stehen in T€');
+      expect(numFmt.formatCode).toContain('T€');
+      expect(run("bh.numbers(Api.c, '#,##0.0 \"T€\"');")).toEqual({ ok: null });
+      expect(run("Api.c.SetSeriaValues([420000], 0); bh.numbers(Api.c, '#,##0 €');")).toEqual({ ok: null });
+      expect(numFmt.formatCode).toBe('#,##0 €');
+    });
+
+    it('GetSlide zählt wie bh.outline ab 1', () => {
+      class Slide { constructor(public n: number) {} GetAllShapes() { return []; } GetAllDrawings() { return []; } }
+      class Presentation { GetSlidesCount() { return 2; } GetSlideByIndex(i: number) { return i < 2 ? new Slide(i) : null; } }
+      vi.stubGlobal('AscBuilder', {});
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => new Presentation(), CreateTable: () => ({}) }));
+      expect(run('return [Api.GetSlide(1).n, Api.GetPresentation().GetSlide(2).n];')).toEqual({ ok: [0, 1] });
+      for (const n of [0, 3]) expect(run(`Api.GetSlide(${n});`).error).toContain('ab 1 (vorhanden: 1 bis 2)');
+    });
+
     it('Folien: Maße in cm, Rahmenfarbe und false vom Editor', () => {
       const seen: unknown[] = [];
       class Shape {

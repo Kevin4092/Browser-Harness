@@ -300,6 +300,12 @@ class Deck {
     }
   }
 
+  /** Diagramm, Tabelle oder Bild auf einer Folie; Bilder der Vorlage liegen auf dem Layout und zählen nicht */
+  async objectsOn(part: string): Promise<(keyof typeof LOST)[]> {
+    const xml = (await this.zip.file(part)?.async('string')) ?? '';
+    return [/drawingml\/2006\/chart"/.test(xml) ? 'chart' : '', /<a:tbl[ >]/.test(xml) ? 'table' : '', /<p:pic[ >]/.test(xml) ? 'image' : ''].filter(Boolean) as (keyof typeof LOST)[];
+  }
+
   async notesOf(part: string): Promise<string> {
     const n = (await this.rels(part)).find((r) => r.type === 'notesSlide')?.target;
     if (!n || !this.zip.file(n)) return '';
@@ -736,6 +742,13 @@ export async function createDeck(spec: Omit<Extract<CreateDocumentSpec, { format
   return { bytes: await deck.save(), changed: slides.map((_, i) => i + 1), warnings: deck.warnings };
 }
 
+const LOST = { chart: 'Diagramm', table: 'Tabelle', image: 'Bild' };
+
+/** Nennt die Folie irgendwo (auch in Spalten oder Elementen) dieses Feld? */
+function names(v: unknown, key: string): boolean {
+  return !!v && typeof v === 'object' && Object.entries(v).some(([k, x]) => (k === key && !!x) || names(x, key));
+}
+
 export async function changeDeck(bytes: Uint8Array, c: DeckChanges): Promise<DeckResult> {
   const deck = await Deck.open(bytes);
   const old = (await deck.slides()).map((s) => s.part);
@@ -775,6 +788,8 @@ export async function changeDeck(bytes: Uint8Array, c: DeckChanges): Promise<Dec
       continue;
     }
     const notes = step.spec.notes ?? (step.old ? await deck.notesOf(step.old) : undefined);
+    const lost = step.old ? (await deck.objectsOn(step.old)).filter((k) => !names(step.spec, k)) : [];
+    if (lost.length) deck.warnings.push(`Folie ${i + 1}: Was hier vorher stand (${lost.map((k) => LOST[k]).join(', ')}), ist weg, denn replace ersetzt die ganze Folie. Soll es bleiben, sende die Folie noch einmal mit ${lost.join(' und ')}. Nur Texte ändert OfficeEdit.`);
     const layout = step.spec.layout ?? (i === 0 && step.old ? undefined : normalizeSlide(step.spec, false).layout);
     parts.push(await deck.add({ ...step.spec, notes, layout }, i, options, `Folie ${i + 1} („${short(step.spec.title)}“)`));
     changed.push(i + 1);

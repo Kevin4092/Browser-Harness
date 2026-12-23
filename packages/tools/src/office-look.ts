@@ -1,5 +1,5 @@
 /** Office-Dateien ansehen: Seiten als Bild für Modelle, die sehen können, dazu eine Prüfung der Folien für alle. */
-import { errorResult, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
+import { errorResult, type Tool, type ToolContext, type ToolResult, urlsIn } from '@bh/agent-core';
 import { basename, extname, normalizePath } from '@bh/fs';
 import { parsePageList } from './util.js';
 
@@ -7,6 +7,47 @@ const KINDS = new Set(['docx', 'xlsx', 'pptx']);
 
 /** Aufforderung zur Selbstkontrolle; der Inhalt zählt so viel wie das Aussehen */
 export const REVIEW = 'Stimmen alle Zahlen und Summen, und steht nichts darin, was weder der Nutzer noch die Dateien nennen (Namen, Kunden, Gründe, Zusagen)? Sonst entfernen oder als [Platzhalter] bzw. „Beispiel“ kennzeichnen. Ist jede Empfehlung heute noch möglich (Produkt, Programm oder Verlängerung noch erhältlich)? Was du nicht nachgesehen hast, schlägst du jetzt nach oder nennst es offen als ungeprüft. Als Quelle steht nur da, worin du die Angabe wirklich gelesen hast.';
+
+/** Sätze, die behaupten, dass es draußen etwas (nicht) gibt. Genau hier greifen Modelle gern auf veraltetes Wissen zurück */
+const CLAIM = [
+  /\b(gibt es|es gibt|existiert|bietet|biete[nt]|hat|haben|besteht)\b.{0,60}\bkein(e|en|er|em)?\s+(\S+\s+)?[A-ZÄÖÜ]/,
+  /\bnicht (mehr )?(verfügbar|erhältlich|angeboten|unterstützt|verlängerbar|verlängert)\b/i,
+  /\b(noch|weiterhin|aktuell|derzeit) (verfügbar|erhältlich|angeboten|unterstützt)\b/i,
+  /\bste(ht|hen)\b.{0,120}\bzur Verfügung\b/i,
+  /\b(verfügbar|erhältlich|verlängert|verlängerbar|gefördert) bis\b|\bbis\b.{0,40}\b(verfügbar|erhältlich|verlängerbar|verlängert)\b/i,
+];
+
+const ASK = `Nenne aus diesem Dokument höchstens 6 Aussagen darüber, was andere anbieten: dass es ein Produkt, ein Programm, eine Verlängerung, eine Förderung oder Unterstützung gibt oder nicht gibt, nur für Bestimmtes gibt oder bis wann. Auch Nebensätze wie „nur für X“ oder „ohne Y-Programm“. Schreib je Zeile eine Aussage, mit dem vollen Namen, worum es geht, ohne Einleitung. Eigene Zahlen, Pläne und Empfehlungen des Verfassers zählen nicht. Gibt es keine solche Aussage, antworte nur: KEINE`;
+
+/** Solche Aussagen einzeln vorlegen: Der allgemeine Hinweis allein bringt kleine Modelle nicht zum Nachschlagen */
+export async function claimsToCheck(ctx: ToolContext, text: string): Promise<string> {
+  if (!ctx.services.gateway) return '';
+  const sentences = text.replace(/[*_`#>]/g, '').split(/\n|(?<=[.!?;])\s+/).map((x) => x.replace(/^[\s|-]+|[\s|]+$/g, ''));
+  let found = sentences.filter((x) => x.length > 15 && CLAIM.some((re) => re.test(x)));
+  // Wörter allein verfehlen „nur für X“ oder „ohne Y-Programm“. Das Heraussuchen kostet etwas Zeit, also nur bei Bedarf
+  if (ctx.askModel && (found.length || /https?:\/\//.test(text))) {
+    const answer = await ctx.askModel(ASK, text).catch(() => '');
+    ctx.signal.throwIfAborted();
+    const listed = answer.split('\n').map((x) => x.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/^[„"]|[“"]$/g, '').trim()).filter((x) => x.length > 15 && !/^KEINE\b/.test(x));
+    if (listed.length || /^\s*KEINE\b/.test(answer)) found = listed;
+  }
+  found = [...new Set(found)].slice(0, 6);
+  if (!found.length) return '';
+  return `Noch zu prüfen, soweit es nicht vom Nutzer oder aus seinen Dateien stammt. Verlass dich dabei nicht auf dein Wissen: Hast du zu einer Aussage noch keine Seite gelesen, die genau das sagt, dann WebSearch mit dem genauen Namen und die passende Seite lesen. Was nicht stimmt, berichtigst du überall im Dokument, auch in der Empfehlung; was du nicht findest, bekommt den Zusatz „nicht geprüft“.\n${found.map((x) => `- „${x.length > 180 ? `${x.slice(0, 180)}…` : x}“`).join('\n')}`;
+}
+
+/** Quellen, die das Modell nur aus der Trefferliste oder aus dem Gedächtnis kennt */
+export function unreadSources(ctx: ToolContext, text: string): string {
+  const at = text.search(/^.{0,20}\b(Quellen?|Quellenangaben|Quellenverzeichnis|Literatur|Nachweise)\b/im);
+  const open = at < 0 ? [] : [...new Set(ctx.urls?.unread(urlsIn(text.slice(at))) ?? [])].slice(0, 8);
+  return open.length ? `Diese Quellen nennst du, hast sie aber nicht geöffnet. Lies sie jetzt (WebFetch) und vergleiche, oder nimm sie aus dem Dokument:\n${open.map((u) => `- ${u}`).join('\n')}` : '';
+}
+
+/** Alle Texte aus einer verschachtelten Angabe, z. B. den Folien */
+export function textsIn(v: unknown): string {
+  if (typeof v === 'string') return v;
+  return v && typeof v === 'object' ? Object.values(v).map(textsIn).filter(Boolean).join('\n') : '';
+}
 
 export interface Look {
   images?: string[];

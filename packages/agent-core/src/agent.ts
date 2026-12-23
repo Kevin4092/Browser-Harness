@@ -899,6 +899,8 @@ export class Agent {
       userText: () => this.userText(),
       urls: {
         add: (urls) => this.urls.add(urls),
+        read: (urls) => this.urls.read(urls),
+        unread: (urls) => this.urls.unread(urls.filter((u) => !this.userText().includes(u))),
         known: (url) => this.urls.known(url, [this.userText(), this.opts.context?.company, this.opts.context?.department, this.opts.context?.personal].filter(Boolean).join('\n')),
       },
       sessionId: this.state.id,

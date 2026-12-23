@@ -444,7 +444,7 @@ export class SlidePainter {
     const c = cleanChart(spec);
     const crowded = c.categories.length > 12;
     if (crowded && c.type !== 'line' && c.type !== 'area') this.warnings.push(`${c.categories.length} Kategorien machen das Diagramm unübersichtlich. Besser die wichtigsten zeigen und den Rest zusammenfassen.`);
-    const rel = this.assets.chart(c, { size: crowded ? 12 : 16, dark: this.look.dark, colors: ACCENTS, inks: ACCENTS.map((a) => this.on(a)), text: this.look.text, muted: this.look.text });
+    const rel = this.assets.chart(c, { size: crowded ? 12 : 16, width: area.w, dark: this.look.dark, colors: ACCENTS, inks: ACCENTS.map((a) => this.on(a)), text: this.look.text, muted: this.look.text });
     this.c.chart(area, rel, c.title || `Diagramm: ${c.series.map((s) => s.name).join(', ')}`);
   }
 

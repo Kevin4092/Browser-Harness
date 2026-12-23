@@ -462,7 +462,7 @@ function charts(parts: Sheet[], list: SheetChart[], c: Colors): { xml: string[];
     let out = chartXml(
       { type: chart.type, title: chart.title, stacked: chart.stacked, unit, categories, series },
       { sheet: s.name, row: head, col: category, valueCols: used },
-      { size: 9, colors: c.accents, text: c.text, muted: c.muted },
+      { size: 9, width: (cx / 96) * 2.54, colors: c.accents, text: c.text, muted: c.muted },
     );
     // Anteile stehen als 0,25 in der Tabelle und sollen auch im Diagramm 25 % heißen
     const all = series.flatMap((x) => x.values);

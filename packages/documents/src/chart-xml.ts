@@ -24,6 +24,8 @@ export interface ChartStyle {
   muted: string;
   /** Schrift auf den Farben (Ring- und Kreisstücke) */
   inks?: string[];
+  /** Breite des Diagramms in cm: Beschriftungen, die nebeneinander nicht passen, werden kleiner oder weichen der Achse */
+  width?: number;
   /** Verknüpfung zur eingebetteten Tabelle (nur PowerPoint) */
   data?: string;
 }
@@ -65,6 +67,15 @@ export function cleanChart(c: ChartSpec): ChartSpec {
   return { ...c, type, categories, series: type === 'pie' || type === 'doughnut' ? series.slice(0, 1) : series };
 }
 
+/** Größte Schrift, mit der die Werte über benachbarten Säulen nicht ineinanderlaufen; 0, wenn keine lesbare passt */
+function labelSize(c: ChartSpec, width: number, size: number): number {
+  const digits = /\.(0+)/.exec(numberFormat(c.series.flatMap((s) => s.values), c.unit))?.[1]!.length ?? 0;
+  const longest = Math.max(...c.series.flatMap((s) => s.values.map((v) => v.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits }).length + (c.unit ? c.unit.trim().length + 1 : 0))));
+  const room = ((width / 2.54) * 72 * 0.95) / (c.categories.length * (c.series.length + 0.6));
+  const best = Math.floor((room / (longest * 0.56)) * 2) / 2;
+  return best >= size ? size : best >= Math.max(7.5, size * 0.6) ? best : 0;
+}
+
 export function chartXml(input: ChartSpec, at: ChartPlace, style: ChartStyle): string {
   const c = cleanChart(input);
   // Lange Einheiten („Cent/kWh“) stehen einmal über dem Diagramm statt an jedem Wert
@@ -79,11 +90,12 @@ export function chartXml(input: ChartSpec, at: ChartPlace, style: ChartStyle): s
   const range = (col: number, from: number, to = from) => escapeXml(`${sheet}!$${colLetter(col)}$${from + 1}${to === from ? '' : `:$${colLetter(col)}$${to + 1}`}`);
   const cat = `<c:cat><c:strRef><c:f>${range(at.col, at.row + 1, at.row + n)}</c:f><c:strCache><c:ptCount val="${n}"/>${c.categories.map((v, i) => `<c:pt idx="${i}"><c:v>${escapeXml(v)}</c:v></c:pt>`).join('')}</c:strCache></c:strRef></c:cat>`;
   // Werte an den Balken statt einer Achse zum Ablesen, solange es übersichtlich bleibt
-  const labels = round || (!c.stacked && (lines ? c.series.length === 1 && n <= 8 : n * c.series.length <= 14));
+  const fits = c.type === 'column' && style.width ? labelSize(c, style.width, size) : size;
+  const labels = round || (!c.stacked && !!fits && (lines ? c.series.length === 1 && n <= 8 : n * c.series.length <= 14));
   const shows = `<c:showLegendKey val="0"/><c:showVal val="${round && !c.unit ? 0 : 1}"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${round && !c.unit ? 1 : 0}"/><c:showBubbleSize val="0"/>`;
   const plain = `<c:numFmt formatCode="${round && !c.unit ? '0%' : format}" sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>`;
   const label = (ink: string, pos: string) =>
-    `<c:dLbls>${round ? c.categories.map((_, k) => `<c:dLbl><c:idx val="${k}"/>${plain}${textPr(size, style.inks?.[k % colors.length] ?? 'FFFFFF', true)}${shows}</c:dLbl>`).join('') : ''}${plain}${textPr(size, ink, true)}${pos ? `<c:dLblPos val="${pos}"/>` : ''}${shows}${round ? '<c:showLeaderLines val="0"/>' : ''}</c:dLbls>`;
+    `<c:dLbls>${round ? c.categories.map((_, k) => `<c:dLbl><c:idx val="${k}"/>${plain}${textPr(size, style.inks?.[k % colors.length] ?? 'FFFFFF', true)}${shows}</c:dLbl>`).join('') : ''}${plain}${textPr(fits, ink, true)}${pos ? `<c:dLblPos val="${pos}"/>` : ''}${shows}${round ? '<c:showLeaderLines val="0"/>' : ''}</c:dLbls>`;
   // Auf dunklem Grund verschwänden durchscheinende Farben, dort treten die übrigen Werte grau zurück
   const faded = (v: string) => color(v).replace('/>', `><a:alpha val="${style.dark ? 45_000 : 38_000}"/></${/^[0-9a-f]{6}$/i.test(v) ? 'a:srgbClr' : 'a:schemeClr'}>`);
   const highlight = c.highlight === undefined ? -1 : c.categories.indexOf(String(c.highlight));

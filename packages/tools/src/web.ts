@@ -26,6 +26,7 @@ const orBrowser = (ctx: ToolContext, url?: string) =>
 /** Seite holen; bei einem PDF steht dessen Text im Ergebnis */
 export async function fetchPage(ctx: ToolContext, url: string, maxChars: number, signal: AbortSignal): Promise<WebFetchResult> {
   const { data, ...page } = await ctx.services.gateway!.webFetch(url, maxChars, signal);
+  ctx.urls?.read([url, page.url]);
   if (!data) return page;
   const docs = ctx.services.documents;
   if (!docs) throw new Error('PDFs aus dem Internet kann ich hier nicht lesen.');

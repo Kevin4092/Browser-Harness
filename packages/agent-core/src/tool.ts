@@ -79,7 +79,7 @@ export interface ToolContext {
   /** Was der Nutzer in diesem Gespräch selbst getippt hat (ohne Anhänge und Hinweise) */
   userText?(): string;
   /** Webadressen, die vom Nutzer, aus einer Suche oder von einer gelesenen Seite stammen – nicht vom Modell zusammengesetzt */
-  urls?: { add(urls: string[]): void; known(url: string): boolean };
+  urls?: { add(urls: string[]): void; known(url: string): boolean; /** wirklich gelesen, nicht nur gefunden */ read(urls: string[]): void; unread(urls: string[]): string[] };
   /** Kennung der Sitzung */
   sessionId?: string;
   /** Der Lauf hat ohne Nutzer begonnen (geplante Aufgabe) */

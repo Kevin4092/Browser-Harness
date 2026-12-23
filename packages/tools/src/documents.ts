@@ -2,7 +2,7 @@ import { type CreateDocumentSpec, type DesignChoice, errorResult, type LetterSpe
 import type { JsonSchema } from '@bh/model-client';
 import { editScript, readScriptResult, wrapScript } from './office-live.js';
 import { basename, extname, normalizePath } from '@bh/fs';
-import { lookAt, REVIEW } from './office-look.js';
+import { claimsToCheck, lookAt, REVIEW, textsIn, unreadSources } from './office-look.js';
 import { typedColumn } from './browser-table.js';
 import { otherTemplates, deckReport, DESIGN_SCHEMA, findTemplate, loadImages, slideImages, SLIDE_HELP, SLIDE_PROPERTIES } from './slides.js';
 import { formatSize, unknownField } from './util.js';
@@ -188,11 +188,12 @@ ${SLIDE_HELP}`,
     }
     const deck = spec.format === 'pptx' && docs.createDeck ? await docs.createDeck(spec) : undefined;
     const bytes = deck?.bytes ?? (await docs.create(spec));
+    const outside = i.markdown ?? textsIn(i.slides);
     const existed = !!(await ctx.fs.stat(p));
     await ctx.workspace.write(p, bytes);
     const report = f === 'pptx' ? await deckReport(ctx, p, bytes, deck?.warnings ?? []) : await lookAt(ctx, p, bytes, { max: 2 }).then((l) => ({ content: l.images ? `${l.text}\nSieh genau hin: Text vollständig und lesbar, nichts abgeschnitten oder doppelt, Tabellen und Abstände sauber? ${REVIEW} Einzelheiten besserst du mit ${ctx.services.liveOffice ? 'OfficeScript' : 'OfficeEdit'} nach, statt alles neu zu erstellen.` : l.text, images: l.images }));
     return {
-      content: [`${p} ${existed ? 'ersetzt' : 'erstellt'} (${deck ? `${deck.changed.length} Folien, ` : ''}${formatSize(bytes.length)}).`, ...notes, report.content].join('\n'),
+      content: [`${p} ${existed ? 'ersetzt' : 'erstellt'} (${deck ? `${deck.changed.length} Folien, ` : ''}${formatSize(bytes.length)}).`, ...notes, report.content, ...(f === 'xlsx' ? [] : [unreadSources(ctx, outside), await claimsToCheck(ctx, outside)])].filter(Boolean).join('\n'),
       images: report.images,
       display: { type: 'document', path: p, format: f },
     };

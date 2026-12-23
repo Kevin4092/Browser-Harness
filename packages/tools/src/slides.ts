@@ -170,7 +170,7 @@ export const SlidesEditTool: Tool<SlidesEditInput> = {
 - replace: Folien neu gestalten, mit slide und dem vollständigen neuen Inhalt (Notizen bleiben ohne Angabe erhalten).
 - insert: neue Folien nach der Folie after (0 = ganz vorn, ohne Angabe ans Ende). delete, order: löschen, umsortieren.
 - design: ganze Präsentation umgestalten, z. B. {"name":"nacht"}; template: auf eine Vorlage umstellen (Pfad oder Name einer zentralen Vorlage).
-Nur einzelne Wörter ersetzen: OfficeEdit. Einzelne Formen verschieben oder einfärben: OfficeScript.
+Nur einzelne Wörter ersetzen: OfficeEdit. Einzelne Formen verschieben oder einfärben, Farben, Legende und Zahlenformat vorhandener Diagramme: OfficeScript.
 ${SLIDE_HELP}`,
   parameters: {
     type: 'object',

@@ -1,3 +1,4 @@
+import { chartXml } from '../src/chart-xml.js';
 import type { ShapeView, SlideSpec } from '@bh/agent-core';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
@@ -92,6 +93,27 @@ describe('Präsentation erstellen', () => {
 
 describe('Präsentation umbauen', () => {
   const base = () => docs.create({ format: 'pptx', slides: SLIDES, images: { 'bild.png': PNG }, design: { name: 'klar' } });
+
+  it('hält Beschriftungen über Säulen auseinander: kleiner, sonst Achse statt Beschriftung', () => {
+    const xml = (values: number[][], width = 20) => chartXml({ type: 'column', unit: '€', categories: ['Q1', 'Q2', 'Q3', 'Q4'], series: values.map((v, i) => ({ name: `R${i}`, values: v })) }, { sheet: 'D', row: 0, col: 0 }, { size: 16, width, colors: ['accent1'], text: 'tx1', muted: 'tx1' });
+    const size = (x: string) => Number(/<c:dLbls>.*?sz="(\d+)"/.exec(x)?.[1] ?? 0) / 100;
+    expect(size(xml([[1, 2, 3, 4]]))).toBe(16);
+    const two = size(xml([[420000, 460000, 495000, 530000], [400000, 440000, 470000, 500000]]));
+    expect(two).toBeGreaterThanOrEqual(9.5);
+    expect(two).toBeLessThan(12);
+    const three = xml([[1420000, 1, 1, 1], [1400000, 1, 1, 1], [1300000, 1, 1, 1]]);
+    expect(three).not.toContain('<c:dLbls>');
+    expect(three).toContain('<c:delete val="0"/><c:axPos val="l"/>');
+  });
+
+  it('warnt, wenn replace Diagramm oder Tabelle wegwirft', async () => {
+    const chart = { type: 'column' as const, categories: ['Q1', 'Q2'], series: [{ name: 'Umsatz', values: [1, 2] }] };
+    const b = await docs.create({ format: 'pptx', slides: [{ title: 'Start' }, { layout: 'chart', title: 'Zahlen', chart }, { layout: 'table', title: 'Liste', table: { header: ['A'], rows: [['1']] } }] });
+    const lost = await docs.changeDeck!(b, { replace: [{ slide: 2, title: 'Neu', text: 'Nur Text' }, { slide: 3, title: 'Neu', bullets: ['x'] }] });
+    expect(lost.warnings.filter((w) => w.includes('ist weg'))).toEqual([expect.stringMatching(/^Folie 2: .*Diagramm.* mit chart/), expect.stringMatching(/^Folie 3: .*Tabelle.* mit table/)]);
+    const kept = await docs.changeDeck!(b, { replace: [{ slide: 2, layout: 'chart', title: 'Neu', chart }] });
+    expect(kept.warnings.filter((w) => w.includes('ist weg'))).toEqual([]);
+  });
 
   it('ersetzt, fügt ein, löscht und behält Notizen; Nummern gelten für den Stand davor', async () => {
     const r = await docs.changeDeck!(await base(), {

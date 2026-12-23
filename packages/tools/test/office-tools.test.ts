@@ -1,10 +1,11 @@
-import { Agent, autoHost, MemoryTextCache } from '@bh/agent-core';
+import { Agent, autoHost, MemoryTextCache, UrlBook } from '@bh/agent-core';
 import { createDocumentService } from '@bh/documents';
 import { MemoryFs } from '@bh/fs';
 import { profileFor, ScriptedModel } from '@bh/model-client';
 import { describe, expect, it } from 'vitest';
 import { compareTexts, createDefaultTools, withoutPageFurniture } from '../src/index.js';
 import { CreateDocumentTool, OfficeEditTool } from '../src/documents.js';
+import { claimsToCheck, textsIn, unreadSources } from '../src/office-look.js';
 import { unknownField } from '../src/util.js';
 
 const documents = createDocumentService();
@@ -208,5 +209,41 @@ describe('Unbekannte Felder', () => {
     expect(results[0]).toContain('column_widths');
     expect(results[1]).toContain('braucht value');
     expect(await text(fs, 'n.xlsx')).toContain('7');
+  });
+});
+
+describe('Aussagen zum Nachschlagen', () => {
+  const ctx = (gateway?: unknown, askModel?: () => Promise<string>) => ({ services: { gateway }, askModel, signal: new AbortController().signal }) as never;
+  const lines = (r: string) => r.split('\n').slice(1);
+
+  it('legt Behauptungen über Verfügbares einzeln vor, eigene Zahlen nicht', async () => {
+    const md = '## Option C\n\nFür Produkt A stehen Updates bis Juli 2029 zur Verfügung. Für **Produkt B** gibt es kein Programm.\n\n| Produkt C | hat keine Verlängerung |\n\nDer Umsatz stieg um 4 %. Wir empfehlen Option B.';
+    expect(lines(await claimsToCheck(ctx({}), md))).toEqual(['- „Für Produkt A stehen Updates bis Juli 2029 zur Verfügung.“', '- „Für Produkt B gibt es kein Programm.“', '- „Produkt C | hat keine Verlängerung“']);
+    expect(await claimsToCheck(ctx({}), textsIn([{ title: 'Lage', bullets: ['Das Modell ist nicht mehr erhältlich'] }]))).toContain('nicht mehr erhältlich');
+  });
+
+  it('lässt sie bei Dokumenten mit Quellen vom Modell heraussuchen und kommt ohne dessen Hilfe aus', async () => {
+    const md = 'Nur für Produkt A läuft eine Verlängerung.\n\nQuelle: https://example.com';
+    expect(lines(await claimsToCheck(ctx({}, async () => '1. „Nur für Produkt A läuft eine Verlängerung.“\n- Produkt B hat kein Programm'), md))).toEqual(['- „Nur für Produkt A läuft eine Verlängerung.“', '- „Produkt B hat kein Programm“']);
+    for (const t of [md, 'Bei uns gibt es keine Reklamationen.']) expect(await claimsToCheck(ctx({}, async () => 'KEINE'), t)).toBe('');
+    expect(await claimsToCheck(ctx({}, () => Promise.reject(new Error('weg'))), 'Für Produkt B gibt es kein Programm.')).toContain('Produkt B');
+  });
+
+  it('nennt Quellen, die nur in der Trefferliste standen', () => {
+    const urls = new UrlBook();
+    const md = 'Siehe https://firma.example/start\n\n## Quellen\n\n- A: https://www.a.example/en-us/seite/\n- B: https://b.example/x';
+    const open = () => lines(unreadSources({ urls } as never, md));
+    expect(open()).toEqual([]);
+    urls.read(['https://a.example/de-de/seite?wt=1']);
+    expect(open()).toEqual(['- https://b.example/x']);
+    urls.read(['https://b.example/x#teil']);
+    expect(open()).toEqual([]);
+  });
+
+  it('schweigt ohne solche Aussagen und ohne Internet', async () => {
+    let asked = 0;
+    expect(await claimsToCheck(ctx({}, async () => { asked++; return 'x'; }), 'Der Umsatz stieg um 4 %.')).toBe('');
+    expect(asked).toBe(0);
+    expect(await claimsToCheck(ctx(), 'Es gibt kein Programm für Produkt B.')).toBe('');
   });
 });

@@ -26,8 +26,22 @@ export function urlsIn(text: string): string[] {
   return out;
 }
 
+/** Dieselbe Seite trotz anderer Sprache, www, Parameter oder Schrägstrich am Ende */
+const samePage = (url: string): string => (normalize(url) ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/\?.*$/, '').replace(/\/[a-z]{2}-[a-z]{2}(?=\/|$)/i, '').replace(/\/+$/, '').toLowerCase();
+
 export class UrlBook {
   private seen = new Set<string>();
+  private opened = new Set<string>();
+
+  /** Diese Seiten wurden wirklich gelesen, nicht nur in einer Suche gefunden */
+  read(urls: string[]): void {
+    for (const url of urls) if (normalize(url)) this.opened.add(samePage(url));
+  }
+
+  /** Welche davon wurden nicht gelesen? Ohne eine einzige gelesene Seite ist nichts bekannt (z. B. fortgesetzte Sitzung) */
+  unread(urls: string[]): string[] {
+    return this.opened.size ? urls.filter((u) => normalize(u) && !this.opened.has(samePage(u))) : [];
+  }
 
   add(urls: string[]): void {
     for (const url of urls) {
