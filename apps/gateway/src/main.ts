@@ -4,10 +4,11 @@ import { createApp, VERSION } from './app.js';
 import { loadConfig } from './config.js';
 import { purgeOld } from './db.js';
 import { purgeFeedbackCases } from './feedback.js';
+import { loadPlugins } from './plugins.js';
 import { installProcessGuards } from './process-guards.js';
 
 const config = loadConfig();
-const { app, ctx, close } = createApp({ config });
+const { app, ctx, close } = createApp({ config, plugins: await loadPlugins(config) });
 
 function purge() {
   purgeOld(ctx.db, config.stats.retentionDays);
@@ -21,7 +22,7 @@ purgeTimer.unref();
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`Browser-Harness-Gateway ${VERSION} läuft auf http://${info.address}:${info.port}`);
   console.log(`  Anmeldung: ${config.auth.mode === 'dev' ? 'Entwicklungsmodus (automatisch als „Entwickler“, Administrator)' : config.auth.providers.map((p) => `${p.label} (${p.type}${p.issuer ? ', ' + p.issuer : ''})`).join(', ')}`);
-  console.log(`  Modelle:   ${config.models.map((m) => m.id).join(', ')} (Standard: ${config.defaultModel})`);
+  console.log(`  Modelle:   ${ctx.config.models.map((m) => m.id).join(', ')} (Standard: ${config.defaultModel})`);
   console.log(`  Öffentliche URL: ${config.publicUrl}`);
   if (config.auth.mode === 'dev') console.log('  Achtung: Der Entwicklungsmodus ist nur für lokale Tests gedacht.');
 });

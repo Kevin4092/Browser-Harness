@@ -13,6 +13,7 @@ import { profileFor, type Announcement, type HookDef, type ModelProfile, type Pe
 import { resolveProviders, type AuthProvider } from './auth-config.js';
 import { validateHooks, validatePermissions } from './extensions.js';
 import { validateAnnouncements } from './announcements.js';
+import type { PluginModel } from './plugins.js';
 import { resolveServerBrowser, type ServerBrowserConfig } from './server-browser/config.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,6 +35,10 @@ export interface ModelEntry {
   headers: Record<string, string>;
   profile: ModelProfile;
   isTest: boolean;
+  /** Nur bei Modellen aus Plugins (plugins.ts) */
+  external?: boolean;
+  allowed?: PluginModel['allowed'];
+  send?: PluginModel['send'];
 }
 
 export interface ServiceToken {
