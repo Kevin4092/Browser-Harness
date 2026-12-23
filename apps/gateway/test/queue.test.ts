@@ -54,7 +54,8 @@ describe('PriorityLimiter', () => {
 
 describe('Warteschlange über HTTP', () => {
   it('meldet die Position per SSE und bevorzugt interaktive Anfragen', async () => {
-    const { fetchImpl } = makeApp({ quotas: { maxConcurrent: 1, maxConcurrentPerUser: 10 }, testModel: { chunkDelayMs: 4 } });
+    const { fetchImpl, ctx } = makeApp({ quotas: { maxConcurrent: 1, maxConcurrentPerUser: 10 }, testModel: { chunkDelayMs: 4 } });
+    await ctx.db.bereit(); // PostgreSQL legt erst das Schema an; das soll nicht in die Wartezeiten fallen
     const mk = () => new OpenAIClient({ baseUrl: `${BASE}/v1`, model: 'testmodell', fetchImpl, maxRetries: 0 });
     const msgs = [{ role: 'user' as const, content: 'hallo' }];
     const done: string[] = [];

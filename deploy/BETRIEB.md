@@ -11,7 +11,7 @@ Mitarbeiter-PC (Edge/Chrome)  ──HTTPS──►  Caddy (TLS)  ──►  Gate
                                                               │  ├──►  OCR-/Embedding-Modell (optional)
                                                               │  ├──►  MCP-Server (optional)
                                                               │  └──►  Office-Editor (optional, Euro-Office, im Container)
-                                                              └── SQLite (/data/gateway.db): Nutzerdaten, Verbrauch, Wissenssammlungen, Vorlagen
+                                                              └── SQLite (/data/gateway.db) oder PostgreSQL: Nutzerdaten, Verbrauch, Wissenssammlungen, Vorlagen
 ```
 
 Das Gateway liefert außerdem die Web-App (`/`), das Office-Add-in (`/office/`) und Pyodide (`/pyodide/`) aus.
@@ -60,6 +60,7 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 |---|---|
 | `port`, `host`, `publicUrl` | Port (8787), Bindeadresse (Entwicklung `127.0.0.1`, OIDC `0.0.0.0`), öffentliche Adresse. Bei `https://` werden Cookies als `Secure` gesetzt und HSTS gesendet |
 | `dataDir` | Ordner der SQLite-Datei (`BH_DATA_DIR`) |
+| `database.url` | PostgreSQL statt SQLite (`BH_DATABASE_URL` geht vor), siehe „PostgreSQL“ in Abschnitt 8. Dazu optional `database.schema` (`BH_DATABASE_SCHEMA`) und `database.poolMax` (Verbindungen je Instanz, Standard 10) |
 | `auth.mode` | `dev` oder `oidc`; alles andere verhindert den Start. `dev` macht jeden zum Administrator und läuft deshalb nur auf dem eigenen Rechner (`127.0.0.1`). Muss es für einen Test von außen erreichbar sein, etwa im Container, zusätzlich `BH_DEV_OFFEN=1` setzen. Aufrufe unter einem anderen Namen als `localhost` oder dem aus `publicUrl` lehnt `dev` ab |
 | `auth.type` | Art des Anbieters: `oidc` (Standard), `zitadel`, `github` oder `oauth2` (siehe Abschnitt 4) |
 | `auth.issuer`, `clientId`, `clientSecret`, `scopes` | Zugangsdaten beim Anbieter |
@@ -72,7 +73,7 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `models` | Liste `{ id, label, baseUrl, apiKey, model, headers, profile }`; `profile` entspricht `ModelProfile` (`contextWindow`, `maxOutputTokens`, `vision`, `temperature`, `topP`, `thinking`, `textToolCalls`) |
 | `defaultModel`, `smallModel` | Standardmodell, kleineres Modell für Unteragenten und Zusammenfassungen |
 | `testModel.enabled` | Testmodell neben den echten Modellen anbieten (ohne Upstream immer aktiv) |
-| `instructions.company`/`companyFile`, `departments`/`departmentFiles` | Firmen- und Abteilungsanweisungen als Text oder Datei. Zusätzlich im Admin-Endpunkt änderbar (in SQLite, hat Vorrang) |
+| `instructions.company`/`companyFile`, `departments`/`departmentFiles` | Firmen- und Abteilungsanweisungen als Text oder Datei. Zusätzlich im Admin-Endpunkt änderbar (in der Datenbank, hat Vorrang) |
 | `policies` | `PolicyRule[]` (`pattern`, `action` = `deny`/`ask`/`allow`, `kinds`, `reason`); ebenfalls per Admin-Endpunkt überschreibbar |
 | `skillsDir`, `extensionsDir` | Ordner mit Firmen-Skills (`<name>/SKILL.md`) bzw. Erweiterungen (siehe unten) |
 | `permissions`, `hooks`, `planModel` | Firmenweite Berechtigungsregeln (`allow`/`ask`/`deny`), Hooks und Modell für den Planmodus |
@@ -139,13 +140,13 @@ schreiben darf, könnte darüber Rückfragen abschalten oder Skripte starten. De
 
 **Assistenten** sind eigene Systemprompts (Rolle, Ton, Vorgehen) mit optionalen Wissenssammlungen, Werkzeugen und Startvorschlägen.
 - Nutzer legen eigene (`private`) oder Abteilungsassistenten (`department`, Abteilung des Besitzers) an; Firmenassistenten (`company`) nur Administratoren.
-  Ändern und Löschen dürfen nur der Besitzer und bei Firmenassistenten jeder Administrator. Gespeichert wird in SQLite (`/api/assistants`).
+  Ändern und Löschen dürfen nur der Besitzer und bei Firmenassistenten jeder Administrator. Gespeichert wird in der Datenbank (`/api/assistants`).
 - Aus Erweiterungen kommen Assistenten als `<erweiterung>/assistenten/*.md` (Frontmatter `name`, `description`, `icon`, `knowledge`, `tools`,
   `starters` mit `|` getrennt, `outputStyle`; Rest = Systemprompt). Sie sind nicht editierbar. `knowledge` nennt Sammlungen per ID oder Name;
   aufgelöst werden nur Sammlungen, die der jeweilige Nutzer lesen darf. Beispiele: „Vertragsprüfer“ und „Briefe & E-Mails“ in `buero-grundlagen`.
 
 **Ankündigungen** (Banner für alle): Schlüssel `announcements` in der Konfiguration (`id`, `text`, `level` = info|warnung|wichtig, `until` in ms seit 1970,
-`dismissible`). Administratoren überschreiben die Liste mit `PUT /api/admin/announcements` (`{ "announcements": [...] }`, in SQLite, hat Vorrang;
+`dismissible`). Administratoren überschreiben die Liste mit `PUT /api/admin/announcements` (`{ "announcements": [...] }`, in der Datenbank, hat Vorrang;
 eine leere Liste blendet alles aus). Abgelaufene Einträge werden nicht ausgeliefert.
 
 **Bildgenerierung** (`images`: `baseUrl`, `apiKey`, `model`, `size`, `tokenCost`): Das Gateway ruft `POST {baseUrl}/images/generations` mit
@@ -176,7 +177,7 @@ Neue Dateien, die der Assistent erstellt, verwenden die Standardvorlage ihrer Ar
 - Die erste Vorlage einer Art wird Standard. Gleicher Dateiname und gleiche Art ersetzen die Datei.
 - Grenzen: 30 MB je Datei, 30 Vorlagen. Dateien mit Makros und alte Formate werden abgelehnt.
 - Alle Nutzer mit Firmenzugriff können die Vorlagen lesen: nichts Vertrauliches hineinschreiben, auch nicht in Eigenschaften oder Kommentare.
-- Gespeichert wird in `gateway.db` (gehört damit zur Sicherung). Ein Proxy vor dem Gateway muss Anfragen bis 30 MB durchlassen.
+- Gespeichert wird in der Datenbank (gehört damit zur Sicherung). Ein Proxy vor dem Gateway muss Anfragen bis 30 MB durchlassen.
 
 ## Office-Editor (Euro-Office)
 
@@ -586,7 +587,7 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
 
 - Modellanfragen werden an den eigenen Modellserver weitergereicht und **nicht gespeichert oder protokolliert**. Das Zugriffsprotokoll
   enthält nur Methode, Pfad (ohne Query), Statuscode und Dauer.
-- In SQLite stehen: persönliche Daten, die Nutzer selbst ablegen (Gedächtnis, Einstellungen), Wissenssammlungen samt Einträgen (von Nutzern
+- In der Datenbank stehen: persönliche Daten, die Nutzer selbst ablegen (Gedächtnis, Einstellungen), Wissenssammlungen samt Einträgen (von Nutzern
   angelegt, mit Freigaben), ein Verzeichnis von Name und Abteilung für die Kollegensuche, Verbrauchszähler, die Zählung der
   Rückmeldungen und die freiwillig eingereichten Rückmeldefälle (die einzige Stelle, an der Gesprächsinhalte auf dem Gateway liegen).
 - Verbrauchszähler je Nutzer und Tag (Token, Anzahl Anfragen) dienen der Kontingentprüfung. Ausgegeben wird davon einzeln nur der eigene
@@ -660,8 +661,8 @@ Sie über MCP-Server an, nicht über den Webabruf.
 - **Update:** neuen Stand holen, dann `docker compose build --pull && docker compose up -d`. Das Image des Gateways beruht auf Node 26
   (Alpine) und holt beim Bauen aktuelle Sicherheitsupdates; auch ohne neuen Stand alle paar Wochen neu bauen. SearXNG und Caddy stehen
   mit fester Version in `docker-compose.yml`, diese regelmäßig anheben. Die SQLite-Datenbank liegt im Volume `gateway-data` und bleibt erhalten;
-  neue Tabellen legt das Gateway beim Start selbst an.
-- **Vor größeren Updates:** Datenbank sichern, z. B. `docker compose exec gateway sh -c 'cp /data/gateway.db /data/gateway.db.bak'` oder das
+  neue Tabellen legt das Gateway beim Start selbst an (Schema mit Versionsstand, auch bei PostgreSQL).
+- **Vor größeren Updates:** Datenbank sichern (PostgreSQL: siehe unten), bei SQLite z. B. `docker compose exec gateway sh -c 'cp /data/gateway.db /data/gateway.db.bak'` oder das
   Volume sichern. Die Datei `gateway.db-wal` gehört dazu, solange das Gateway läuft. Sicherungen enthalten auch eingereichte
   Rückmeldefälle (Abschnitt 7) und müssen entsprechend geschützt und befristet werden.
 - **Modellwechsel:** neuer Eintrag in `models`, dann `defaultModel` umstellen. Vorher Evals laufen lassen.
@@ -669,6 +670,88 @@ Sie über MCP-Server an, nicht über den Webabruf.
   Richtlinien über `PUT /api/admin/config` setzen.
 - **Zertifikate:** Caddy erneuert die interne CA automatisch. Bei eigenem Zertifikat Ablaufdatum überwachen.
 - **Protokolle:** `docker compose logs gateway` (keine Inhalte). Für längere Aufbewahrung an die zentrale Protokollierung anbinden.
+
+### PostgreSQL
+
+SQLite ist die Vorgabe und für eine Instanz die richtige Wahl; bestehende Installationen ändern nichts. PostgreSQL braucht,
+wer das Gateway in mehreren Instanzen betreiben oder die Daten in einer vorhandenen Datenbankumgebung halten will.
+
+**Einrichten.** Eine leere Datenbank (UTF-8) und einen Benutzer anlegen, der darin Tabellen erzeugen darf, dann
+`BH_DATABASE_URL=postgres://benutzer:passwort@db.firma.example:5432/bh` setzen. Sonderzeichen im Passwort URL-kodieren.
+Das Schema legt das Gateway selbst an; starten mehrere Instanzen gleichzeitig, migriert nur eine. Erweiterungen wie
+pgvector sind nicht nötig.
+
+- **TLS:** `?sslmode=verify-full` an die Adresse hängen, bei eigener CA zusätzlich `&sslrootcert=/pfad/ca.crt` (Datei in den
+  Container einbinden). Ohne `sslmode` ist die Verbindung unverschlüsselt. Das Gateway schaltet die Zertifikatsprüfung nie
+  selbst ab. `require` und `verify-ca` prüft der Treiber derzeit wie `verify-full` und warnt beim Start.
+- **Mit Docker Compose** (Datenbank im selben Verbund): in der `.env` `BH_DB_PASSWORD` (z. B. `openssl rand -hex 24`) und
+  `COMPOSE_PROFILES=postgres` setzen. Für eine externe Datenbank stattdessen nur `BH_DATABASE_URL` setzen.
+- **Start und Ausfall:** Beim Start versucht das Gateway 30-mal im Abstand von 2 Sekunden zu verbinden und beendet sich
+  dann mit einer Meldung. Im Betrieb übersteht es Verbindungsabbrüche; `/healthz` antwortet währenddessen mit 503. Das
+  Protokoll nennt nur Fehlercodes, nie Adresse oder Passwort.
+
+**Vorhandene Daten übernehmen.** Die Reihenfolge ist wichtig: Sobald das Gateway einmal mit der leeren Datenbank gelaufen
+ist und benutzt wurde, ist das Ziel nicht mehr leer und die Übernahme bricht ab.
+
+```bash
+docker compose stop gateway
+# gateway.db sichern, dann die .env ergänzen (BH_DB_PASSWORD, COMPOSE_PROFILES=postgres bzw. BH_DATABASE_URL)
+docker compose up -d postgres      # nur bei der Datenbank aus dem Verbund
+docker compose run --rm gateway node_modules/.bin/tsx apps/gateway/src/db-umzug.ts /data/gateway.db
+docker compose up -d
+```
+
+Ohne Docker: `BH_DATABASE_URL=… npx tsx apps/gateway/src/db-umzug.ts /pfad/gateway.db`. Die Datei wird nur gelesen, alles
+läuft in einer Transaktion, und am Ende werden die Zeilenzahlen je Tabelle verglichen. Zurück zu SQLite geht es, indem man
+die Einstellung entfernt; was inzwischen in PostgreSQL entstanden ist, wandert nicht zurück.
+
+**Sicherung.** `pg_dump`, z. B. `docker compose exec postgres pg_dump -U bh -Fc bh > bh.dump`; Wiederherstellen mit
+`pg_restore` in eine leere Datenbank. Für die Sicherungen gilt dasselbe wie bei SQLite (eingereichte Rückmeldefälle).
+
+**Unterschiede zu SQLite.** Die Volltextsuche findet dieselben Wörter (gleiche Faltung von Umlauten, Wortanfänge), die
+Rangfolge kann aber leicht abweichen (`ts_rank` statt bm25). Die Vektorsuche rechnet wie bisher im Gateway und lädt dafür
+die Vektoren aller durchsuchten Sammlungen aus der Datenbank; bei sehr großen Beständen die Antwortzeit beobachten.
+NUL-Zeichen in Texten werden entfernt.
+
+### Mehrere Instanzen (Kubernetes)
+
+Nur mit PostgreSQL. Zwei SQLite-Instanzen auf demselben Volume sind nicht unterstützt. Geprüft sind die gleichzeitigen
+Zugriffe zweier Instanzen auf die Datenbank; der Betrieb in einem Kubernetes-Cluster ist **nicht** erprobt.
+
+Alle Instanzen brauchen dieselbe Konfiguration, dieselben Ordner für Skills, Erweiterungen und Anweisungen und dasselbe
+`BH_SESSION_SECRET`. Anmeldung und Sitzung stecken in signierten Cookies und funktionieren auf jeder Instanz. Wissen,
+Assistenten, Vorlagen, Einstellungen, Verbrauch und Rückmeldungen liegen in der Datenbank.
+
+Im Arbeitsspeicher einer Instanz bleibt:
+
+| Was | Folge bei mehreren Instanzen |
+|---|---|
+| Office-Editor: geöffnete Dokumente und wartende Speichervorgänge | Session-Affinität **und** je Instanz eine eigene `BH_OFFICE_GATEWAY_URL` (siehe unten) |
+| Browser neben dem Chat | Session-Affinität; jede Instanz braucht ihren eigenen Browser-Container (z. B. als Sidecar). Fällt die Instanz weg, ist die Sitzung verloren |
+| Warteschlange (`maxConcurrent`, `maxConcurrentPerUser`, `maxQueue` …) | gilt je Instanz: Werte durch die Zahl der Instanzen teilen |
+| Tageskontingent | zählt gemeinsam; geprüft wird wie bisher vor der Anfrage, laufende Anfragen können es überziehen |
+| Drossel der Rückmeldungen (je Minute, Fälle je Nutzer und Tag) | gilt je Instanz; die Gesamtgrenze der Fälle gilt gemeinsam |
+| Websuche: Zwischenspeicher und Mindestabstand | je Instanz, die Suchdienste sehen entsprechend mehr Anfragen |
+| `/metrics` | je Instanz; jede einzeln abfragen |
+| Verbindungen zu MCP-Servern, Anmeldeschlüssel der Anbieter | je Instanz, ohne Folgen |
+
+- **Session-Affinität** am Ingress per Cookie einschalten.
+- **Office-Editor:** Er ruft das Gateway selbst auf (Datei holen, Speichern melden), ohne Cookie. Damit das bei der Instanz
+  ankommt, die das Dokument hält, bekommt jeder Pod seine eigene Adresse:
+
+  ```yaml
+  env:
+    - name: POD_IP
+      valueFrom: { fieldRef: { fieldPath: status.podIP } }
+    - name: BH_OFFICE_GATEWAY_URL
+      value: "http://$(POD_IP):8787"
+  ```
+
+  Netzregeln müssen dem Editor die Pods erlauben. Wird eine Instanz beendet, sind nicht gespeicherte Änderungen in ihren
+  geöffneten Dokumenten nicht mehr zurückzuholen; die Datei neu öffnen.
+- **Probes:** `/healthz` als `readinessProbe`. Nicht als `livenessProbe` (dort z. B. `tcpSocket`), sonst startet bei einem
+  Datenbankausfall alles neu.
+- **Verbindungen:** Instanzen × `database.poolMax` muss unter `max_connections` der Datenbank bleiben.
 
 ## 9. Fehlersuche
 
@@ -691,6 +774,7 @@ Sie über MCP-Server an, nicht über den Webabruf.
 | Seite lädt, aber leer, Konsole zeigt CSP-Fehler | Die App versucht, Ressourcen von fremden Servern zu laden. Alle Bibliotheken müssen vom Gateway selbst kommen (CSP erlaubt nur `'self'`) |
 | Office-Add-in lädt nicht | Unter `/office/` muss `apps/office-addin/dist` existieren (Build). Skripte von `appsforoffice.microsoft.com` erlaubt `security.officeScriptSrc` |
 | `/pyodide/…` liefert 404 | Pyodide wurde nicht geladen. `node packages/sandbox/scripts/fetch-pyodide.mjs /app/pyodide` ausführen oder neu bauen |
+| „Datenbank nicht erreichbar“, `/healthz` liefert 503 | Der Code im Protokoll nennt den Grund (z. B. `ECONNREFUSED`, `ENOTFOUND`, `28P01` = Passwort, Zertifikatscodes bei TLS). `BH_DATABASE_URL`, Netz und Datenbankserver prüfen |
 | Start bricht ab: „BH_SESSION_SECRET“ | Im OIDC-Modus ist ein Geheimnis mit mindestens 32 Zeichen Pflicht |
 
 ## 10. Schnittstellenübersicht (Kurzfassung)

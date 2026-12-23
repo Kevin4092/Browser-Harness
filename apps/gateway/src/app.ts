@@ -74,7 +74,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   });
   const ctx: Ctx = {
     config,
-    db: openDb(config.dataDir),
+    db: openDb(config.dataDir, config.database),
     limiter,
     metrics,
     fetch: opts.fetch ?? fetch,
@@ -153,7 +153,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   app.use('*', async (c, next) => {
     const user = resolveUser(ctx, c, getCookie(c, SESSION_COOKIE));
     c.set('user', user);
-    if (user) touchUser(ctx, seenUsers, user);
+    if (user) await touchUser(ctx, seenUsers, user);
     if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
       const origin = c.req.header('origin');
       if (origin) {
@@ -194,12 +194,16 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   app.use('/v1/*', sameUser);
 
   // ---- Öffentlich
-  app.get('/healthz', (c) => {
+  app.get('/healthz', async (c) => {
+    // Vor dem Zeitlimit der Container-Prüfung (5 s) antworten, auch wenn die Datenbank hängt
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      ctx.db.prepare('SELECT 1').get();
+      await Promise.race([ctx.db.get('SELECT 1'), new Promise((_r, reject) => (timer = setTimeout(() => reject(new Error('Zeitüberschreitung')), 3000)))]);
       return c.json({ status: 'ok', version: VERSION });
     } catch {
-      return c.json({ status: 'fehler' }, 503);
+      return c.json({ status: 'fehler', meldung: 'Datenbank nicht erreichbar' }, 503);
+    } finally {
+      clearTimeout(timer);
     }
   });
   // Abmelden beendet auch den Browser auf dem Server samt Cookies
@@ -224,7 +228,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
 
   app.get('/api/config', async (c) => {
     const user = c.get('user')!;
-    const ins = effectiveInstructions(ctx);
+    const ins = await effectiveInstructions(ctx);
     // Nutzer ohne Firmenzugriff: keine firmenweiten Inhalte. Regeln und Hooks gelten trotzdem für alle.
     const company = hasCompanyAccess(user);
     const allExts = loadExtensions(config.extensionsDir);
@@ -242,11 +246,11 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
       defaultModel: config.defaultModel,
       ...(config.smallModel ? { smallModel: config.smallModel } : {}),
       instructions: { ...(company && ins.company ? { company: ins.company } : {}), ...(user.department && ins.departments[user.department] ? { department: ins.departments[user.department] } : {}) },
-      policies: effectivePolicies(ctx),
+      policies: await effectivePolicies(ctx),
       skills: uniqueByName([...(company ? listSkills(config.skillsDir) : []), ...extSkills]),
-      announcements: company ? activeAnnouncements(ctx) : [],
-      assistants: listAssistants(ctx, user),
-      templates: listTemplates(ctx, user),
+      announcements: company ? await activeAnnouncements(ctx) : [],
+      assistants: await listAssistants(ctx, user),
+      templates: await listTemplates(ctx, user),
       commands,
       agents,
       outputStyles,
@@ -306,10 +310,10 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
 
   // Nutzerdaten (Gedächtnis, Einstellungen), pro Nutzer getrennt
   const keyOk = (k: string) => /^[A-Za-z0-9_.:-]{1,64}$/.test(k);
-  app.get('/api/user-data/:key', (c) => {
+  app.get('/api/user-data/:key', async (c) => {
     const key = c.req.param('key');
     if (!keyOk(key)) return c.json(errorBody('Ungültiger Schlüssel.'), 400);
-    const row = ctx.db.prepare('SELECT value FROM user_data WHERE user_id = ? AND key = ?').get(c.get('user')!.id, key) as { value: string } | undefined;
+    const row = await ctx.db.get<{ value: string }>('SELECT value FROM user_data WHERE user_id = ? AND key = ?', c.get('user')!.id, key);
     return c.json({ value: row ? JSON.parse(row.value) : null });
   });
   app.put('/api/user-data/:key', bodyLimit({ maxSize: config.limits.userDataBytes + 4096, onError: (c) => c.json(errorBody('Die Daten sind zu groß.'), 413) }), async (c) => {
@@ -324,25 +328,41 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     }
     if (!body || !('value' in body)) return c.json(errorBody('"value" fehlt.'), 400);
     if (body.value === null) {
-      ctx.db.prepare('DELETE FROM user_data WHERE user_id = ? AND key = ?').run(uid, key);
+      await ctx.db.run('DELETE FROM user_data WHERE user_id = ? AND key = ?', uid, key);
       return c.json({ ok: true });
     }
     const text = JSON.stringify(body.value);
     if (Buffer.byteLength(text) > config.limits.userDataBytes) return c.json(errorBody(`Die Daten sind zu groß (höchstens ${Math.round(config.limits.userDataBytes / 1024)} KB je Schlüssel).`), 413);
-    const n = (ctx.db.prepare('SELECT COUNT(*) AS n FROM user_data WHERE user_id = ? AND key <> ?').get(uid, key) as { n: number }).n;
-    if (n >= 200) return c.json(errorBody('Zu viele gespeicherte Schlüssel (höchstens 200).'), 413);
-    ctx.db
-      .prepare('INSERT INTO user_data(user_id,key,value,updated) VALUES(?,?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value, updated=excluded.updated')
-      .run(uid, key, text, Date.now());
+    // Zählen und Schreiben als Einheit, sonst käme man mit gleichzeitigen Anfragen über die Grenze
+    const gespeichert = await ctx.db.tx(async (t) => {
+      const { n } = (await t.get<{ n: number }>('SELECT COUNT(*) AS n FROM user_data WHERE user_id = ? AND key <> ?', uid, key))!;
+      if (n >= 200) return false;
+      await t.run(
+        'INSERT INTO user_data(user_id,key,value,updated) VALUES(?,?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value, updated=excluded.updated',
+        uid,
+        key,
+        text,
+        Date.now(),
+      );
+      return true;
+    }, `user-data:${uid}`);
+    if (!gespeichert) return c.json(errorBody('Zu viele gespeicherte Schlüssel (höchstens 200).'), 413);
     return c.json({ ok: true });
   });
 
   // Nutzungsereignisse: nur Metadaten, ohne Personenbezug gespeichert.
   // Die Namen kommen vom Client: Muster und Höchstzahl, damit Datenbank und Metriken nicht beliebig wachsen.
   const bounded = (column: 'tool' | 'type', max: number, pattern: RegExp) => {
-    const seen = new Set((ctx.db.prepare(`SELECT DISTINCT ${column} AS v FROM events_daily LIMIT ${max}`).all() as { v: string }[]).map((r) => r.v));
-    return (v: string): string => {
-      if (!pattern.test(v) || (!seen.has(v) && seen.size >= max)) return 'andere';
+    const seen = new Set<string>();
+    // Bei mehreren Instanzen vor jedem neuen Namen nachsehen, was die anderen schon gezählt haben
+    let geladen = false;
+    return async (v: string): Promise<string> => {
+      if (!pattern.test(v)) return 'andere';
+      if (!geladen || (ctx.db.art === 'postgres' && !seen.has(v) && seen.size < max)) {
+        for (const r of await ctx.db.all<{ v: string }>(`SELECT DISTINCT ${column} AS v FROM events_daily WHERE ${column} <> 'andere' LIMIT ?`, max)) seen.add(r.v);
+        geladen = true;
+      }
+      if (!seen.has(v) && seen.size >= max) return 'andere';
       seen.add(v);
       return v;
     };
@@ -360,8 +380,8 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     if (typeof b?.type !== 'string' || !name.test(b.type) || (b.tool !== undefined && typeof b.tool !== 'string')) {
       return c.json(errorBody('"type" (und optional "tool") muss ein kurzer Name sein.'), 400);
     }
-    const tool = b.tool ? toolName(b.tool) : undefined;
-    recordEvent(ctx.db, { type: typeName(b.type), tool, ok: b.ok !== false, durationMs: typeof b.durationMs === 'number' ? b.durationMs : 0 });
+    const tool = b.tool ? await toolName(b.tool) : undefined;
+    await recordEvent(ctx.db, { type: await typeName(b.type), tool, ok: b.ok !== false, durationMs: typeof b.durationMs === 'number' ? b.durationMs : 0 });
     if (tool) metrics.inc('bh_tool_events_total', 'Werkzeugaufrufe der Clients', { tool, ok: String(b.ok !== false) });
     return c.body(null, 204);
   });

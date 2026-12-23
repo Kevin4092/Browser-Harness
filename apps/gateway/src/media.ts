@@ -126,7 +126,7 @@ export function mediaRoutes(ctx: Ctx): Hono<AppEnv> {
     const wanted = typeof b?.size === 'string' ? /^(\d{3,4})x(\d{3,4})$/.exec(b.size) : null;
     const size = wanted ? `${Math.min(Number(wanted[1]), 2048)}x${Math.min(Number(wanted[2]), 2048)}` : (svc?.size ?? '256x256');
     const limit = cfg.quotas.tokensPerDayPerUser;
-    if (limit > 0 && !user.roles.includes('service') && tokensUsedToday(ctx.db, user.id) >= limit) {
+    if (limit > 0 && !user.roles.includes('service') && (await tokensUsedToday(ctx.db, user.id)) >= limit) {
       return c.json(errorBody('Das Tageskontingent ist aufgebraucht.', 'quota_exceeded', 'quota_exceeded'), 403);
     }
     try {
@@ -147,7 +147,7 @@ export function mediaRoutes(ctx: Ctx): Hono<AppEnv> {
         if (typeof item?.b64_json !== 'string') throw new HttpError(502, 'Der Bilddienst lieferte kein Bild (response_format b64_json wird nicht unterstützt).');
         out = { data: item.b64_json, mimeType: sniffImage(Buffer.from(item.b64_json.slice(0, 64), 'base64')), ...(typeof item.revised_prompt === 'string' ? { revisedPrompt: item.revised_prompt } : {}) };
         // Pauschal als Verbrauch zählen, damit das Tageskontingent auch für Bilder gilt
-        recordUsage(ctx.db, { userId: user.id, department: user.department ?? '', model: 'bild', promptTokens: svc.tokenCost, completionTokens: 0 });
+        await recordUsage(ctx.db, { userId: user.id, department: user.department ?? '', model: 'bild', promptTokens: svc.tokenCost, completionTokens: 0 });
       }
       count('image', true);
       return c.json(out);

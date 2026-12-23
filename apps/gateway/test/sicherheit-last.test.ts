@@ -130,7 +130,7 @@ describe('Ereignisse, Bilder, Statistik', () => {
     for (const tool of ['mit.punkt', 'x'.repeat(65), ...Array.from({ length: 205 }, (_, i) => `w${i}`)]) {
       expect((await post(app, '/api/events', { type: 'tool', tool })).status).toBe(204);
     }
-    const rows = ctx.db.prepare('SELECT tool, SUM(count) AS n FROM events_daily GROUP BY tool').all() as { tool: string; n: number }[];
+    const rows = await ctx.db.all<{ tool: string; n: number }>('SELECT tool, SUM(count) AS n FROM events_daily GROUP BY tool');
     expect(rows).toHaveLength(201);
     expect(rows.find((r) => r.tool === 'andere')!.n).toBe(7);
   });

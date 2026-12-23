@@ -28,19 +28,15 @@ type Exec =
   | { kind: 'stream'; body: ReadableStream<Uint8Array> };
 
 /** Reicht einen SSE-Strom unverändert durch und liest dabei nur das Usage-Feld mit. */
-function meterStream(src: ReadableStream<Uint8Array>, onEnd: (usage: Usage | undefined, completionChars: number) => void): ReadableStream<Uint8Array> {
+function meterStream(src: ReadableStream<Uint8Array>, onEnd: (usage: Usage | undefined, completionChars: number) => Promise<void>): ReadableStream<Uint8Array> {
   const reader = src.getReader();
   const dec = new TextDecoder();
   let buf = '';
   let usage: Usage | undefined;
   let chars = 0;
-  let ended = false;
-  const finish = () => {
-    if (!ended) {
-      ended = true;
-      onEnd(usage, chars);
-    }
-  };
+  let ended: Promise<void> | undefined;
+  // Erst zählen, dann den Strom schließen: Wer das Ende sieht, sieht auch den Verbrauch
+  const finish = () => (ended ??= onEnd(usage, chars).catch((e) => console.error('Abschluss einer Anfrage fehlgeschlagen:', (e as Error).message)));
   const scan = (text: string) => {
     buf += text;
     let i: number;
@@ -68,19 +64,19 @@ function meterStream(src: ReadableStream<Uint8Array>, onEnd: (usage: Usage | und
       try {
         const { value, done } = await reader.read();
         if (done) {
-          finish();
+          await finish();
           ctrl.close();
           return;
         }
         scan(dec.decode(value, { stream: true }));
         ctrl.enqueue(value);
       } catch (e) {
-        finish();
+        await finish();
         ctrl.error(e);
       }
     },
     cancel(reason) {
-      finish();
+      void finish();
       return reader.cancel(reason);
     },
   });
@@ -98,12 +94,12 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     }),
   );
 
-  function countUsage(model: ModelEntry, user: GatewayUser, body: any, usage: Usage | undefined, completionChars: number, outcome: string) {
+  async function countUsage(model: ModelEntry, user: GatewayUser, body: any, usage: Usage | undefined, completionChars: number, outcome: string) {
     const promptChars = JSON.stringify(body.messages ?? '').length;
     const prompt = usage?.prompt_tokens ?? Math.ceil(promptChars / (model.profile.charsPerToken ?? 3.5));
     const completion = usage?.completion_tokens ?? Math.ceil(completionChars / (model.profile.charsPerToken ?? 3.5));
     try {
-      recordUsage(ctx.db, { userId: user.id, department: user.department ?? '', model: model.id, promptTokens: prompt, completionTokens: completion });
+      await recordUsage(ctx.db, { userId: user.id, department: user.department ?? '', model: model.id, promptTokens: prompt, completionTokens: completion });
     } catch (e) {
       console.error('Verbrauch konnte nicht gespeichert werden:', (e as Error).message);
     }
@@ -112,9 +108,9 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     ctx.metrics.inc('bh_chat_tokens_total', 'Verbrauchte Token', { model: model.id, type: 'completion' }, completion);
   }
 
-  const overQuota = (user: GatewayUser): boolean => {
+  const overQuota = async (user: GatewayUser): Promise<boolean> => {
     const limit = cfg.quotas.tokensPerDayPerUser;
-    if (limit <= 0 || user.roles.includes('service') || tokensUsedToday(ctx.db, user.id) < limit) return false;
+    if (limit <= 0 || user.roles.includes('service') || (await tokensUsedToday(ctx.db, user.id)) < limit) return false;
     ctx.metrics.inc('bh_quota_rejections_total', 'Wegen Tageskontingent abgelehnte Anfragen');
     return true;
   };
@@ -130,7 +126,14 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     };
 
     // Während des Wartens kann das Kontingent durch frühere Anfragen aufgebraucht worden sein
-    if (overQuota(user)) {
+    let erschoepft: boolean;
+    try {
+      erschoepft = await overQuota(user);
+    } catch (e) {
+      lease.release();
+      throw e;
+    }
+    if (erschoepft) {
       lease.release();
       return { kind: 'error', status: 403, message: QUOTA_MESSAGE, type: 'quota_exceeded', code: 'quota_exceeded' };
     }
@@ -146,7 +149,7 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
       };
       if (!wantStream) {
         const json = renderJson(reply, o) as { usage: Usage };
-        countUsage(model, user, body, json.usage, 0, 'ok');
+        await countUsage(model, user, body, json.usage, 0, 'ok');
         lease.release();
         return { kind: 'json', json };
       }
@@ -165,8 +168,8 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
       });
       return {
         kind: 'stream',
-        body: meterStream(src, (usage, chars) => {
-          countUsage(model, user, body, usage, chars, signal.aborted ? 'aborted' : 'ok');
+        body: meterStream(src, async (usage, chars) => {
+          await countUsage(model, user, body, usage, chars, signal.aborted ? 'aborted' : 'ok');
           lease.release();
         }),
       };
@@ -210,14 +213,14 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!wantStream || !res.body) {
       const json: any = await res.json().catch(() => null);
       if (!json) return fail(502, 'Ungültige Antwort des Modellservers.');
-      countUsage(model, user, body, json.usage, JSON.stringify(json.choices ?? '').length, 'ok');
+      await countUsage(model, user, body, json.usage, JSON.stringify(json.choices ?? '').length, 'ok');
       lease.release();
       return { kind: 'json', json };
     }
     return {
       kind: 'stream',
-      body: meterStream(res.body, (usage, chars) => {
-        countUsage(model, user, body, usage, chars, signal.aborted ? 'aborted' : 'ok');
+      body: meterStream(res.body, async (usage, chars) => {
+        await countUsage(model, user, body, usage, chars, signal.aborted ? 'aborted' : 'ok');
         lease.release();
       }),
     };
@@ -241,7 +244,7 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     const priority: Priority = c.req.header('x-bh-priority') === 'background' ? 'background' : 'interactive';
     const wantStream = body.stream === true;
 
-    if (overQuota(user)) return c.json(errorBody(QUOTA_MESSAGE, 'quota_exceeded', 'quota_exceeded'), 403);
+    if (await overQuota(user)) return c.json(errorBody(QUOTA_MESSAGE, 'quota_exceeded', 'quota_exceeded'), 403);
 
     const toResponse = (e: Exec): Response => {
       if (e.kind === 'error') return c.json(errorBody(e.message, e.type, e.code), e.status as 400);

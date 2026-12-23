@@ -19,6 +19,7 @@ import type {
 } from '@bh/model-client';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
+import type { Sql } from './db.js';
 import { hasCompanyAccess } from './auth.js';
 import { backfillVectors, findHit, fold, ftsIndex, ftsRemove, ftsSearch, ftsSync, removeVectors, rrf, scheduleIndexing, searchTerms, snippetAt, vectorSearch } from './knowledge-search.js';
 
@@ -51,57 +52,96 @@ interface EntryRow {
   updated: number;
 }
 
-/** Rolle des Nutzers in einer Sammlung oder null, wenn sie ihm verborgen bleibt. */
-export function kbRole(db: Ctx['db'], b: { id: string; owner_id: string; visibility: string; department: string; default_role: 'reader' | 'editor' }, u: GatewayUser): KnowledgeRole | null {
+type RoleFields = { id: string; owner_id: string; visibility: string; department: string; default_role: 'reader' | 'editor' };
+
+/** Rolle aus Sammlung und (falls vorhanden) Mitgliedschaft des Nutzers. */
+function roleFrom(b: RoleFields, u: GatewayUser, member: 'editor' | 'reader' | undefined): KnowledgeRole | null {
   if (b.owner_id === u.id) return 'owner';
   let best: KnowledgeRole | null = null;
   const bump = (x: KnowledgeRole) => {
     if (!best || RANK[x] > RANK[best]) best = x;
   };
-  const m = db.prepare('SELECT role FROM kb_members WHERE base_id = ? AND user_id = ?').get(b.id, u.id) as { role: 'editor' | 'reader' } | undefined;
-  if (m) bump(m.role);
+  if (member) bump(member);
   if (b.visibility === 'company' && hasCompanyAccess(u)) bump(b.default_role);
   if (b.visibility === 'department' && b.department && u.department === b.department) bump(b.default_role);
   return best;
 }
 
+/** Rolle des Nutzers in einer Sammlung oder null, wenn sie ihm verborgen bleibt. */
+export async function kbRole(db: Sql, b: RoleFields, u: GatewayUser): Promise<KnowledgeRole | null> {
+  const m = await db.get<{ role: 'editor' | 'reader' }>('SELECT role FROM kb_members WHERE base_id = ? AND user_id = ?', b.id, u.id);
+  return roleFrom(b, u, m?.role);
+}
+
+/** Alle lesbaren Sammlungen mit der Rolle des Nutzers; zwei Abfragen statt einer je Sammlung. */
+async function readable(db: Sql, u: GatewayUser): Promise<{ b: KbRow; role: KnowledgeRole }[]> {
+  const bases = await db.all<KbRow>('SELECT * FROM kb ORDER BY name');
+  const member = new Map((await db.all<{ base_id: string; role: 'editor' | 'reader' }>('SELECT base_id, role FROM kb_members WHERE user_id = ?', u.id)).map((m) => [m.base_id, m.role]));
+  return bases.flatMap((b) => {
+    const role = roleFrom(b, u, member.get(b.id));
+    return role ? [{ b, role }] : [];
+  });
+}
+
 /** Lesbare Sammlungen (ID und Name), z. B. zum Auflösen von Verweisen in Assistenten. */
-export function readableBases(db: Ctx['db'], u: GatewayUser): { id: string; name: string }[] {
-  return (db.prepare('SELECT * FROM kb').all() as any[]).filter((b) => kbRole(db, b, u)).map((b) => ({ id: b.id, name: b.name }));
+export async function readableBases(db: Sql, u: GatewayUser): Promise<{ id: string; name: string }[]> {
+  return (await readable(db, u)).map(({ b }) => ({ id: b.id, name: b.name }));
 }
 
 /** Merkt sich Nutzer für die Kollegensuche (höchstens stündlich je Nutzer, wenn sich nichts ändert). */
-export function touchUser(ctx: Ctx, seen: Map<string, string>, u: GatewayUser): void {
+export async function touchUser(ctx: Ctx, seen: Map<string, string>, u: GatewayUser): Promise<void> {
   if (u.roles.includes('service')) return;
   const sig = `${u.name}|${u.department ?? ''}`;
   const last = seen.get(u.id);
   if (last === sig) return;
   seen.set(u.id, sig);
-  ctx.db
-    .prepare('INSERT INTO users_dir(id,name,department,last_seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, department=excluded.department, last_seen=excluded.last_seen')
-    .run(u.id, u.name, u.department ?? '', Date.now());
+  try {
+    await ctx.db.run(
+      'INSERT INTO users_dir(id,name,department,last_seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, department=excluded.department, last_seen=excluded.last_seen',
+      u.id,
+      u.name,
+      u.department ?? '',
+      Date.now(),
+    );
+  } catch (e) {
+    // Nur das Verzeichnis: die Anfrage selbst (auch /healthz) soll daran nicht scheitern
+    seen.delete(u.id);
+    console.error('Nutzerverzeichnis nicht aktualisiert:', (e as Error).message);
+  }
 }
 
 export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const db = ctx.db;
-  ftsSync(db);
+  // Index einmal abgleichen; scheitert das (Datenbank weg), bei der nächsten Anfrage erneut
+  let abgleich: Promise<void> | undefined;
+  const abgeglichen = () =>
+    (abgleich ??= ftsSync(db).catch((e) => {
+      abgleich = undefined;
+      console.error('Suchindex nicht abgeglichen:', (e as Error).message);
+    }));
+  void abgeglichen();
+  r.use('*', async (_c, next) => {
+    await abgeglichen();
+    await next();
+  });
   setTimeout(() => backfillVectors(ctx), 500).unref(); // fehlende Vektoren im Hintergrund nachziehen
-  const reindex = (id: string) => {
-    const row = db.prepare('SELECT id, base_id, title, content, tags FROM kb_entries WHERE id = ?').get(id) as unknown as Parameters<typeof ftsIndex>[1];
-    ftsIndex(db, row);
-    scheduleIndexing(ctx, row);
+  /** Volltext neu, alte Vektoren weg; gehört in die Transaktion, die den Eintrag schreibt */
+  const reindex = async (t: Sql, id: string): Promise<EntryRow> => {
+    const row = (await t.get<EntryRow>('SELECT * FROM kb_entries WHERE id = ?', id))!;
+    await ftsIndex(t, db.art, row);
+    await removeVectors(t, id);
+    return row;
   };
   const json = bodyLimit({ maxSize: ctx.config.limits.jsonBodyBytes, onError: (c) => c.json(errorBody('Die Anfrage ist zu groß.'), 413) });
 
-  const membersOf = (id: string): KnowledgeMember[] =>
-    (db.prepare('SELECT user_id, name, role FROM kb_members WHERE base_id = ? ORDER BY name').all(id) as any[]).map((m) => ({ userId: m.user_id, name: m.name || undefined, role: m.role }));
+  const membersOf = async (t: Sql, id: string): Promise<KnowledgeMember[]> =>
+    (await t.all<{ user_id: string; name: string; role: 'editor' | 'reader' }>('SELECT user_id, name, role FROM kb_members WHERE base_id = ? ORDER BY name', id)).map((m) => ({ userId: m.user_id, name: m.name || undefined, role: m.role }));
 
-  const roleOf = (b: KbRow, u: GatewayUser): KnowledgeRole | null => kbRole(db, b, u);
-
-  function view(b: KbRow, role: KnowledgeRole): KnowledgeBase {
-    const n = (db.prepare('SELECT COUNT(*) AS n FROM kb_entries WHERE base_id = ?').get(b.id) as { n: number }).n;
-    const lastEntry = (db.prepare('SELECT MAX(updated) AS u FROM kb_entries WHERE base_id = ?').get(b.id) as { u: number | null }).u ?? 0;
+  async function view(t: Sql, b: KbRow, role: KnowledgeRole): Promise<KnowledgeBase> {
+    const stats = (await t.get<{ n: number; u: number | null }>('SELECT COUNT(*) AS n, MAX(updated) AS u FROM kb_entries WHERE base_id = ?', b.id))!;
+    const n = stats.n;
+    const lastEntry = stats.u ?? 0;
     return {
       id: b.id,
       name: b.name,
@@ -110,7 +150,7 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
       visibility: b.visibility,
       ...(b.visibility === 'department' ? { department: b.department } : {}),
       defaultRole: b.default_role,
-      members: membersOf(b.id),
+      members: await membersOf(t, b.id),
       myRole: role,
       entryCount: n,
       updated: Math.max(b.updated, lastEntry),
@@ -118,16 +158,19 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
   }
 
   /** Lädt die Sammlung und prüft die Mindestrolle; sonst Fehlerantwort. */
-  function access(c: any, min: KnowledgeRole): { b: KbRow; role: KnowledgeRole } | Response {
+  async function access(c: any, t: Sql, min: KnowledgeRole): Promise<{ b: KbRow; role: KnowledgeRole } | Response> {
     const u = c.get('user') as GatewayUser;
-    const b = db.prepare('SELECT * FROM kb WHERE id = ?').get(c.req.param('id')) as KbRow | undefined;
-    const role = b ? roleOf(b, u) : null;
+    const b = await t.get<KbRow>('SELECT * FROM kb WHERE id = ?', c.req.param('id'));
+    const role = b ? await kbRole(t, b, u) : null;
     if (!b || !role) return c.json(errorBody('Sammlung nicht gefunden.'), 404);
     if (RANK[role] < RANK[min]) return c.json(errorBody(min === 'owner' ? 'Das darf nur der Besitzer.' : 'Dafür fehlt die Schreibberechtigung.', 'forbidden'), 403);
     return { b, role };
   }
 
-  function cleanMembers(v: unknown, ownerId: string, visible: boolean): KnowledgeMember[] | string {
+  /** Prüfen, lesen und schreiben an einer Sammlung: je Sammlung nacheinander, auch über Instanzen */
+  const locked = <T>(c: any, fn: (t: Sql) => Promise<T>) => db.tx(fn, `kb:${c.req.param('id')}`);
+
+  async function cleanMembers(v: unknown, ownerId: string, visible: boolean): Promise<KnowledgeMember[] | string> {
     if (v === undefined) return [];
     if (!Array.isArray(v) || v.length > 200) return '"members" muss eine Liste mit höchstens 200 Einträgen sein.';
     const out = new Map<string, KnowledgeMember>();
@@ -135,16 +178,15 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
       if (!m || typeof m.userId !== 'string' || !m.userId || !['editor', 'reader'].includes(m.role)) return 'Jedes Mitglied braucht "userId" und "role" (editor oder reader).';
       if (m.userId === ownerId) continue;
       // Ohne Verzeichniszugriff keine Namen zu fremden Kennungen nachschlagen
-      const known = visible ? (db.prepare('SELECT name FROM users_dir WHERE id = ?').get(m.userId) as { name: string } | undefined) : undefined;
+      const known = visible ? await db.get<{ name: string }>('SELECT name FROM users_dir WHERE id = ?', m.userId) : undefined;
       out.set(m.userId, { userId: m.userId, name: known?.name ?? (typeof m.name === 'string' ? m.name.slice(0, 100) : undefined), role: m.role });
     }
     return [...out.values()];
   }
 
-  const saveMembers = (id: string, members: KnowledgeMember[]) => {
-    db.prepare('DELETE FROM kb_members WHERE base_id = ?').run(id);
-    const ins = db.prepare('INSERT INTO kb_members(base_id,user_id,name,role) VALUES(?,?,?,?)');
-    for (const m of members) ins.run(id, m.userId, m.name ?? '', m.role);
+  const saveMembers = async (t: Sql, id: string, members: KnowledgeMember[]) => {
+    await t.run('DELETE FROM kb_members WHERE base_id = ?', id);
+    for (const m of members) await t.run('INSERT INTO kb_members(base_id,user_id,name,role) VALUES(?,?,?,?)', id, m.userId, m.name ?? '', m.role);
   };
 
   const readJson = async (c: any): Promise<any | null> => {
@@ -157,13 +199,10 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
   };
 
   // ---------------------------------------------------------------- Sammlungen
-  r.get('/', (c) => {
+  r.get('/', async (c) => {
     const u = c.get('user')!;
     const bases: KnowledgeBase[] = [];
-    for (const b of db.prepare('SELECT * FROM kb ORDER BY name').all() as unknown as KbRow[]) {
-      const role = roleOf(b, u);
-      if (role) bases.push(view(b, role));
-    }
+    for (const { b, role } of await readable(db, u)) bases.push(await view(db, b, role));
     return c.json({ bases });
   });
 
@@ -176,67 +215,77 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     if (b.visibility === 'department' && !u.department) return c.json(errorBody('Für eine Abteilungssammlung braucht dein Konto eine Abteilung.'), 400);
     if (b.visibility === 'company' && !hasCompanyAccess(u)) return c.json(errorBody(NO_COMPANY, 'forbidden'), 403);
     const description = typeof b.description === 'string' ? b.description.slice(0, 500) : '';
-    const members = cleanMembers(b.members, u.id, hasCompanyAccess(u));
+    const members = await cleanMembers(b.members, u.id, hasCompanyAccess(u));
     if (typeof members === 'string') return c.json(errorBody(members), 400);
-    const mine = (db.prepare('SELECT COUNT(*) AS n FROM kb WHERE owner_id = ?').get(u.id) as { n: number }).n;
-    if (mine >= 100) return c.json(errorBody('Du hast bereits 100 Sammlungen angelegt.'), 413);
     const id = crypto.randomUUID();
     const now = Date.now();
-    db.prepare('INSERT INTO kb(id,name,description,owner_id,owner_name,visibility,department,default_role,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)').run(
-      id,
-      name,
-      description,
-      u.id,
-      u.name,
-      b.visibility,
-      b.visibility === 'department' ? (u.department ?? '') : '',
-      b.defaultRole === 'editor' ? 'editor' : 'reader',
-      now,
-      now,
-    );
-    saveMembers(id, members);
-    return c.json(view(db.prepare('SELECT * FROM kb WHERE id = ?').get(id) as unknown as KbRow, 'owner'), 201);
+    return db.tx(async (t) => {
+      const { n } = (await t.get<{ n: number }>('SELECT COUNT(*) AS n FROM kb WHERE owner_id = ?', u.id))!;
+      if (n >= 100) return c.json(errorBody('Du hast bereits 100 Sammlungen angelegt.'), 413);
+      await t.run(
+        'INSERT INTO kb(id,name,description,owner_id,owner_name,visibility,department,default_role,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        id,
+        name,
+        description,
+        u.id,
+        u.name,
+        b.visibility,
+        b.visibility === 'department' ? (u.department ?? '') : '',
+        b.defaultRole === 'editor' ? 'editor' : 'reader',
+        now,
+        now,
+      );
+      await saveMembers(t, id, members);
+      return c.json(await view(t, (await t.get<KbRow>('SELECT * FROM kb WHERE id = ?', id))!, 'owner'), 201);
+    }, `kb-besitzer:${u.id}`);
   });
 
   r.patch('/:id', json, async (c) => {
-    const a = access(c, 'owner');
-    if (a instanceof Response) return a;
+    const early = await access(c, db, 'owner');
+    if (early instanceof Response) return early;
     const u = c.get('user')!;
     const b = await readJson(c);
     if (!b) return c.json(errorBody('Ungültiges JSON.'), 400);
-    const row = { ...a.b };
+    const patch: Partial<KbRow> = {};
     if (b.name !== undefined) {
       if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 100) return c.json(errorBody('"name" ist ungültig.'), 400);
-      row.name = b.name.trim();
+      patch.name = b.name.trim();
     }
-    if (b.description !== undefined) row.description = String(b.description).slice(0, 500);
+    if (b.description !== undefined) patch.description = String(b.description).slice(0, 500);
     if (b.visibility !== undefined) {
       if (!VIS.includes(b.visibility)) return c.json(errorBody(`"visibility" muss ${VIS.join(', ')} sein.`), 400);
       if (b.visibility === 'department' && !u.department) return c.json(errorBody('Für eine Abteilungssammlung braucht dein Konto eine Abteilung.'), 400);
       if (b.visibility === 'company' && !hasCompanyAccess(u)) return c.json(errorBody(NO_COMPANY, 'forbidden'), 403);
-      row.visibility = b.visibility;
-      row.department = b.visibility === 'department' ? (u.department ?? '') : '';
+      patch.visibility = b.visibility;
+      patch.department = b.visibility === 'department' ? (u.department ?? '') : '';
     }
-    if (b.defaultRole !== undefined) row.default_role = b.defaultRole === 'editor' ? 'editor' : 'reader';
+    if (b.defaultRole !== undefined) patch.default_role = b.defaultRole === 'editor' ? 'editor' : 'reader';
+    let members: KnowledgeMember[] | undefined;
     if (b.members !== undefined) {
-      const m = cleanMembers(b.members, u.id, hasCompanyAccess(u));
+      const m = await cleanMembers(b.members, u.id, hasCompanyAccess(u));
       if (typeof m === 'string') return c.json(errorBody(m), 400);
-      saveMembers(row.id, m);
+      members = m;
     }
-    db.prepare('UPDATE kb SET name=?, description=?, visibility=?, department=?, default_role=?, updated=? WHERE id=?').run(row.name, row.description, row.visibility, row.department, row.default_role, Date.now(), row.id);
-    return c.json(view(db.prepare('SELECT * FROM kb WHERE id = ?').get(row.id) as unknown as KbRow, 'owner'));
+    return locked(c, async (t) => {
+      // Neu lesen: sonst überschriebe eine gleichzeitige Änderung die andere
+      const a = await access(c, t, 'owner');
+      if (a instanceof Response) return a;
+      const row = { ...a.b, ...patch };
+      if (members) await saveMembers(t, row.id, members);
+      await t.run('UPDATE kb SET name=?, description=?, visibility=?, department=?, default_role=?, updated=? WHERE id=?', row.name, row.description, row.visibility, row.department, row.default_role, Date.now(), row.id);
+      return c.json(await view(t, (await t.get<KbRow>('SELECT * FROM kb WHERE id = ?', row.id))!, 'owner'));
+    });
   });
 
-  r.delete('/:id', (c) => {
-    const a = access(c, 'owner');
-    if (a instanceof Response) return a;
-    db.prepare('DELETE FROM kb_fts WHERE base_id = ?').run(a.b.id);
-    db.prepare('DELETE FROM kb_chunks WHERE base_id = ?').run(a.b.id);
-    db.prepare('DELETE FROM kb_entries WHERE base_id = ?').run(a.b.id);
-    db.prepare('DELETE FROM kb_members WHERE base_id = ?').run(a.b.id);
-    db.prepare('DELETE FROM kb WHERE id = ?').run(a.b.id);
-    return c.json({ ok: true });
-  });
+  r.delete('/:id', (c) =>
+    locked(c, async (t) => {
+      const a = await access(c, t, 'owner');
+      if (a instanceof Response) return a;
+      for (const table of ['kb_fts', 'kb_chunks', 'kb_entries', 'kb_members']) await t.run(`DELETE FROM ${table} WHERE base_id = ?`, a.b.id);
+      await t.run('DELETE FROM kb WHERE id = ?', a.b.id);
+      return c.json({ ok: true });
+    }),
+  );
 
   // ---------------------------------------------------------------- Suche über alle Sammlungen
   // Rechte werden zuerst geprüft: gesucht wird nur in Sammlungen, die der Nutzer lesen darf.
@@ -249,18 +298,18 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     const limit = Math.min(Math.max(Number(b?.limit) || 8, 1), 25);
     const only = Array.isArray(b?.baseIds) ? new Set(b.baseIds.map(String)) : null;
     const names = new Map<string, string>();
-    for (const base of db.prepare('SELECT * FROM kb').all() as unknown as KbRow[]) {
-      if ((!only || only.has(base.id)) && roleOf(base, u)) names.set(base.id, base.name);
+    for (const { b: base } of await readable(db, u)) {
+      if (!only || only.has(base.id)) names.set(base.id, base.name);
     }
     const ids = [...names.keys()];
-    const fts = ftsSearch(db, ts, ids, 50);
+    const fts = await ftsSearch(db, ts, ids, 50);
     const vec = await vectorSearch(ctx, query, ids, 50); // leer ohne Embedding-Dienst oder bei Fehler
     const fused = rrf([fts.map((h) => h.entryId), vec.map((h) => h.entryId)]);
     const vecByEntry = new Map(vec.map((h) => [h.entryId, h]));
     const top = [...fused.entries()].sort((x, y) => y[1] - x[1]).slice(0, limit);
     const results: KnowledgeSearchResult[] = [];
     for (const [entryId, score] of top) {
-      const e = db.prepare('SELECT * FROM kb_entries WHERE id = ?').get(entryId) as EntryRow | undefined;
+      const e = await db.get<EntryRow>('SELECT * FROM kb_entries WHERE id = ?', entryId);
       if (!e || !names.has(e.base_id)) continue;
       let at = findHit(e.content, query);
       if (at < 0) at = vecByEntry.get(entryId)?.start ?? 0;
@@ -280,25 +329,24 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     updated: e.updated,
   });
 
-  r.get('/:id/entries', (c) => {
-    const a = access(c, 'reader');
+  r.get('/:id/entries', async (c) => {
+    const a = await access(c, db, 'reader');
     if (a instanceof Response) return a;
     const q = c.req.query('q')?.trim();
     const ts = q ? searchTerms(q) : [];
     const out: KnowledgeEntrySummary[] = [];
     if (ts.length) {
-      for (const h of ftsSearch(db, ts, [a.b.id], 200)) {
-        const e = db.prepare('SELECT * FROM kb_entries WHERE id = ?').get(h.entryId) as EntryRow | undefined;
+      for (const h of await ftsSearch(db, ts, [a.b.id], 200)) {
+        const e = await db.get<EntryRow>('SELECT * FROM kb_entries WHERE id = ?', h.entryId);
         if (e) out.push(summary(e, snippetAt(e.content, Math.max(0, findHit(e.content, q!)))));
       }
     } else {
-      const rows = db.prepare('SELECT * FROM kb_entries WHERE base_id = ? ORDER BY updated DESC LIMIT 500').all(a.b.id) as unknown as EntryRow[];
-      for (const e of rows) out.push(summary(e, snippetAt(e.content, 0)));
+      for (const e of await db.all<EntryRow>('SELECT * FROM kb_entries WHERE base_id = ? ORDER BY updated DESC LIMIT 500', a.b.id)) out.push(summary(e, snippetAt(e.content, 0)));
     }
     return c.json({ entries: out });
   });
 
-  const entryOf = (c: any, baseId: string): EntryRow | undefined => db.prepare('SELECT * FROM kb_entries WHERE id = ? AND base_id = ?').get(c.req.param('entryId'), baseId) as EntryRow | undefined;
+  const entryOf = (c: any, t: Sql, baseId: string) => t.get<EntryRow>('SELECT * FROM kb_entries WHERE id = ? AND base_id = ?', c.req.param('entryId'), baseId);
   const fullEntry = (e: EntryRow): KnowledgeEntry => ({
     id: e.id,
     baseId: e.base_id,
@@ -311,10 +359,10 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     created: e.created,
   });
 
-  r.get('/:id/entries/:entryId', (c) => {
-    const a = access(c, 'reader');
+  r.get('/:id/entries/:entryId', async (c) => {
+    const a = await access(c, db, 'reader');
     if (a instanceof Response) return a;
-    const e = entryOf(c, a.b.id);
+    const e = await entryOf(c, db, a.b.id);
     return e ? c.json(fullEntry(e)) : c.json(errorBody('Eintrag nicht gefunden.'), 404);
   });
 
@@ -331,42 +379,63 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
   }
 
   r.post('/:id/entries', json, async (c) => {
-    const a = access(c, 'editor');
-    if (a instanceof Response) return a;
+    const early = await access(c, db, 'editor');
+    if (early instanceof Response) return early;
     const u = c.get('user')!;
     const e = cleanEntry(await readJson(c));
     if (typeof e === 'string') return c.json(errorBody(e), 400);
-    const n = (db.prepare('SELECT COUNT(*) AS n FROM kb_entries WHERE base_id = ?').get(a.b.id) as { n: number }).n;
-    if (n >= 5000) return c.json(errorBody('Die Sammlung enthält bereits 5000 Einträge.'), 413);
     const id = crypto.randomUUID();
     const now = Date.now();
-    db.prepare('INSERT INTO kb_entries(id,base_id,title,content,tags,source,author_id,author_name,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, a.b.id, e.title, e.content, JSON.stringify(e.tags), e.source ?? null, u.id, u.name, now, now);
-    reindex(id);
-    return c.json(fullEntry(db.prepare('SELECT * FROM kb_entries WHERE id = ?').get(id) as unknown as EntryRow), 201);
+    let row: EntryRow | undefined;
+    const res = await locked(c, async (t) => {
+      // Unter der Sperre erneut: die Sammlung kann inzwischen gelöscht sein, sonst bliebe ein verwaister Eintrag
+      const a = await access(c, t, 'editor');
+      if (a instanceof Response) return a;
+      const { n } = (await t.get<{ n: number }>('SELECT COUNT(*) AS n FROM kb_entries WHERE base_id = ?', a.b.id))!;
+      if (n >= 5000) return c.json(errorBody('Die Sammlung enthält bereits 5000 Einträge.'), 413);
+      await t.run(
+        'INSERT INTO kb_entries(id,base_id,title,content,tags,source,author_id,author_name,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        id, a.b.id, e.title, e.content, JSON.stringify(e.tags), e.source ?? null, u.id, u.name, now, now,
+      );
+      row = await reindex(t, id);
+      return c.json(fullEntry(row), 201);
+    });
+    if (row) scheduleIndexing(ctx, row);
+    return res;
   });
 
   r.put('/:id/entries/:entryId', json, async (c) => {
-    const a = access(c, 'editor');
-    if (a instanceof Response) return a;
-    const old = entryOf(c, a.b.id);
-    if (!old) return c.json(errorBody('Eintrag nicht gefunden.'), 404);
+    const early = await access(c, db, 'editor');
+    if (early instanceof Response) return early;
+    if (!(await entryOf(c, db, early.b.id))) return c.json(errorBody('Eintrag nicht gefunden.'), 404);
     const e = cleanEntry(await readJson(c));
     if (typeof e === 'string') return c.json(errorBody(e), 400);
-    db.prepare('UPDATE kb_entries SET title=?, content=?, tags=?, source=?, updated=? WHERE id=?').run(e.title, e.content, JSON.stringify(e.tags), e.source ?? old.source, Date.now(), old.id);
-    reindex(old.id);
-    return c.json(fullEntry(db.prepare('SELECT * FROM kb_entries WHERE id = ?').get(old.id) as unknown as EntryRow));
+    let row: EntryRow | undefined;
+    const res = await locked(c, async (t) => {
+      const a = await access(c, t, 'editor');
+      if (a instanceof Response) return a;
+      const old = await entryOf(c, t, a.b.id);
+      if (!old) return c.json(errorBody('Eintrag nicht gefunden.'), 404);
+      await t.run('UPDATE kb_entries SET title=?, content=?, tags=?, source=?, updated=? WHERE id=?', e.title, e.content, JSON.stringify(e.tags), e.source ?? old.source, Date.now(), old.id);
+      row = await reindex(t, old.id);
+      return c.json(fullEntry(row));
+    });
+    if (row) scheduleIndexing(ctx, row);
+    return res;
   });
 
-  r.delete('/:id/entries/:entryId', (c) => {
-    const a = access(c, 'editor');
-    if (a instanceof Response) return a;
-    const old = entryOf(c, a.b.id);
-    if (!old) return c.json(errorBody('Eintrag nicht gefunden.'), 404);
-    db.prepare('DELETE FROM kb_entries WHERE id = ?').run(old.id);
-    ftsRemove(db, old.id);
-    removeVectors(db, old.id);
-    return c.json({ ok: true });
-  });
+  r.delete('/:id/entries/:entryId', (c) =>
+    locked(c, async (t) => {
+      const a = await access(c, t, 'editor');
+      if (a instanceof Response) return a;
+      const old = await entryOf(c, t, a.b.id);
+      if (!old) return c.json(errorBody('Eintrag nicht gefunden.'), 404);
+      await t.run('DELETE FROM kb_entries WHERE id = ?', old.id);
+      await ftsRemove(t, old.id);
+      await removeVectors(t, old.id);
+      return c.json({ ok: true });
+    }),
+  );
 
   return r;
 }
@@ -374,11 +443,11 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
 /** GET /api/users?q= — Kollegen zum Teilen suchen. */
 export function userDirectoryRoute(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
-  r.get('/', (c) => {
+  r.get('/', async (c) => {
     const me = c.get('user')!;
     if (!hasCompanyAccess(me)) return c.json({ users: [] });
     const q = fold(c.req.query('q') ?? '').trim();
-    const rows = ctx.db.prepare('SELECT id, name, department FROM users_dir WHERE id <> ? ORDER BY name').all(me.id) as { id: string; name: string; department: string }[];
+    const rows = await ctx.db.all<{ id: string; name: string; department: string }>('SELECT id, name, department FROM users_dir WHERE id <> ? ORDER BY name', me.id);
     const users: DirectoryUser[] = rows
       .filter((u) => !q || fold(u.name).includes(q) || fold(u.department).includes(q))
       .slice(0, 20)

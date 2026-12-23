@@ -9,12 +9,33 @@ import { installProcessGuards } from './process-guards.js';
 const config = loadConfig();
 const { app, ctx, close } = createApp({ config });
 
-function purge() {
-  purgeOld(ctx.db, config.stats.retentionDays);
-  // eingereichte Rückmeldungsfälle verfallen eigenständig (Vorgabe 180 Tage)
-  purgeFeedbackCases(ctx.db, config.feedback.caseRetentionDays);
+/** Erst lauschen, wenn die Datenbank erreichbar ist; im Cluster startet sie oft gleichzeitig. */
+async function warteAufDatenbank() {
+  for (let versuch = 1; ; versuch++) {
+    try {
+      return await ctx.db.bereit();
+    } catch (e) {
+      console.error(`Datenbank nicht erreichbar: ${(e as Error).message}${versuch < 30 ? ' Neuer Versuch in 2 Sekunden.' : ''}`);
+      if (versuch >= 30) {
+        console.error('Das Gateway wird beendet. Bitte BH_DATABASE_URL und den Datenbankserver prüfen.');
+        process.exit(1);
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
 }
-purge();
+await warteAufDatenbank();
+
+async function purge() {
+  try {
+    await purgeOld(ctx.db, config.stats.retentionDays);
+    // eingereichte Rückmeldungsfälle verfallen eigenständig (Vorgabe 180 Tage)
+    await purgeFeedbackCases(ctx.db, config.feedback.caseRetentionDays);
+  } catch (e) {
+    console.error('Alte Daten konnten nicht gelöscht werden:', (e as Error).message);
+  }
+}
+await purge();
 const purgeTimer = setInterval(purge, 24 * 3600_000);
 purgeTimer.unref();
 
@@ -22,6 +43,7 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
   console.log(`Browser-Harness-Gateway ${VERSION} läuft auf http://${info.address}:${info.port}`);
   console.log(`  Anmeldung: ${config.auth.mode === 'dev' ? 'Entwicklungsmodus (automatisch als „Entwickler“, Administrator)' : config.auth.providers.map((p) => `${p.label} (${p.type}${p.issuer ? ', ' + p.issuer : ''})`).join(', ')}`);
   console.log(`  Modelle:   ${config.models.map((m) => m.id).join(', ')} (Standard: ${config.defaultModel})`);
+  console.log(`  Datenbank: ${ctx.db.art === 'postgres' ? 'PostgreSQL' : 'SQLite'}`);
   console.log(`  Öffentliche URL: ${config.publicUrl}`);
   if (config.auth.mode === 'dev') console.log('  Achtung: Der Entwicklungsmodus ist nur für lokale Tests gedacht.');
 });
@@ -32,8 +54,7 @@ function shutdown(code = 0) {
   stopping = true;
   console.log('Gateway wird beendet …');
   server.close(() => {
-    ctx.db.close();
-    void closed.finally(() => process.exit(code));
+    void closed.then(() => ctx.db.close()).finally(() => process.exit(code));
   });
   // Browser-Sitzungen beenden; deren Streams halten den Server sonst offen
   const closed = close();

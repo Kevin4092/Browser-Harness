@@ -18,10 +18,10 @@ export interface InstructionOverrides {
   departments?: Record<string, string>;
 }
 
-/** Wirksame Anweisungen: in SQLite überschriebene Werte vor der Konfigurationsdatei. */
-export function effectiveInstructions(ctx: Ctx): { company?: string; departments: Record<string, string> } {
+/** Wirksame Anweisungen: in der Datenbank überschriebene Werte vor der Konfigurationsdatei. */
+export async function effectiveInstructions(ctx: Ctx): Promise<{ company?: string; departments: Record<string, string> }> {
   const c = ctx.config.instructions;
-  const o = kvGet<InstructionOverrides>(ctx.db, 'instructions');
+  const o = await kvGet<InstructionOverrides>(ctx.db, 'instructions');
   const departments: Record<string, string> = {};
   for (const [k, file] of Object.entries(c.departmentFiles)) {
     const t = readTextFile(file);
@@ -32,14 +32,14 @@ export function effectiveInstructions(ctx: Ctx): { company?: string; departments
   return { company: o?.company ?? c.company ?? readTextFile(c.companyFile), departments };
 }
 
-/** Aktive Ankündigungen: in SQLite gesetzte Liste hat Vorrang vor der Konfigurationsdatei; abgelaufene entfallen. */
-export function activeAnnouncements(ctx: Ctx): Announcement[] {
-  const list = kvGet<Announcement[]>(ctx.db, 'announcements') ?? ctx.config.announcements;
+/** Aktive Ankündigungen: in der Datenbank gesetzte Liste hat Vorrang vor der Konfigurationsdatei; abgelaufene entfallen. */
+export async function activeAnnouncements(ctx: Ctx): Promise<Announcement[]> {
+  const list = (await kvGet<Announcement[]>(ctx.db, 'announcements')) ?? ctx.config.announcements;
   return list.filter((a) => a.until === undefined || a.until > Date.now());
 }
 
-export function effectivePolicies(ctx: Ctx): PolicyRule[] {
-  return kvGet<PolicyRule[]>(ctx.db, 'policies') ?? ctx.config.policies;
+export async function effectivePolicies(ctx: Ctx): Promise<PolicyRule[]> {
+  return (await kvGet<PolicyRule[]>(ctx.db, 'policies')) ?? ctx.config.policies;
 }
 
 export function validatePolicies(v: unknown): PolicyRule[] | string {
@@ -65,24 +65,26 @@ export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
     await next();
   });
 
-  r.get('/stats', (c) => {
+  r.get('/stats', async (c) => {
     const to = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query('to') ?? '') ? c.req.query('to')! : dayKey();
     const from = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query('from') ?? '') ? c.req.query('from')! : dayKey(new Date(Date.now() - 29 * 86_400_000));
     const min = ctx.config.stats.minGroupSize;
     const db = ctx.db;
-    const q = (sql: string) => db.prepare(sql).all(from, to) as any[];
+    const q = (sql: string) => db.all<any>(sql, from, to);
 
-    const totals = db
-      .prepare('SELECT COALESCE(SUM(requests),0) AS requests, COALESCE(SUM(prompt_tokens),0) AS p, COALESCE(SUM(completion_tokens),0) AS c, COUNT(DISTINCT user_id) AS users FROM usage WHERE day BETWEEN ? AND ?')
-      .get(from, to) as any;
-    const byDay = q('SELECT day, SUM(requests) AS requests, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, COUNT(DISTINCT user_id) AS users FROM usage WHERE day BETWEEN ? AND ? GROUP BY day ORDER BY day').map((d) => ({
+    const totals = (await db.get<any>(
+      'SELECT COALESCE(SUM(requests),0) AS requests, COALESCE(SUM(prompt_tokens),0) AS p, COALESCE(SUM(completion_tokens),0) AS c, COUNT(DISTINCT user_id) AS users FROM usage WHERE day BETWEEN ? AND ?',
+      from,
+      to,
+    ))!;
+    const byDay = (await q('SELECT day, SUM(requests) AS requests, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, COUNT(DISTINCT user_id) AS users FROM usage WHERE day BETWEEN ? AND ? GROUP BY day ORDER BY day')).map((d) => ({
       day: d.day,
       requests: d.requests,
       promptTokens: d.p,
       completionTokens: d.c,
       activeUsers: d.users,
     }));
-    const byModel = q('SELECT model, SUM(requests) AS requests, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c FROM usage WHERE day BETWEEN ? AND ? GROUP BY model ORDER BY requests DESC').map((d) => ({
+    const byModel = (await q('SELECT model, SUM(requests) AS requests, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c FROM usage WHERE day BETWEEN ? AND ? GROUP BY model ORDER BY requests DESC')).map((d) => ({
       model: d.model,
       requests: d.requests,
       promptTokens: d.p,
@@ -90,7 +92,7 @@ export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
     }));
 
     // Abteilungen: kleine Gruppen zusammenfassen
-    const dept = q("SELECT department AS d, SUM(requests) AS requests, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, COUNT(DISTINCT user_id) AS users FROM usage WHERE day BETWEEN ? AND ? GROUP BY department");
+    const dept = await q("SELECT department AS d, SUM(requests) AS requests, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, COUNT(DISTINCT user_id) AS users FROM usage WHERE day BETWEEN ? AND ? GROUP BY department");
     const merged = new Map<string, { department: string; requests: number; tokens: number; activeUsers: number }>();
     for (const d of dept) {
       const small = d.users < min;
@@ -106,13 +108,13 @@ export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
     if (rest && rest.activeUsers < min) merged.delete(OTHERS(min));
     const byDepartment = [...merged.values()].sort((a, b) => b.tokens - a.tokens);
 
-    const byTool = q("SELECT tool, SUM(count) AS n, SUM(errors) AS e, SUM(total_ms) AS ms FROM events_daily WHERE day BETWEEN ? AND ? AND tool <> '' GROUP BY tool ORDER BY n DESC").map((t) => ({
+    const byTool = (await q("SELECT tool, SUM(count) AS n, SUM(errors) AS e, SUM(total_ms) AS ms FROM events_daily WHERE day BETWEEN ? AND ? AND tool <> '' GROUP BY tool ORDER BY n DESC")).map((t) => ({
       tool: t.tool,
       count: t.n,
       errors: t.e,
       avgMs: t.n ? Math.round(t.ms / t.n) : 0,
     }));
-    const events = q('SELECT day, type, SUM(count) AS n FROM events_daily WHERE day BETWEEN ? AND ? GROUP BY day, type ORDER BY day').map((e) => ({ day: e.day, type: e.type, count: e.n }));
+    const events = (await q('SELECT day, type, SUM(count) AS n FROM events_daily WHERE day BETWEEN ? AND ? GROUP BY day, type ORDER BY day')).map((e) => ({ day: e.day, type: e.type, count: e.n }));
 
     return c.json({
       range: { from, to },
@@ -131,14 +133,14 @@ export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
     const b: any = await c.req.json().catch(() => null);
     const list = validateAnnouncements(b?.announcements);
     if (!list) return c.json(errorBody('"announcements" muss eine Liste (höchstens 20) von Einträgen mit "text" (höchstens 1000 Zeichen) sein.'), 400);
-    kvSet(ctx.db, 'announcements', list);
+    await kvSet(ctx.db, 'announcements', list);
     return c.json({ ok: true });
   });
 
-  r.get('/config', (c) =>
+  r.get('/config', async (c) =>
     c.json({
-      instructions: effectiveInstructions(ctx),
-      policies: effectivePolicies(ctx),
+      instructions: await effectiveInstructions(ctx),
+      policies: await effectivePolicies(ctx),
       // Erweiterungen werden nur angezeigt; sie liegen als Dateien im Ordner extensionsDir
       extensions: loadExtensions(ctx.config.extensionsDir).map((x) => ({
         name: x.name,
@@ -166,14 +168,14 @@ export function adminRoutes(ctx: Ctx): Hono<AppEnv> {
       if (i.departments !== undefined && (typeof i.departments !== 'object' || Object.values(i.departments).some((v) => !ok(v)))) {
         return c.json(errorBody('"instructions.departments" muss ein Objekt Abteilung → Text sein.'), 400);
       }
-      kvSet(ctx.db, 'instructions', { company: i.company, departments: i.departments ?? {} } satisfies InstructionOverrides);
+      await kvSet(ctx.db, 'instructions', { company: i.company, departments: i.departments ?? {} } satisfies InstructionOverrides);
     }
     if (b?.policies !== undefined) {
       const p = validatePolicies(b.policies);
       if (typeof p === 'string') return c.json(errorBody(p), 400);
-      kvSet(ctx.db, 'policies', p);
+      await kvSet(ctx.db, 'policies', p);
     }
-    return c.json({ ok: true, instructions: effectiveInstructions(ctx), policies: effectivePolicies(ctx) });
+    return c.json({ ok: true, instructions: await effectiveInstructions(ctx), policies: await effectivePolicies(ctx) });
   });
 
   return r;

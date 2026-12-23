@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { AppEnv } from '../src/context.js';
-import { dayKey } from '../src/db.js';
+import { dayKey, type Db } from '../src/db.js';
 import { FEEDBACK_LIMITS, feedbackAdminRoutes, purgeFeedbackCases } from '../src/feedback.js';
 import { BASE, makeApp, post } from './helpers.js';
 
@@ -15,8 +15,8 @@ const ADMIN = { Authorization: `Bearer ${'c'.repeat(20)}` };
 const CASES_ON = { feedback: { casesEnabled: true } };
 const CASE = { question: 'Wie viele Zeilen hat Umsatz.xlsx?', answer: 'Die Datei hat 42 Zeilen.', tools: ['Read', 'Python'] };
 
-function rows(db: any, table: string): Record<string, unknown>[] {
-  return db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[];
+function rows(db: Db, table: string): Promise<Record<string, unknown>[]> {
+  return db.all(`SELECT * FROM ${table}`);
 }
 
 function req(app: any, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -34,12 +34,12 @@ describe('Rückmeldungen: Zählen', () => {
     expect((await post(app, '/api/feedback', { rating: 'up', model: 'testmodell' })).status).toBe(200);
     expect((await post(app, '/api/feedback', { rating: 'down', reason: 'falsch', model: 'testmodell' })).status).toBe(200);
     expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell' })).status).toBe(200);
-    const daily = rows(ctx.db, 'feedback_daily');
+    const daily = (await rows(ctx.db, 'feedback_daily'));
     const find = (rating: string, reason: string) => daily.find((r) => r.rating === rating && r.reason === reason);
     expect(find('up', '')).toMatchObject({ day: dayKey(), model: 'testmodell', count: 2 });
     expect(find('down', 'falsch')).toMatchObject({ count: 1 });
     expect(find('down', '')).toMatchObject({ count: 1 });
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(0);
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(0);
   });
 
   it('liefert Summen an Administratoren, Grund leer als null', async () => {
@@ -71,13 +71,13 @@ describe('Rückmeldungen: Zählen', () => {
     }
     const bad = await app.request(`${BASE}/api/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{kaputt' });
     expect(bad.status).toBe(400);
-    expect(rows(ctx.db, 'feedback_daily')).toHaveLength(0);
+    expect((await rows(ctx.db, 'feedback_daily'))).toHaveLength(0);
   });
 
   it('zählt eine Wertung für ein Modell, das nicht mehr eingerichtet ist, unter "unbekannt"', async () => {
     const { app, ctx } = makeApp();
     expect((await post(app, '/api/feedback', { rating: 'up', model: 'gibt-es-nicht' })).status).toBe(200);
-    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ model: 'unbekannt', count: 1 });
+    expect((await rows(ctx.db, 'feedback_daily'))[0]).toMatchObject({ model: 'unbekannt', count: 1 });
   });
 
   it('verlangt die Anmeldung', async () => {
@@ -91,14 +91,14 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
   it('speichert einen Fall nur mit "case"', async () => {
     const { app, ctx } = makeApp(CASES_ON);
     await post(app, '/api/feedback', { rating: 'down', reason: 'unvollstaendig', model: 'testmodell' });
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(0);
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(0);
     await post(app, '/api/feedback', { rating: 'down', reason: 'unvollstaendig', model: 'testmodell', case: CASE });
-    const cases = rows(ctx.db, 'feedback_cases');
+    const cases = (await rows(ctx.db, 'feedback_cases'));
     expect(cases).toHaveLength(1);
     expect(cases[0]).toMatchObject({ day: dayKey(), model: 'testmodell', rating: 'down', reason: 'unvollstaendig', question: CASE.question, answer: CASE.answer, status: 'neu' });
     expect(JSON.parse(String(cases[0]!.tools))).toEqual(['Read', 'Python']);
     // gezählt wird beide Male
-    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ count: 2 });
+    expect((await rows(ctx.db, 'feedback_daily'))[0]).toMatchObject({ count: 2 });
   });
 
   it('zählt ein nachgereichtes gutes Beispiel nicht doppelt', async () => {
@@ -106,15 +106,15 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
     await post(app, '/api/feedback', { rating: 'up', model: 'testmodell' });
     const res = await post(app, '/api/feedback', { rating: 'up', model: 'testmodell', followUp: true, case: CASE });
     expect(res.status).toBe(200);
-    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ count: 1 });
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(1);
+    expect((await rows(ctx.db, 'feedback_daily'))[0]).toMatchObject({ count: 1 });
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(1);
   });
 
   it('entfernt Anhang- und Ressourcenblöcke aus der Frage', async () => {
     const { app, ctx } = makeApp(CASES_ON);
     const question = 'Fasse zusammen.\n\n<anhang name="geheim.txt">\nVertraulich\n</anhang>\n<ressource server="wiki">\nIntern\n</ressource>';
     await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: { ...CASE, question } });
-    const c = rows(ctx.db, 'feedback_cases')[0]!;
+    const c = (await rows(ctx.db, 'feedback_cases'))[0]!;
     expect(c.question).toBe('Fasse zusammen.');
   });
 
@@ -122,9 +122,14 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
     const { app, ctx } = makeApp(CASES_ON);
     await post(app, '/api/feedback', { rating: 'down', reason: 'datei', model: 'testmodell', case: CASE, user: 'dev', session: 's-123', department: 'Entwicklung' });
     for (const table of ['feedback_daily', 'feedback_cases']) {
-      const cols = (ctx.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+      const cols = (
+        await ctx.db.all<{ name: string }>(
+          ctx.db.art === 'sqlite' ? `SELECT name FROM pragma_table_info('${table}')` : `SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '${table}'`,
+        )
+      ).map((c) => c.name);
+      expect(cols).toContain('model');
       expect(cols.some((c) => /user|department|session|name|email/i.test(c)), `${table}: ${cols.join(',')}`).toBe(false);
-      const dump = JSON.stringify(rows(ctx.db, table));
+      const dump = JSON.stringify((await rows(ctx.db, table)));
       for (const needle of ['dev', 'Entwickler', 'Entwicklung', 'entwickler@example.test', 's-123']) {
         expect(dump.includes(`"${needle}"`), `${table} enthält ${needle}`).toBe(false);
       }
@@ -145,7 +150,7 @@ describe('Rückmeldungen: eingereichte Fälle', () => {
     // 64 KB je Anfrage
     const big = await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: { ...CASE, answer: long(30000), question: long(8000), pad: long(40000) } });
     expect(big.status).toBe(413);
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(1);
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(1);
   });
 
   it('drosselt auf 30 Anfragen je Minute und Nutzer', async () => {
@@ -171,11 +176,11 @@ describe('Rückmeldungen: Fälle abgeschaltet (Vorgabe)', () => {
     const { app, ctx } = makeApp();
     expect(ctx.config.feedback.casesEnabled).toBe(false);
     expect((await post(app, '/api/feedback', { rating: 'down', reason: 'falsch', model: 'testmodell', case: CASE })).status).toBe(200);
-    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ count: 1 });
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(0);
+    expect((await rows(ctx.db, 'feedback_daily'))[0]).toMatchObject({ count: 1 });
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(0);
     expect((await post(app, '/api/feedback', { rating: 'up', model: 'testmodell', followUp: true, case: CASE })).status).toBe(404);
-    expect(rows(ctx.db, 'feedback_daily')).toHaveLength(1);
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(0);
+    expect((await rows(ctx.db, 'feedback_daily'))).toHaveLength(1);
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(0);
   });
 });
 
@@ -187,22 +192,25 @@ describe('Rückmeldungen: Obergrenzen für Fälle', () => {
     }
     // der 21. Fall wird gezählt, aber nicht gespeichert
     expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: CASE }, USER)).status).toBe(200);
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(20);
-    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ count: 21 });
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(20);
+    expect((await rows(ctx.db, 'feedback_daily'))[0]).toMatchObject({ count: 21 });
     // nachgereicht über der Grenze: abgewiesen, nicht gezählt
     expect((await post(app, '/api/feedback', { rating: 'up', model: 'testmodell', followUp: true, case: CASE }, USER)).status).toBe(429);
     // anderer Nutzer ist nicht betroffen
     expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: CASE }, ADMIN)).status).toBe(200);
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(21);
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(21);
   });
 
   it('speichert über der Gesamtgrenze keine weiteren Fälle', async () => {
     const { app, ctx } = makeApp(CASES_ON);
-    const ins = ctx.db.prepare("INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,'testmodell','down','','F','A','[]','neu')");
-    for (let i = 0; i < FEEDBACK_LIMITS.casesTotal; i++) ins.run(`c${i}`, dayKey());
+    await ctx.db.tx(async (t) => {
+      for (let i = 0; i < FEEDBACK_LIMITS.casesTotal; i++) {
+        await t.run("INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,'testmodell','down','','F','A','[]','neu')", `c${i}`, dayKey());
+      }
+    });
     expect((await post(app, '/api/feedback', { rating: 'down', model: 'testmodell', case: CASE })).status).toBe(200);
-    expect(rows(ctx.db, 'feedback_cases')).toHaveLength(FEEDBACK_LIMITS.casesTotal);
-    expect(rows(ctx.db, 'feedback_daily')[0]).toMatchObject({ count: 1 });
+    expect((await rows(ctx.db, 'feedback_cases'))).toHaveLength(FEEDBACK_LIMITS.casesTotal);
+    expect((await rows(ctx.db, 'feedback_daily'))[0]).toMatchObject({ count: 1 });
   });
 });
 
@@ -264,13 +272,13 @@ describe('Rückmeldungen: Verfall', () => {
 
   it('löscht abgelaufene Fälle und zeigt sie bis dahin nicht mehr an', async () => {
     const { app, ctx } = makeApp({ feedback: { caseRetentionDays: 180 } });
-    const ins = ctx.db.prepare("INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,?,?,'',?,?,'[]','neu')");
+    const ins = (...p: string[]) => ctx.db.run("INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,?,?,'',?,?,'[]','neu')", ...p);
     const ago = (days: number) => dayKey(new Date(Date.now() - days * 86_400_000));
-    ins.run('alt', ago(200), 'testmodell', 'down', 'Alte Frage', 'Alte Antwort');
-    ins.run('frisch', ago(10), 'testmodell', 'down', 'Neue Frage', 'Neue Antwort');
+    await ins('alt', ago(200), 'testmodell', 'down', 'Alte Frage', 'Alte Antwort');
+    await ins('frisch', ago(10), 'testmodell', 'down', 'Neue Frage', 'Neue Antwort');
     const shown = await (await req(app, 'GET', '/api/admin/feedback/cases')).json();
     expect(shown.cases.map((c: any) => c.id)).toEqual(['frisch']);
-    purgeFeedbackCases(ctx.db, 180);
-    expect(rows(ctx.db, 'feedback_cases').map((r) => r.id)).toEqual(['frisch']);
+    await purgeFeedbackCases(ctx.db, 180);
+    expect((await rows(ctx.db, 'feedback_cases')).map((r) => r.id)).toEqual(['frisch']);
   });
 });

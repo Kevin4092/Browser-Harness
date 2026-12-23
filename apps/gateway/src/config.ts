@@ -56,6 +56,8 @@ export interface ResolvedConfig {
   publicUrl: string;
   /** Ordner für die SQLite-Datei; ":memory:" für Tests */
   dataDir: string;
+  /** PostgreSQL statt SQLite; fehlt = SQLite in dataDir. Enthält Zugangsdaten: nie ausgeben. */
+  database?: { url: string; schema?: string; poolMax: number };
   logRequests: boolean;
   sessionSecret: string;
   sessionHours: number;
@@ -225,6 +227,7 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     port,
     publicUrl,
     dataDir: env.BH_DATA_DIR ? path.resolve(env.BH_DATA_DIR) : str(raw.dataDir) === ':memory:' ? ':memory:' : resolvePath(baseDir, raw.dataDir, path.join(GATEWAY_DIR, 'data')),
+    database: resolveDatabase(raw.database, env),
     logRequests: raw.logRequests !== false,
     sessionSecret,
     sessionHours: num(authRaw.sessionHours, 8),
@@ -323,6 +326,26 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     );
   }
   return cfg;
+}
+
+/** BH_DATABASE_URL geht vor "database.url". Die Meldungen nennen den Wert nie. */
+function resolveDatabase(raw: Raw | undefined, env: NodeJS.ProcessEnv): ResolvedConfig['database'] {
+  const url = str(env.BH_DATABASE_URL) ?? str(raw?.url);
+  if (!url) {
+    // Ein leer aufgelöstes ${…} darf nicht still auf eine leere SQLite-Datei umschalten
+    if (raw && 'url' in raw) throw new Error('"database.url" ist leer. Setz die Umgebungsvariable oder entferne den Eintrag "database" (dann SQLite).');
+    return undefined;
+  }
+  let protocol = '';
+  try {
+    protocol = new URL(url).protocol;
+  } catch {
+    /* gleich unten abgelehnt */
+  }
+  if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
+    throw new Error('Die Datenbankadresse (BH_DATABASE_URL bzw. "database.url") muss mit postgres:// beginnen; Sonderzeichen im Passwort gehören URL-kodiert.');
+  }
+  return { url, schema: str(env.BH_DATABASE_SCHEMA) ?? str(raw?.schema), poolMax: Math.max(2, Math.floor(num(raw?.poolMax, 10))) };
 }
 
 /** Nur "dev" oder "oidc"; ein Tippfehler darf nie still die Anmeldung abschalten. */

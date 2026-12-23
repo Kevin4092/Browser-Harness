@@ -79,7 +79,7 @@ describe('Hybridsuche mit Embeddings', () => {
     const b = await anna.saveKnowledgeEntry(kb.id, { title: 'Fuhrpark', content: 'Jedes Fahrzeug braucht eine Versicherung.' });
     await anna.saveKnowledgeEntry(kb.id, { title: 'Kantine', content: 'Essen gibt es ab 12 Uhr.' });
     await waitForIndexing(ctx);
-    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get()).toEqual({ n: 3 });
+    expect(await ctx.db.get('SELECT COUNT(*) AS n FROM kb_chunks')).toEqual({ n: 3 });
 
     const r = (await anna.searchKnowledge('Auto')).results;
     expect(r.map((x) => x.entryId)).toEqual([a.id, b.id]); // a in beiden Listen, b nur semantisch, Kantine gar nicht
@@ -92,7 +92,7 @@ describe('Hybridsuche mit Embeddings', () => {
     expect((await anna.searchKnowledge('Auto')).results.map((x) => x.entryId)).toEqual([a.id]);
     // Löschen entfernt Vektoren
     await anna.deleteKnowledgeEntry(kb.id, a.id);
-    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM kb_chunks WHERE entry_id = ?').get(a.id)).toEqual({ n: 0 });
+    expect(await ctx.db.get('SELECT COUNT(*) AS n FROM kb_chunks WHERE entry_id = ?', a.id)).toEqual({ n: 0 });
   });
 
   it('Rechte gelten auch für die Vektorsuche', async () => {
@@ -117,7 +117,7 @@ describe('Hybridsuche mit Embeddings', () => {
     expect(r.results).toHaveLength(1); // kein Fehler, FTS liefert
     await anna.saveKnowledgeEntry(kb.id, { title: 'Zweiter', content: 'Auto Test' }); // Speichern klappt trotz Ausfall
     await waitForIndexing(ctx);
-    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get()).toEqual({ n: 1 });
+    expect(await ctx.db.get('SELECT COUNT(*) AS n FROM kb_chunks')).toEqual({ n: 1 });
   });
 
   it('ohne Embedding-Konfiguration entstehen keine Vektoren', async () => {
@@ -125,7 +125,7 @@ describe('Hybridsuche mit Embeddings', () => {
     const kb = await anna.createKnowledgeBase({ name: 'W', visibility: 'private' });
     await anna.saveKnowledgeEntry(kb.id, { title: 'A', content: 'Auto' });
     await waitForIndexing(ctx);
-    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get()).toEqual({ n: 0 });
+    expect(await ctx.db.get('SELECT COUNT(*) AS n FROM kb_chunks')).toEqual({ n: 0 });
   });
 });
 

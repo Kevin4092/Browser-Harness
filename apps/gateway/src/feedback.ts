@@ -12,7 +12,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { FeedbackCase, FeedbackCaseStatus, FeedbackReason } from '@bh/model-client';
 import { errorBody, type AppEnv, type Ctx } from './context.js';
-import { dayKey, type Db } from './db.js';
+import { dayKey, type Sql } from './db.js';
 
 export const FEEDBACK_REASONS: readonly FeedbackReason[] = ['falsch', 'unvollstaendig', 'missverstanden', 'datei', 'langsam', 'sonstiges'];
 const STATUSES: readonly FeedbackCaseStatus[] = ['neu', 'uebernommen', 'verworfen'];
@@ -44,8 +44,8 @@ function cutoffDay(days: number): string {
 }
 
 /** Löscht eingereichte Fälle, die älter als `retentionDays` sind (main.ts, täglich). */
-export function purgeFeedbackCases(db: Db, retentionDays: number): void {
-  db.prepare('DELETE FROM feedback_cases WHERE day < ?').run(cutoffDay(retentionDays));
+export async function purgeFeedbackCases(db: Sql, retentionDays: number): Promise<void> {
+  await db.run('DELETE FROM feedback_cases WHERE day < ?', cutoffDay(retentionDays));
 }
 
 /** Gleitendes Fenster je Nutzer, nur im Arbeitsspeicher. */
@@ -79,13 +79,17 @@ function createDailyCap(limit: number) {
     }
   };
   return {
-    allowed(key: string): boolean {
+    /** Prüft und belegt in einem Schritt, damit gleichzeitige Anfragen die Grenze nicht überholen */
+    take(key: string): boolean {
       roll();
-      return (counts.get(key) ?? 0) < limit;
+      const n = counts.get(key) ?? 0;
+      if (n >= limit) return false;
+      counts.set(key, n + 1);
+      return true;
     },
-    take(key: string): void {
-      roll();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+    giveBack(key: string): void {
+      const n = counts.get(key);
+      if (n) counts.set(key, n - 1);
     },
   };
 }
@@ -150,23 +154,48 @@ export function feedbackRoutes(ctx: Ctx): Hono<AppEnv> {
       const userId = c.get('user')!.id;
       // Fälle abgeschaltet: eine Wertung zählt weiter, ein nachgereichter Fall hat kein Ziel
       if (!ctx.config.feedback.casesEnabled && p.followUp) return c.json(errorBody('Das Einreichen von Fällen ist abgeschaltet.', 'not_found'), 404);
-      const totalFull = () => Number((ctx.db.prepare('SELECT COUNT(*) AS n FROM feedback_cases').get() as { n: number }).n) >= FEEDBACK_LIMITS.casesTotal;
-      const storeCase = !!p.case && ctx.config.feedback.casesEnabled && daily.allowed(userId) && !totalFull();
-      if (p.followUp && !storeCase) return c.json(errorBody('Heute können keine weiteren Fälle eingereicht werden.', 'rate_limited'), 429);
+      const reserved = !!p.case && ctx.config.feedback.casesEnabled && daily.take(userId);
+      let storeCase = false;
       const day = dayKey();
-      if (!p.followUp) {
-        ctx.db
-          .prepare(
-            `INSERT INTO feedback_daily(day,model,rating,reason,count) VALUES(?,?,?,?,1)
-             ON CONFLICT(day,model,rating,reason) DO UPDATE SET count=count+1`,
-          )
-          .run(day, p.model, p.rating, p.reason);
-      }
-      if (p.case && storeCase) {
-        daily.take(userId);
-        ctx.db
-          .prepare("INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,?,?,?,?,?,?,'neu')")
-          .run(randomUUID(), day, p.model, p.rating, p.reason, p.case.question, p.case.answer, JSON.stringify(p.case.tools));
+      try {
+        // Gesamtgrenze prüfen und Fall speichern als Einheit
+        const abgewiesen = await ctx.db.tx(
+          async (t) => {
+            storeCase = reserved && Number((await t.get<{ n: number }>('SELECT COUNT(*) AS n FROM feedback_cases'))!.n) < FEEDBACK_LIMITS.casesTotal;
+            if (p.followUp && !storeCase) return true;
+            if (!p.followUp) {
+              await t.run(
+                `INSERT INTO feedback_daily(day,model,rating,reason,count) VALUES(?,?,?,?,1)
+                 ON CONFLICT(day,model,rating,reason) DO UPDATE SET count=feedback_daily.count+1`,
+                day,
+                p.model,
+                p.rating,
+                p.reason,
+              );
+            }
+            if (p.case && storeCase) {
+              await t.run(
+                "INSERT INTO feedback_cases(id,day,model,rating,reason,question,answer,tools,status) VALUES(?,?,?,?,?,?,?,?,'neu')",
+                randomUUID(),
+                day,
+                p.model,
+                p.rating,
+                p.reason,
+                p.case.question,
+                p.case.answer,
+                JSON.stringify(p.case.tools),
+              );
+            }
+            return false;
+          },
+          p.case ? 'feedback-faelle' : undefined,
+        );
+        if (abgewiesen) return c.json(errorBody('Heute können keine weiteren Fälle eingereicht werden.', 'rate_limited'), 429);
+      } catch (e) {
+        storeCase = false;
+        throw e;
+      } finally {
+        if (reserved && !storeCase) daily.giveBack(userId);
       }
       return c.json({ ok: true, ...(p.case && !storeCase ? { caseStored: false } : {}) });
     },
@@ -205,22 +234,22 @@ export function feedbackAdminRoutes(ctx: Ctx): Hono<AppEnv> {
     await next();
   });
 
-  r.get('/summary', (c) => {
+  r.get('/summary', async (c) => {
     const asked = Number(c.req.query('days'));
     const days = Math.max(1, Math.min(ctx.config.stats.retentionDays, Number.isFinite(asked) && asked > 0 ? Math.round(asked) : 30));
-    const rows = ctx.db
-      .prepare(
-        `SELECT model, rating, reason, SUM(count) AS count FROM feedback_daily WHERE day >= ?
-         GROUP BY model, rating, reason ORDER BY model, rating, reason`,
-      )
-      .all(cutoffDay(days - 1)) as { model: string; rating: 'up' | 'down'; reason: string; count: number }[];
+    const rows = await ctx.db.all<{ model: string; rating: 'up' | 'down'; reason: string; count: number }>(
+      `SELECT model, rating, reason, SUM(count) AS count FROM feedback_daily WHERE day >= ?
+       GROUP BY model, rating, reason ORDER BY model, rating, reason`,
+      cutoffDay(days - 1),
+    );
     return c.json({ days, rows: rows.map((x) => ({ model: x.model, rating: x.rating, reason: (x.reason || null) as FeedbackReason | null, count: Number(x.count) })) });
   });
 
-  r.get('/cases', (c) => {
-    const rows = ctx.db
-      .prepare('SELECT id, day, model, rating, reason, question, answer, tools, status FROM feedback_cases WHERE day >= ? ORDER BY day DESC, rowid DESC LIMIT 500')
-      .all(cutoffDay(ctx.config.feedback.caseRetentionDays)) as unknown as CaseRow[];
+  r.get('/cases', async (c) => {
+    const rows = await ctx.db.all<CaseRow>(
+      'SELECT id, day, model, rating, reason, question, answer, tools, status FROM feedback_cases WHERE day >= ? ORDER BY day DESC, rowid DESC LIMIT 500',
+      cutoffDay(ctx.config.feedback.caseRetentionDays),
+    );
     return c.json({ cases: rows.map(toCase) });
   });
 
@@ -232,13 +261,13 @@ export function feedbackAdminRoutes(ctx: Ctx): Hono<AppEnv> {
       return c.json(errorBody('Ungültiges JSON.'), 400);
     }
     if (!STATUSES.includes(b?.status)) return c.json(errorBody('Ungültiger Status.'), 400);
-    const res = ctx.db.prepare('UPDATE feedback_cases SET status = ? WHERE id = ?').run(b.status, c.req.param('id'));
+    const res = await ctx.db.run('UPDATE feedback_cases SET status = ? WHERE id = ?', b.status, c.req.param('id'));
     if (!Number(res.changes)) return c.json(errorBody('Diesen Fall gibt es nicht (mehr).'), 404);
     return c.json({ ok: true });
   });
 
-  r.delete('/cases/:id', (c) => {
-    const res = ctx.db.prepare('DELETE FROM feedback_cases WHERE id = ?').run(c.req.param('id'));
+  r.delete('/cases/:id', async (c) => {
+    const res = await ctx.db.run('DELETE FROM feedback_cases WHERE id = ?', c.req.param('id'));
     if (!Number(res.changes)) return c.json(errorBody('Diesen Fall gibt es nicht (mehr).'), 404);
     return c.json({ ok: true });
   });

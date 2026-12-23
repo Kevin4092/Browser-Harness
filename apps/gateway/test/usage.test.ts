@@ -24,8 +24,8 @@ describe('GET /api/me/usage', () => {
 
   it('nennt den eigenen Verbrauch von heute', async () => {
     const { get, use } = setup();
-    use('anna', 700_000, 50_000);
-    use('anna', 10_000);
+    await use('anna', 700_000, 50_000);
+    await use('anna', 10_000);
     const res = await get('anna');
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
@@ -36,8 +36,8 @@ describe('GET /api/me/usage', () => {
 
   it('zeigt nie den Wert anderer, auch nicht auf Nachfrage oder für Administratoren', async () => {
     const { app, get, use, cookie } = setup();
-    use('anna', 100);
-    use('bernd', 5_000);
+    await use('anna', 100);
+    await use('bernd', 5_000);
     for (const path of ['/api/me/usage?user=bernd', '/api/me/usage?userId=bernd', '/api/me/usage?id=bernd&day=2020-01-01']) {
       expect(await (await get('anna', path)).json()).toMatchObject({ used: 100, day: dayKey() });
     }
@@ -49,28 +49,26 @@ describe('GET /api/me/usage', () => {
 
   it('zählt nur den heutigen Tag', async () => {
     const { ctx, get, use } = setup();
-    ctx.db
-      .prepare('INSERT INTO usage(day,user_id,model,department,requests,prompt_tokens,completion_tokens) VALUES(?,?,?,?,1,?,0)')
-      .run('2020-01-01', 'anna', 'm', 'Buchhaltung', 999);
-    use('anna', 1);
+    await ctx.db.run('INSERT INTO usage(day,user_id,model,department,requests,prompt_tokens,completion_tokens) VALUES(?,?,?,?,1,?,0)', '2020-01-01', 'anna', 'm', 'Buchhaltung', 999);
+    await use('anna', 1);
     expect(await (await get('anna')).json()).toMatchObject({ used: 1 });
   });
 
   it('bleibt bei 0 stehen, wenn mehr verbraucht wurde als erlaubt', async () => {
     const { get, use } = setup({ quotas: { tokensPerDayPerUser: 100 } });
-    use('anna', 150);
+    await use('anna', 150);
     expect(await (await get('anna')).json()).toMatchObject({ limit: 100, used: 150, remaining: 0 });
   });
 
   it('limit = 0 heißt unbegrenzt', async () => {
     const { get, use } = setup({});
-    use('anna', 42);
+    await use('anna', 42);
     expect(await (await get('anna')).json()).toMatchObject({ limit: 0, used: 42, remaining: null });
   });
 
   it('Rolle service ist vom Kontingent ausgenommen', async () => {
     const { app, use } = setup({ quotas: { tokensPerDayPerUser: 100 }, serviceTokens: [{ name: 'bot', token: SERVICE_TOKEN }] });
-    use('service:bot', 500);
+    await use('service:bot', 500);
     const res = await app.request(`${BASE}/api/me/usage`, { headers: { Authorization: `Bearer ${SERVICE_TOKEN}` } });
     expect(await res.json()).toMatchObject({ limit: 0, used: 500, remaining: null });
   });
@@ -78,7 +76,7 @@ describe('GET /api/me/usage', () => {
   it('ohne Anmeldung 401', async () => {
     // Ohne OIDC (dev) gilt jede Anfrage als Entwicklungsnutzer
     const { app, use } = setup({ auth: { mode: 'oidc', issuer: 'https://idp.test', clientId: 'bh' }, quotas: { tokensPerDayPerUser: LIMIT } });
-    use('anna', 100);
+    await use('anna', 100);
     expect((await app.request(`${BASE}/api/me/usage`)).status).toBe(401);
     expect((await app.request(`${BASE}/api/me/usage`, { headers: { Cookie: 'bh_session=gefaelscht' } })).status).toBe(401);
   });

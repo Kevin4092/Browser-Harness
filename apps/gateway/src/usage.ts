@@ -10,12 +10,12 @@ import { dayKey, tokensUsedToday } from './db.js';
 /** Eingehängt unter /api/me/usage; die Anmeldung verlangt bereits /api/* */
 export function usageRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
-  r.get('/', (c) => {
+  r.get('/', async (c) => {
     const user = c.get('user')!;
     const configured = ctx.config.quotas.tokensPerDayPerUser;
     // Dienstkonten sind ausgenommen wie bei der Prüfung in chat.ts
     const limit = configured > 0 && !user.roles.includes('service') ? configured : 0;
-    const used = tokensUsedToday(ctx.db, user.id);
+    const used = await tokensUsedToday(ctx.db, user.id);
     const now = new Date();
     const body: OwnUsage = {
       day: dayKey(now),

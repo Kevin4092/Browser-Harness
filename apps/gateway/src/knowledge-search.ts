@@ -1,10 +1,10 @@
 /**
- * Suche in Wissenssammlungen: SQLite FTS5 (Titel, Inhalt, Schlagworte) und, wenn ein Embedding-Dienst
+ * Suche in Wissenssammlungen: Volltext über Titel, Inhalt und Schlagworte (SQLite FTS5 bzw. PostgreSQL tsvector) und, wenn ein Embedding-Dienst
  * konfiguriert ist, Vektorsuche über Textabschnitte. Beides wird per Reciprocal Rank Fusion (k = 60) vereint.
  * Die Rechteprüfung geschieht vor dem Aufruf: es werden nur die übergebenen Sammlungs-IDs durchsucht.
  */
 import type { Ctx } from './context.js';
-import type { Db } from './db.js';
+import type { Db, Sql } from './db.js';
 
 /** Faltet Groß-/Kleinschreibung und Umlaute (ä→ae, ß→ss, Akzente entfernen). */
 export function fold(s: string): string {
@@ -50,36 +50,70 @@ export interface IndexedEntry {
   tags: string; // JSON-Liste
 }
 
-export function ftsRemove(db: Db, entryId: string): void {
-  db.prepare('DELETE FROM kb_fts WHERE entry_id = ?').run(entryId);
+export async function ftsRemove(db: Sql, entryId: string): Promise<void> {
+  await db.run('DELETE FROM kb_fts WHERE entry_id = ?', entryId);
 }
 
-export function ftsIndex(db: Db, e: IndexedEntry): void {
-  ftsRemove(db, e.id);
+/** Für PostgreSQL dieselbe Zerlegung wie bei SQLite (unicode61): nur Buchstaben und Ziffern sind Wörter. */
+const words = (s: string) => s.split(/[^\p{L}\p{N}]+/u).join(' ');
+
+/** Innerhalb einer Transaktion aufrufen (Entfernen und Einfügen gehören zusammen). */
+export async function ftsIndex(t: Sql, art: Db['art'], e: IndexedEntry): Promise<void> {
+  await ftsRemove(t, e.id);
   let tags = '';
   try {
     tags = (JSON.parse(e.tags) as string[]).join(' ');
   } catch {
     /* keine Schlagworte */
   }
-  db.prepare('INSERT INTO kb_fts(entry_id, base_id, title, content, tags) VALUES(?,?,?,?,?)').run(e.id, e.base_id, fold(e.title), fold(e.content), fold(tags));
+  if (art === 'sqlite') {
+    await t.run('INSERT INTO kb_fts(entry_id, base_id, title, content, tags) VALUES(?,?,?,?,?)', e.id, e.base_id, fold(e.title), fold(e.content), fold(tags));
+  } else {
+    // Gewichte: A = Titel, B = Schlagworte, C = Inhalt
+    await t.run(
+      `INSERT INTO kb_fts(entry_id, base_id, doc) VALUES(?, ?,
+         setweight(to_tsvector('simple', ?), 'A') || setweight(to_tsvector('simple', ?), 'B') || setweight(to_tsvector('simple', ?), 'C'))`,
+      e.id,
+      e.base_id,
+      words(fold(e.title)),
+      words(fold(tags)),
+      words(fold(e.content)),
+    );
+  }
 }
 
 /** Gleicht den Index beim Start mit den Einträgen ab (fehlende nachziehen, verwaiste entfernen). */
-export function ftsSync(db: Db): void {
-  db.exec('DELETE FROM kb_fts WHERE entry_id NOT IN (SELECT id FROM kb_entries)');
-  const missing = db.prepare('SELECT * FROM kb_entries WHERE id NOT IN (SELECT entry_id FROM kb_fts)').all() as unknown as IndexedEntry[];
-  for (const e of missing) ftsIndex(db, e);
+export async function ftsSync(db: Db): Promise<void> {
+  await db.run('DELETE FROM kb_fts WHERE entry_id NOT IN (SELECT id FROM kb_entries)');
+  const missing = await db.all<{ id: string; base_id: string }>('SELECT id, base_id FROM kb_entries WHERE id NOT IN (SELECT entry_id FROM kb_fts)');
+  for (const m of missing) {
+    // Unter der Sperre der Sammlung neu lesen: eine andere Instanz kann den Eintrag inzwischen ändern oder löschen
+    await db.tx(async (t) => {
+      const e = await t.get<IndexedEntry>('SELECT id, base_id, title, content, tags FROM kb_entries WHERE id = ?', m.id);
+      if (e) await ftsIndex(t, db.art, e);
+    }, `kb:${m.base_id}`);
+  }
 }
 
-/** Entry-IDs in Rangfolge (bm25; Titel zählt mehr als Schlagworte, diese mehr als Inhalt). */
-export function ftsSearch(db: Db, terms: string[], baseIds: string[], limit = 50): { entryId: string; baseId: string }[] {
+/** Entry-IDs in Rangfolge (bm25 bzw. ts_rank; Titel zählt mehr als Schlagworte, diese mehr als Inhalt). */
+export async function ftsSearch(db: Db, terms: string[], baseIds: string[], limit = 50): Promise<{ entryId: string; baseId: string }[]> {
   if (!terms.length || !baseIds.length) return [];
-  const match = terms.map((t) => `"${t}"*`).join(' OR ');
   const marks = baseIds.map(() => '?').join(',');
-  const rows = db
-    .prepare(`SELECT entry_id, base_id FROM kb_fts WHERE kb_fts MATCH ? AND base_id IN (${marks}) ORDER BY bm25(kb_fts, 0, 0, 6, 1, 3) LIMIT ?`)
-    .all(match, ...baseIds, limit) as { entry_id: string; base_id: string }[];
+  let rows: { entry_id: string; base_id: string }[];
+  // Die Wörter bestehen nur aus Buchstaben und Ziffern (searchTerms): keine Suchsyntax einschleusbar
+  if (db.art === 'sqlite') {
+    const match = terms.map((t) => `"${t}"*`).join(' OR ');
+    rows = await db.all(`SELECT entry_id, base_id FROM kb_fts WHERE kb_fts MATCH ? AND base_id IN (${marks}) ORDER BY bm25(kb_fts, 0, 0, 6, 1, 3) LIMIT ?`, match, ...baseIds, limit);
+  } else {
+    const match = terms.map((t) => `${t}:*`).join(' | ');
+    rows = await db.all(
+      `SELECT entry_id, base_id FROM kb_fts, to_tsquery('simple', ?) AS q WHERE doc @@ q AND base_id IN (${marks})
+       ORDER BY ts_rank('{0.1, 0.17, 0.5, 1.0}', doc, q, 1) DESC, entry_id LIMIT ?`,
+      match,
+      ...baseIds,
+      limit,
+    );
+  }
   return rows.map((r) => ({ entryId: r.entry_id, baseId: r.base_id }));
 }
 
@@ -184,33 +218,33 @@ async function indexVectors(ctx: Ctx, e: IndexedEntry): Promise<void> {
   const chunks = chunkText(e.content);
   const vecs = await embedTexts(ctx, chunks.map((c) => `${e.title}\n${e.content.slice(c.start, c.start + c.len)}`));
   // Eintrag inzwischen gelöscht oder geändert? Dann nicht schreiben.
-  const cur = ctx.db.prepare('SELECT content FROM kb_entries WHERE id = ?').get(e.id) as { content: string } | undefined;
-  if (!vecs || !cur || cur.content !== e.content) return;
-  ctx.db.prepare('DELETE FROM kb_chunks WHERE entry_id = ?').run(e.id);
-  const ins = ctx.db.prepare('INSERT INTO kb_chunks(entry_id, base_id, idx, start, len, vec) VALUES(?,?,?,?,?,?)');
-  chunks.forEach((c, i) => ins.run(e.id, e.base_id, i, c.start, c.len, Buffer.from(vecs[i]!.buffer)));
+  if (!vecs) return;
+  await ctx.db.tx(async (t) => {
+    const cur = await t.get<{ content: string }>('SELECT content FROM kb_entries WHERE id = ?', e.id);
+    if (!cur || cur.content !== e.content) return;
+    await removeVectors(t, e.id);
+    for (const [i, c] of chunks.entries()) {
+      await t.run('INSERT INTO kb_chunks(entry_id, base_id, idx, start, len, vec) VALUES(?,?,?,?,?,?)', e.id, e.base_id, i, c.start, c.len, Buffer.from(vecs[i]!.buffer));
+    }
+  }, `kb:${e.base_id}`);
 }
 
-export function removeVectors(db: Db, entryId: string): void {
-  db.prepare('DELETE FROM kb_chunks WHERE entry_id = ?').run(entryId);
+export async function removeVectors(db: Sql, entryId: string): Promise<void> {
+  await db.run('DELETE FROM kb_chunks WHERE entry_id = ?', entryId);
 }
 
-/** Beim Speichern: alte Vektoren verwerfen, neue im Hintergrund berechnen (nur mit konfiguriertem Embedding). */
+/** Nach dem Speichern: neue Vektoren im Hintergrund berechnen (die alten entfernt die Speicher-Transaktion). */
 export function scheduleIndexing(ctx: Ctx, e: IndexedEntry): void {
-  removeVectors(ctx.db, e.id);
   if (ctx.config.embedding) track(ctx, indexVectors(ctx, e));
 }
 
 /** Beim Start: fehlende Vektoren nachziehen, begrenzt und nacheinander. */
 export function backfillVectors(ctx: Ctx, limit = 200): void {
   if (!ctx.config.embedding) return;
-  const rows = ctx.db
-    .prepare('SELECT id, base_id, title, content, tags FROM kb_entries WHERE id NOT IN (SELECT entry_id FROM kb_chunks) LIMIT ?')
-    .all(limit) as unknown as IndexedEntry[];
-  if (!rows.length) return;
   track(
     ctx,
     (async () => {
+      const rows = await ctx.db.all<IndexedEntry>('SELECT id, base_id, title, content, tags FROM kb_entries WHERE id NOT IN (SELECT entry_id FROM kb_chunks) LIMIT ?', limit);
       for (const e of rows) await indexVectors(ctx, e);
     })(),
   );
@@ -228,11 +262,11 @@ export async function vectorSearch(ctx: Ctx, query: string, baseIds: string[], l
   const q = await embedTexts(ctx, [clipQuery(query)]);
   if (!q) return [];
   const marks = baseIds.map(() => '?').join(',');
-  const rows = ctx.db.prepare(`SELECT entry_id, base_id, start, vec FROM kb_chunks WHERE base_id IN (${marks})`).all(...baseIds) as { entry_id: string; base_id: string; start: number; vec: Uint8Array }[];
+  const rows = await ctx.db.all<{ entry_id: string; base_id: string; start: number; vec: Uint8Array }>(`SELECT entry_id, base_id, start, vec FROM kb_chunks WHERE base_id IN (${marks})`, ...baseIds);
   const qv = q[0]!;
   const best = new Map<string, VectorHit>();
   for (const r of rows) {
-    const v = new Float32Array(r.vec.slice().buffer);
+    const v = new Float32Array(new Uint8Array(r.vec).buffer);
     if (v.length !== qv.length) continue;
     let dot = 0;
     for (let i = 0; i < v.length; i++) dot += v[i]! * qv[i]!;

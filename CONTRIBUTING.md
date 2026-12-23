@@ -31,6 +31,10 @@ npm run build
 npm run evals -- --reference
 ```
 
+The gateway tests run on SQLite. If you touch database code, also run them against a throwaway PostgreSQL
+(each test uses its own schema): `BH_TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/db npx vitest run apps/gateway`.
+Database changes go into `apps/gateway/src/db-schema.ts` as a new migration, for both databases.
+
 Add tests for changed behavior. They run in Node (Vitest), so keep logic in plain functions rather than in components.
 
 ## Conventions

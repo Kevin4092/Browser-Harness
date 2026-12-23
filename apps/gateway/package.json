@@ -17,10 +17,12 @@
     "jszip": "^3.10.2",
     "linkedom": "^0.18.15",
     "marked": "^18.2.0",
+    "pg": "^8.23.1",
     "tsx": "^4.23.16",
     "turndown": "^7.2.5"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "@types/turndown": "^5.0.6"
   }
 }
