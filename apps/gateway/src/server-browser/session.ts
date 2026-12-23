@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { type BrowserDialog, type BrowserEvent, type BrowserInput, type BrowserInputResult, type BrowserTab, encodeEvent, encodeFrame, FRAME_IMAGE, FRAME_PING } from '@bh/model-client';
+import { type BrowserDialog, type BrowserEvent, type BrowserPointer, type BrowserInput, type BrowserInputResult, type BrowserTab, encodeEvent, encodeFrame, FRAME_IMAGE, FRAME_PING } from '@bh/model-client';
 import type { Cdp } from './cdp.js';
 import type { ServerBrowserConfig } from './config.js';
 import { clipboardKey, keyEvent } from './keys.js';
@@ -228,6 +228,7 @@ export class Session {
    */
   clipboard: { text: string; html: string; tab: string; shared: boolean } | null = null;
   private tabSeq = 0;
+  private pointed?: BrowserPointer;
   private stream?: Stream;
   private casting?: string;
   private queue: Promise<unknown> = Promise.resolve();
@@ -480,6 +481,14 @@ export class Session {
 
   hint(text: string): void {
     this.event({ type: 'hint', text });
+  }
+
+  /** Zeiger des Agenten in der Oberfläche; true, wenn er sich dafür bewegen muss */
+  pointer(p: BrowserPointer): boolean {
+    const was = this.pointed;
+    this.pointed = p;
+    this.event({ type: 'pointer', ...p });
+    return !was || was.tab !== p.tab || Math.hypot(was.x - p.x, was.y - p.y) > 6;
   }
 
   private event(e: BrowserEvent): void {

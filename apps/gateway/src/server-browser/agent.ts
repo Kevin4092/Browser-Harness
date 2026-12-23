@@ -518,9 +518,25 @@ export async function act(browser: ServerBrowser, session: Session, req: Browser
   });
 }
 
+/** Zeit, die der Zeiger zum Ziel braucht; ein Klick soll als Bewegung und Klick zu erkennen sein */
+const GLIDE_MS = { click: 380, type: 260, select: 260, key: 160, scroll: 0 };
+
+/** Dem Nutzer zeigen, wo als Nächstes etwas passiert. Schaut niemand zu, kostet es keine Zeit. */
+async function show(session: Session, tab: Tab, action: keyof typeof GLIDE_MS, ref?: string, at?: { x: number; y: number }): Promise<void> {
+  if (!session.watched || session.activeId !== tab.id) return;
+  const box = ref ? await tab.call<{ x: number; y: number; width: number; height: number } | null>('spot', ref).catch(() => null) : null;
+  const p = at ?? (box ? { x: box.x + Math.min(box.width / 2, 120), y: box.y + box.height / 2 } : null);
+  if (!p) return;
+  const moves = session.pointer({ action, tab: tab.id, x: p.x, y: p.y, ...(box ? { box } : {}) });
+  // Immer derselbe Knopf (Weiterblättern): nicht jedes Mal warten
+  await sleep(moves ? GLIDE_MS[action] : GLIDE_MS[action] / 4);
+}
+
 /** Eine geprüfte Aktion ausführen */
 async function perform(session: Session, tab: Tab, req: BrowserActRequest, plan: Plan): Promise<string> {
   let lead = '';
+  // Vor dem Klick zeigen, nicht danach: Die Prüfung, was unter dem Zeiger liegt, kommt erst im Anschluss
+  if (req.action !== 'wait') await show(session, tab, req.action, req.ref, req.action === 'click' ? plan.at : req.ref ? undefined : { x: session.viewport.width / 2, y: session.viewport.height / 2 });
   switch (req.action) {
     case 'click': {
       let { x, y } = plan.at!;
@@ -901,6 +917,7 @@ export async function write(session: Session, req: BrowserWriteRequest & { ticke
   const html = markdownToHtml(req.markdown);
   const plain = htmlToText(html);
   return busy(session, async () => {
+    await show(session, tab, 'type', req.ref);
     const ready = await tab.call('prepare', req.ref, req.mode);
     if (ready.error) throw new BrowserError(ready.error === 'stale' ? STALE(req.ref) : 'In dieses Feld kann ich nicht schreiben.');
     if (ready.kind === 'rich' && req.mode === 'append') await tab.call('leaveBlock');

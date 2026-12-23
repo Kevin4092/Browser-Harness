@@ -156,11 +156,12 @@
 }
 
 .browser-agent {
-  top: 8px;
+  /* unten: oben stehen Menü und Überschrift der Website */
+  bottom: 8px;
 }
 
 .browser-hint {
-  bottom: 8px;
+  top: 8px;
 }
 
 .browser-loading {
@@ -187,5 +188,115 @@
   .browser-loading {
     animation: none;
     width: 100%;
+  }
+}
+
+/* Zeiger und Rahmen des Agenten. Feste Farbe mit weißem Rand: Darunter liegt eine beliebige Website, nicht unser Design */
+:root {
+  --agent: #e8590c;
+}
+
+.browser-stage.is-agent {
+  border-color: var(--agent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--agent) 35%, transparent);
+}
+
+.agent-pointer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.agent-box {
+  position: absolute;
+  margin: -4px;
+  padding: 4px;
+  box-sizing: content-box;
+  border-radius: 6px;
+  outline: 2px solid var(--agent);
+  background: color-mix(in srgb, var(--agent) 14%, transparent);
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 70%);
+  animation: agent-box 1.8s ease-out forwards;
+}
+
+.agent-cursor {
+  position: absolute;
+  left: -2px;
+  top: -2px;
+  transition: transform 0.32s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+.agent-cursor svg {
+  display: block;
+  fill: var(--agent);
+  stroke: #fff;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 45%));
+}
+
+.agent-label {
+  /* dunkler, damit die kleine Schrift lesbar bleibt */
+  position: absolute;
+  left: 18px;
+  top: 18px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: #c2410c;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.agent-click {
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid var(--agent);
+  opacity: 0;
+  /* erst, wenn der Zeiger angekommen ist */
+  animation: agent-click 0.45s ease-out 0.34s;
+}
+
+@keyframes agent-box {
+  0% {
+    opacity: 0;
+  }
+
+  12%,
+  70% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes agent-click {
+  from {
+    opacity: 1;
+    transform: scale(0.25);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-cursor {
+    transition: none;
+  }
+
+  .agent-click {
+    animation: none;
   }
 }

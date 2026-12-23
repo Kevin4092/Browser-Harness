@@ -3,6 +3,7 @@
  * in der Vorschau gelegt wird: Ein Rahmen, der im DOM wandert, lädt neu, und beim Tabwechsel ginge der Stand verloren.
  */
 import type { OfficeSaveResult, OfficeSession } from '../agent/protocol';
+import { type Box, boxesScript, CONTENT_SCRIPT, diffScript, mergeBoxes, REMEMBER, showBoxes, SINCE } from './office-changes';
 
 export type OfficeStatus = 'loading' | 'ready' | 'failed' | 'conflict';
 export interface OfficeSelection {
@@ -51,7 +52,11 @@ interface Doc {
   previous?: Doc;
   /** Stelle, die nach dem Laden zu sehen sein soll */
   view?: Promise<unknown>;
+  /** Inhalt des alten Stands, um die Änderungen des neuen zu zeigen */
+  before?: Promise<unknown>;
   slide?: number;
+  /** Zeiger und Rahmen des Agenten */
+  pointer?: { stop(): void };
   /** Verlauf beim letzten geprüften Stand (MARK) */
   mark?: unknown;
   /** Wie oft der Editor „alles übertragen“ gemeldet hat */
@@ -204,6 +209,7 @@ export class OfficeEditors {
   }
 
   private teardown(doc: Doc): void {
+    doc.pointer?.stop();
     for (const r of [...this.replies.values()]) if (r.doc === doc) r.end(undefined);
     clearTimeout(doc.saveTimer);
     try {
@@ -227,6 +233,7 @@ export class OfficeEditors {
     // Lädt schon ein neuer Stand, ist auch der überholt; sichtbar bleibt weiter der letzte fertige
     const shown = old.state.status === 'loading' ? old.previous : old;
     const view = old === shown ? this.ask(old, VIEW, false) : old.view;
+    const before = old === shown ? this.ask(old, CONTENT_SCRIPT, false) : old.before;
     if (old !== shown) old.previous = undefined;
     this.docs.delete(path);
     if (old !== shown) this.discard(old);
@@ -234,6 +241,7 @@ export class OfficeEditors {
     void this.open(path, shown).catch(() => undefined);
     const doc = this.docs.get(path)!;
     doc.view = view;
+    doc.before = before;
     doc.slide = old.slide;
     // Eingaben in den alten Stand gingen verloren
     if (shown) shown.el.inert = true;
@@ -247,6 +255,9 @@ export class OfficeEditors {
     doc.slide = undefined;
     await wait(SWAP_MS);
     this.retire(doc);
+    const before = await Promise.race([doc.before, wait(500)]);
+    doc.before = undefined;
+    if (typeof before === 'string') void this.point(doc, diffScript(before));
   }
 
   /** Alten Stand wegräumen */
@@ -478,8 +489,11 @@ export class OfficeEditors {
       // Eigene Eingaben des Nutzers ließen sich nicht sichern: dann nichts darüber laufen lassen
       if (doc.state.status !== 'ready' || (doc.unsaved && doc.typed)) return null;
       const [mark, transfers] = [await this.mark(doc), doc.transfers];
+      await this.ask(doc, REMEMBER, false);
       const result = await this.ask(doc, code, true);
       const after = await this.mark(doc);
+      // Gleich nachsehen: Mit der Übertragung räumt der Editor seinen Verlauf auf
+      if (mark !== after) await this.point(doc, SINCE);
       doc.mark = after;
       if (this.docs.get(path) !== doc) return null;
       doc.changedAt = Date.now();
@@ -497,6 +511,34 @@ export class OfficeEditors {
     } finally {
       doc.running--;
     }
+  }
+
+  /** Zeigt dem Nutzer, was sich gerade geändert hat. Wartet nur auf das Ermitteln, nicht auf die Bewegung. */
+  private async point(doc: Doc, find: string): Promise<void> {
+    if (this.slot?.path !== doc.path || this.docs.get(doc.path) !== doc) return;
+    if (!(await this.ask(doc, find, false))) return;
+    void (async () => {
+      // Arbeitet der Nutzer selbst im Dokument, bleibt seine Ansicht stehen
+      const places = async (go: boolean): Promise<Box[]> => {
+        const raw = await this.ask(doc, boxesScript(go), false);
+        return typeof raw === 'string' ? (JSON.parse(raw) as Box[]) : [];
+      };
+      await places(!this.hasFocus(doc));
+      await wait(120);
+      const boxes = mergeBoxes(await places(false));
+      if (!boxes.length || this.slot?.path !== doc.path || this.docs.get(doc.path) !== doc) return;
+      doc.pointer?.stop();
+      const shown = showBoxes(doc.el, boxes);
+      doc.pointer = shown;
+      let on = true;
+      void shown.done.then(() => (on = false));
+      // Blättert der Nutzer weiter, stimmen die Rahmen nicht mehr
+      const view = await this.ask(doc, VIEW, false);
+      while (on) {
+        await wait(200);
+        if (on && (await this.ask(doc, VIEW, false)) !== view) shown.stop();
+      }
+    })().catch(() => undefined);
   }
 
   /** Solange der Editor nach dem ersten Skript noch beschäftigt ist, antwortet er leer; das ist keine Änderung */

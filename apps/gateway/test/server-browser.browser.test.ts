@@ -679,6 +679,36 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
     await reader.cancel();
   }, 40_000);
 
+  it('zeigt dem Nutzer vor jeder Eingabe, wohin der Agent zeigt, ohne dass die Seite etwas davon sieht', async () => {
+    const r = await openPage('/maske');
+    const before = await read({ what: 'text' });
+    const reader = (await request('anna', 'GET', `/session/${(await session()).id}/stream`)).body!.getReader();
+    const decoder = new FrameDecoder();
+    const seen: Extract<BrowserEvent, { type: 'pointer' }>[] = [];
+    const reading = (async () => {
+      while (seen.length < 3) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        for (const f of decoder.push(value)) {
+          const e = f.kind === FRAME_STATE ? (JSON.parse(new TextDecoder().decode(f.payload)) as BrowserEvent) : null;
+          if (e?.type === 'pointer') seen.push(e);
+        }
+      }
+    })();
+    expect(await read({ what: 'text' })).toBe(before);
+    await agent('fill', { fields: [{ ref: ref(r, /"Betreff"/), value: 'geheimer Text' }, { ref: ref(r, /"Kategorie"/), value: 'Drucker' }] });
+    await agent('act', { action: 'click', ref: ref(r, /"Rückruf"/) });
+    await reading;
+    await reader.cancel();
+    expect(seen.map((e) => e.action)).toEqual(['type', 'select', 'click']);
+    for (const { x, y, box } of seen) {
+      expect(box!.width).toBeGreaterThan(5);
+      expect(x >= box!.x - 1 && x <= box!.x + box!.width + 1 && y >= box!.y - 1 && y <= box!.y + box!.height + 1).toBe(true);
+    }
+    // Nur der Ort, nicht der Inhalt
+    expect(JSON.stringify(seen)).not.toContain('geheim');
+  });
+
   it('lässt WebRTC nicht am Proxy vorbei', async () => {
     const port = (udp.address() as { port: number }).port;
     PAGES['/webrtc'] = () =>

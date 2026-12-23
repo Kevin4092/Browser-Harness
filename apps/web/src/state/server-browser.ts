@@ -2,7 +2,7 @@
  * Der Browser auf dem Server aus Sicht der Oberfläche: Bild- und Zustandsstrom lesen, Eingaben streng
  * nacheinander in kleinen Bündeln senden. Bilder gehen an React vorbei direkt an die Zeichenfläche.
  */
-import { type BrowserDialog, type BrowserEvent, type BrowserInput, type BrowserInputResult, type BrowserTab, FrameDecoder, FRAME_IMAGE, FRAME_STATE, type GatewayClient } from '@bh/model-client';
+import { type BrowserDialog, type BrowserEvent, type BrowserInput, type BrowserInputResult, type BrowserPointer, type BrowserTab, FrameDecoder, FRAME_IMAGE, FRAME_STATE, type GatewayClient } from '@bh/model-client';
 
 export type BrowserStatus = 'empty' | 'connecting' | 'ready' | 'disconnected' | 'busy' | 'ended';
 
@@ -16,6 +16,8 @@ export interface BrowserViewState {
   viewport: { width: number; height: number };
   cursor: string;
   hint?: string;
+  /** Letzte Bewegung des Agenten; n zählt mit, damit auch derselbe Klick noch einmal zu sehen ist */
+  pointer?: BrowserPointer & { n: number };
 }
 
 export const EMPTY_BROWSER: BrowserViewState = { status: 'empty', tabs: [], active: null, dialog: null, agentBusy: false, viewport: { width: 1280, height: 800 }, cursor: 'default' };
@@ -146,9 +148,15 @@ export class ServerBrowserView {
   private onEvent(e: BrowserEvent): boolean {
     if (e.type === 'state') {
       const { type: _, ...state } = e;
-      this.set({ ...state, status: 'ready', message: undefined });
+      // Andere Seite: Der Rahmen gehört zu einem Element, das es nicht mehr gibt
+      const url = (s: Pick<BrowserViewState, 'tabs' | 'active'>) => s.tabs.find((t) => t.id === s.active)?.url;
+      const pointer = this.state.pointer?.box && url(state) !== url(this.state) ? { ...this.state.pointer, box: undefined } : this.state.pointer;
+      this.set({ ...state, pointer, status: 'ready', message: undefined });
     } else if (e.type === 'cursor') this.set({ cursor: e.cursor });
-    else if (e.type === 'hint') {
+    else if (e.type === 'pointer') {
+      const { type: _, ...p } = e;
+      this.set({ pointer: { ...p, n: (this.state.pointer?.n ?? 0) + 1 } });
+    } else if (e.type === 'hint') {
       this.set({ hint: e.text });
       clearTimeout(this.hintTimer);
       this.hintTimer = setTimeout(() => this.set({ hint: undefined }), 6000);

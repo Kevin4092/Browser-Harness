@@ -496,6 +496,18 @@
     return { error: 'covered', by: DIALOG(top) ? `Dialog „${dialogName(top)}“` : cut(nameOf(top) || top.localName, 60) };
   }
 
+  /** Wo ein Element gerade zu sehen ist, für den Rahmen in der Oberfläche; versteckte Kästchen über ihre Beschriftung */
+  function spot(ref) {
+    const el = resolve(ref);
+    const target = el && (visible(el) ? el : [...(el.labels ?? [])].find(visible));
+    if (!target) return null;
+    const r = target.getBoundingClientRect();
+    if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    const b = target.getBoundingClientRect();
+    const o = offset(target);
+    return { x: o.x + b.left, y: o.y + b.top, width: b.width, height: b.height };
+  }
+
   function deepActive() {
     let el = document.activeElement;
     for (let i = 0; el && i < 20; i++) {
@@ -959,5 +971,5 @@
     return { text: sel.toString(), html: box.innerHTML, editable: !!anchor?.isContentEditable };
   }
 
-  globalThis.__bh = { sensitive, snapshot, locate, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection, tables, leaveBlock, fieldState, checked, radio, choice, pager, similarLinks, detailGroup, pairs, cover, uncover };
+  globalThis.__bh = { sensitive, snapshot, locate, spot, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection, tables, leaveBlock, fieldState, checked, radio, choice, pager, similarLinks, detailGroup, pairs, cover, uncover };
 })();

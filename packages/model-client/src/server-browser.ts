@@ -24,10 +24,21 @@ export interface BrowserDialog {
   defaultPrompt?: string;
 }
 
+export interface BrowserPointer {
+  action: 'click' | 'type' | 'select' | 'key' | 'scroll';
+  tab: string;
+  x: number;
+  y: number;
+  /** Rahmen um das Element, in Bildpunkten der Seite */
+  box?: { x: number; y: number; width: number; height: number };
+}
+
 export type BrowserEvent =
   | { type: 'state'; tabs: BrowserTab[]; active: string | null; dialog: BrowserDialog | null; agentBusy: boolean; viewport: { width: number; height: number } }
   | { type: 'cursor'; cursor: string }
   | { type: 'hint'; text: string }
+  /** Wohin der Agent gerade zeigt; die Oberfläche zeichnet Zeiger und Rahmen, die Seite selbst bekommt davon nichts mit */
+  | ({ type: 'pointer' } & BrowserPointer)
   /** Sitzung beendet bzw. Stream von anderem Fenster übernommen */
   | { type: 'end'; reason: 'closed' | 'idle' | 'taken' | 'crashed' | 'shutdown'; message: string };
 

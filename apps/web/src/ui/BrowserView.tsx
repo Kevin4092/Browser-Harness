@@ -7,6 +7,7 @@ import type { BrowserInput } from '@bh/model-client';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { app } from '../state/app';
 import { viewSize } from '../state/server-browser';
+import { AgentPointer } from './AgentPointer';
 import { useApp } from './hooks';
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -234,7 +235,7 @@ export function BrowserView() {
           {tab.shared && tab.paused && <span className="browser-paused">pausiert, solange ein Anmeldefeld zu sehen ist</span>}
         </label>
       )}
-      <div className="browser-stage" ref={stage}>
+      <div className={`browser-stage${running && tab?.shared ? ' is-agent' : ''}`} ref={stage}>
         <canvas
           ref={canvas}
           className={ready ? '' : 'is-hidden'}
@@ -264,6 +265,7 @@ export function BrowserView() {
             flushText();
           }}
         />
+        {ready && <AgentPointer pointer={state.pointer?.tab === state.active ? state.pointer : undefined} scale={size.scale} active={state.agentBusy || running} />}
         {state.agentBusy && <p className="browser-agent" role="status">Der Agent arbeitet auf dieser Seite …</p>}
         {state.hint && <p className="browser-hint" role="status">{state.hint}</p>}
         {tab?.loading && <div className="browser-loading" role="progressbar" aria-label="Seite lädt" />}
