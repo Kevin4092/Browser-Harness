@@ -22,6 +22,7 @@ import { fetchPublic } from './netguard.js';
 import { fontRoutes } from './fonts.js';
 import { officeEditorRoutes } from './office-editor.js';
 import { serverBrowserRoutes } from './server-browser/routes.js';
+import { modelAllowed, pluginRoutes, type LoadedPlugin } from './plugins.js';
 import { PriorityLimiter } from './queue.js';
 import { listSkills, loadSkill } from './skills.js';
 import { SANDBOX_CSP, SANDBOX_HTML } from './sandbox-page.js';
@@ -40,6 +41,8 @@ export interface AppOptions {
   /** Ersatz für ausgehende HTTP-Aufrufe (Tests) */
   fetch?: typeof fetch;
   fetchPage?: Ctx['fetchPage'];
+  /** Geladene Plugins (loadPlugins) */
+  plugins?: LoadedPlugin[];
 }
 
 function csp(officeScriptSrc: string[] | null, editor?: string): string {
@@ -62,7 +65,10 @@ function csp(officeScriptSrc: string[] | null, editor?: string): string {
 }
 
 export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx; close(): Promise<void> } {
-  const config = opts.config ?? loadConfig();
+  const base = opts.config ?? loadConfig();
+  const plugins = opts.plugins ?? [];
+  // Modelle aus Plugins kommen hinten an: Standard-, Klein- und Planmodell bleiben die aus der Konfiguration
+  const config = plugins.length ? { ...base, models: [...base.models, ...plugins.flatMap((p) => p.models)] } : base;
   const metrics = new Metrics();
   const limiter = new PriorityLimiter({
     max: config.quotas.maxConcurrent,
@@ -242,7 +248,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     const extSkills = exts.flatMap((x) => listSkills(x.skillsDir));
     const body: GatewayConfig = {
       user,
-      models: config.models.map((m) => ({ id: m.id, label: m.label, profile: m.profile })),
+      models: config.models.filter((m) => modelAllowed(m, user)).map((m) => ({ id: m.id, label: m.label, profile: m.profile })),
       defaultModel: config.defaultModel,
       ...(config.smallModel ? { smallModel: config.smallModel } : {}),
       instructions: { ...(company && ins.company ? { company: ins.company } : {}), ...(user.department && ins.departments[user.department] ? { department: ins.departments[user.department] } : {}) },
@@ -392,6 +398,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   // ---- Office-Editor: Abruf und Rückmeldung (signiert) sowie das Plugin
   app.route('/office-editor', officeEditor.open);
   app.route('/schriften', fontRoutes(ctx));
+  if (plugins.length) app.route('/plugins', pluginRoutes(plugins, config));
 
   // ---- Statische Dateien
   app.get('/office', (c) => c.redirect('/office/'));

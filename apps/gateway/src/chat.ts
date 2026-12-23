@@ -10,6 +10,7 @@ import type { ModelEntry } from './config.js';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
 import { recordUsage, tokensUsedToday } from './db.js';
+import { modelAllowed } from './plugins.js';
 import { QueueFullError, QueueTimeoutError, type Lease, type Priority } from './queue.js';
 import { renderJson, replyForRequest, streamChunks } from './testmodel.js';
 
@@ -90,7 +91,7 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
   r.get('/models', (c) =>
     c.json({
       object: 'list',
-      data: cfg.models.map((m) => ({ id: m.id, object: 'model', created: 0, owned_by: 'gateway', label: m.label })),
+      data: cfg.models.filter((m) => modelAllowed(m, c.get('user'))).map((m) => ({ id: m.id, object: 'model', created: 0, owned_by: 'gateway', label: m.label })),
     }),
   );
 
@@ -183,7 +184,8 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     const up = AbortSignal.any([signal, timeout.signal]);
     let res: Response;
     try {
-      res = await ctx.fetch(`${model.baseUrl}/chat/completions`, {
+      // Modelle aus Plugins führen die Anfrage selbst aus
+      res = model.send ? await model.send({ body: upstreamBody, user, signal: up }) : await ctx.fetch(`${model.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -239,7 +241,7 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
 
     const requested = typeof body.model === 'string' && body.model ? body.model : cfg.defaultModel;
     const model = byId.get(requested);
-    if (!model) return c.json(errorBody(`Das Modell „${requested}“ ist nicht konfiguriert.`, 'invalid_request_error', 'model_not_found'), 404);
+    if (!model || !modelAllowed(model, user)) return c.json(errorBody(`Das Modell „${requested}“ ist nicht konfiguriert.`, 'invalid_request_error', 'model_not_found'), 404);
 
     const priority: Priority = c.req.header('x-bh-priority') === 'background' ? 'background' : 'interactive';
     const wantStream = body.stream === true;

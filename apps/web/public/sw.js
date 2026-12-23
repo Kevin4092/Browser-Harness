@@ -1,11 +1,11 @@
 /*
  * Service Worker von Browser Harness: hält nur die App-Shell vor, damit die Seite schnell
- * startet und als App installierbar ist. Anfragen an /api, /v1, /auth und /pyodide gehen
+ * startet und als App installierbar ist. Anfragen an /api, /v1, /auth, /plugins und /pyodide gehen
  * immer ans Netz und werden nie zwischengespeichert (keine Inhalte im Cache).
  */
 const CACHE = 'bh-shell-v1';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg'];
-const NEVER = /^\/(api|v1|auth|pyodide)(\/|$)/;
+const NEVER = /^\/(api|v1|auth|plugins|pyodide)(\/|$)/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

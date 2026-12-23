@@ -94,6 +94,25 @@ troubleshooting.
 | Evaluations | `evals` | 16 office tasks with reference solutions for comparing models |
 | Deployment | `deploy` | Dockerfile, Compose, browser policies, operations manual |
 
+## Plugins
+
+Browser Harness is built for local models and stays that way. If you need something of your own, add it as a plugin instead of
+changing the source. A plugin is a folder with a `plugin.json` and a JavaScript module, kept outside this repository. It can
+
+- offer additional models, with an access key you can change while the gateway runs,
+- serve its own pages under `/plugins/<name>/`, behind the regular sign-in and for administrators only by default,
+- store small values, secrets encrypted.
+
+Set `BH_PLUGINS_DIR` to the folder that holds your plugins; without it nothing changes. Models that send data to an outside
+service are labelled as external, and a plugin model never becomes the default model.
+
+**Keeping your own plugins and still getting updates:** leave your mirror or fork of this repository unchanged, keep the plugins
+in a separate repository or branch, and copy them into an image derived from the gateway image. Updating is then: pull,
+build the gateway image, build your derived image.
+
+Plugins are trusted server code with all the rights of the gateway. Install only what you have reviewed.
+Interface, example and Dockerfile: [docs/PLUGINS.md](docs/PLUGINS.md) (German).
+
 ## Limitations
 
 - Writing to local folders requires a Chromium browser (Edge, Chrome). Firefox and Safari work in a restricted upload mode.
@@ -120,7 +139,7 @@ npm run evals -- --reference  # check the evaluation framework without a model
 ```
 
 More documentation (German): [concept and architecture](PLAN.md) · [interface design](DESIGN.md) ·
-[feature comparison with Claude Code](docs/ABGLEICH-CLAUDE-CODE.md) · [ideas](docs/IDEEN.md)
+[feature comparison with Claude Code](docs/ABGLEICH-CLAUDE-CODE.md) · [ideas](docs/IDEEN.md) · [plugins](docs/PLUGINS.md)
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute. Please report vulnerabilities privately as described in
 [SECURITY.md](SECURITY.md).
