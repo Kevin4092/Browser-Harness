@@ -275,3 +275,22 @@ describe('PdfExport', () => {
     expect(await fs.readText('A/a.pdf')).toBe('alt');
   });
 });
+
+describe('CreateDocument mit vorhandenen Daten', () => {
+  it('übernimmt ein Blatt aus einer Datei und rechnet mit Formeln darauf', async () => {
+    const fs = new MemoryFs('P');
+    fs.writeSync('roh.csv', 'Nr.;Kunde;Datum;Betrag\r\n001;Alster;01.09.2026;1.000,50 €\r\n002;Förde;02.09.2026;20,00 €\r\n003;Alster;03.09.2026;5,00 €\r\n');
+    const sheets = [{ name: 'Auswertung', rows: [['Kunde', 'Umsatz'], ['Alster', '=SUMIFS(Rohdaten!D:D,Rohdaten!B:B,A2)'], ['Förde', '=SUMIFS(Rohdaten!D:D,Rohdaten!B:B,A3)']] }, { name: 'Rohdaten', source: 'roh.csv' }];
+    const { results } = await run(fs, [{ name: 'CreateDocument', arguments: { path: 'a.xlsx', sheets } }]);
+    expect(results[0]).toContain('a.xlsx erstellt');
+    const bytes = await fs.readFile('a.xlsx');
+    expect((await documents.readTable!(bytes, 'a.xlsx')).rows).toEqual([{ Kunde: 'Alster', Umsatz: '1.005,50 €' }, { Kunde: 'Förde', Umsatz: '20,00 €' }]);
+    // Nummern mit führenden Nullen bleiben, Daten werden echte Daten
+    expect((await documents.readTable!(bytes, 'a.xlsx', 'Rohdaten')).rows[0]).toEqual({ 'Nr.': '001', Kunde: 'Alster', Datum: '01.09.2026', Betrag: '1.000,50 €' });
+  });
+
+  it('sagt, was fehlt, wenn ein Blatt weder Zeilen noch Quelle hat', async () => {
+    const { results } = await run(new MemoryFs('P'), [{ name: 'CreateDocument', arguments: { path: 'a.xlsx', sheets: [{ name: 'Leer' }] } }]);
+    expect(results[0]).toContain('braucht rows oder source');
+  });
+});

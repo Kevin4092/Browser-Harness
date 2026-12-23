@@ -278,6 +278,8 @@ describe('Was immer eine Rückfrage braucht', () => {
     expect(keyReason(k('a', true), null)).toBeNull();
     expect(keyReason(k('Escape'), null)).toBeNull();
     expect(keyReason(k('Delete'), null)).toBeTruthy();
+    expect(keyReason({ ...k('ArrowLeft'), alt: true }, null)).toBeNull();
+    expect(keyReason({ ...k('F4'), alt: true }, null)).toBeTruthy();
     expect(keyReason(k('e'), null)).toBeTruthy();
     expect(keyReason(k(' '), el({ name: 'Löschen' }))).toBeTruthy();
   });

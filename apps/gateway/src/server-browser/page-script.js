@@ -409,8 +409,8 @@
     const role = roleOf(el);
     const button = ['button', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'tab', 'switch', 'klickbar', 'checkbox', 'radio', 'treeitem'].includes(role);
     const labels = [nameOf(el), norm(attr(el, 'aria-label')), norm(attr(el, 'title'))];
-    // Bei Kästchen und Auswahlpunkten ist value nur der technische Wert („ja“, „on“), den niemand sieht
-    if (button && role !== 'checkbox' && role !== 'radio') labels.push(cut(tag === 'input' ? norm(el.value) : textOf(el), 200));
+    // „ja“ und „on“ sind bei Kästchen nur der technische Wert, keine Beschriftung
+    if (button && !((role === 'checkbox' || role === 'radio') && /^(ja|yes|on|true|\d+)$/i.test(el.value ?? ''))) labels.push(cut(tag === 'input' ? norm(el.value) : textOf(el), 200));
     for (const img of el.querySelectorAll('img[alt]')) labels.push(norm(attr(img, 'alt')));
     let href = '';
     if (tag === 'a' && el.hasAttribute('href')) href = el.href;

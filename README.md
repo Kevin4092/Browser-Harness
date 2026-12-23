@@ -82,7 +82,7 @@ troubleshooting.
 | Web app | `apps/web` | Main interface (PWA): chat, file tree, previews, knowledge, assistants, scheduled tasks, administration |
 | Gateway | `apps/gateway` | Sign-in, model proxy with queue and quotas, web search and fetch, OCR, embeddings, MCP proxy, knowledge collections, central Word and PowerPoint templates, browser sessions |
 | Deep research | `packages/tools/src/research` | `/recherche <question>`: you approve a plan, then a fixed flow searches the web, files, knowledge and open browser tabs. Every quote is checked against its source |
-| Browser next to the chat | `deploy/browser`, `apps/gateway` | Optional: a Chromium on your server that people see live and operate themselves. The agent reads and fills in pages of allowed sites and asks before anything is submitted |
+| Browser next to the chat | `deploy/browser`, `apps/gateway` | Optional: a Chromium on your server that people see live and operate themselves. The agent reads pages of allowed sites (charts as an image), fills in whole forms at once, saves tables across all pages and detail pages as Excel, and asks before anything is submitted |
 | Office add-in | `apps/office-addin` | Task pane for Word, Excel, PowerPoint and Outlook. It drafts e-mails but never sends them |
 | Command line | `apps/cli` | The agent without an interface, for automated runs |
 | Agent core | `packages/agent-core` | Agent loop, permissions, hooks, sub-agents, plan mode, checkpoints, context compaction, skills |

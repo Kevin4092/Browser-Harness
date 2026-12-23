@@ -752,7 +752,7 @@ async function collectDetails(browser: ServerBrowser, session: Session, tab: Tab
   const match = (f: string) => labels.find((l) => l.toLowerCase() === f.toLowerCase()) ?? labels.find((l) => l.toLowerCase().includes(f.toLowerCase()) || f.toLowerCase().includes(l.toLowerCase()));
   const columns = wanted?.length ? wanted.map((f) => match(f) ?? f) : labels.slice(0, 40);
   const missing = columns.filter((c) => !labels.includes(c));
-  if (missing.length) note = `${note ? `${note} ` : ''}Nicht gefunden: ${missing.map((m) => clean(m, 60)).join(', ')}. Vorhanden sind: ${labels.slice(0, 40).map((m) => clean(m, 60)).join(', ')}.`;
+  if (missing.length) note = `${note ? `${note} ` : ''}Nicht gefunden: ${missing.map((m) => clean(m, 60)).join(', ')}. Vorhanden sind:\n${foreign(labels.slice(0, 40).map((m) => clean(m, 60)).join(', '))}`;
   // Aus einer Tabelle kommen deren Spalten mit, sonst der Name des Verweises
   const head = all[0]!.head;
   const own = (l: DetailLink) => (head ? head.map((_, i) => l.cells[i] ?? '') : [l.name]);

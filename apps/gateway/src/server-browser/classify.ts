@@ -119,6 +119,8 @@ export function keyReason(k: KeyPress, focus: ElementInfo | null): string | null
     if (HARMLESS_CTRL.has(k.key.toLowerCase()) || NAVIGATION.has(k.key)) return null;
     return 'Ich weiß nicht, was diese Tastenkombination auf der Seite auslöst.';
   }
+  // Zurück und vor im Verlauf
+  if (k.alt && !k.shift && (k.key === 'ArrowLeft' || k.key === 'ArrowRight')) return null;
   if (k.alt) return 'Ich weiß nicht, was diese Tastenkombination auf der Seite auslöst.';
   if (k.key === 'Enter') {
     if (focus && focus.search && focus.editable) return null;
