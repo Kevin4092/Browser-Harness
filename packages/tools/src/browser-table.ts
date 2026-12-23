@@ -58,3 +58,19 @@ export function typedColumn(head: string, values: string[], english: boolean): T
   const cells: SheetCell[] = parsed.map((p, i) => (p ? { v: percent ? Math.round(p.value * 1e8) / 1e10 : p.value, z: format } : values[i]!));
   return { kind: 'number', cells, format, ...(percent ? {} : { sum: Math.round(numbers.reduce((s, p) => s + p.value, 0) * 1e6) / 1e6 }) };
 }
+
+/** Anzahl und Summen je Gruppe, z. B. „Status: offen 12 (Betrag 7.509,00)“: beantwortet viele Fragen ohne weiteren Aufruf */
+export function groupSums(columns: (TypedColumn & { head: string })[], rows: string[][]): string[] {
+  const numbers = columns.filter((c) => c.sum !== undefined && c.format !== '#,##0').slice(0, 3);
+  return columns.flatMap((c, x) => {
+    if (c.kind !== 'text' || rows.length < 6) return [];
+    const groups = new Map<string, number[]>();
+    rows.forEach((r, y) => groups.set(r[x] ?? '', [...(groups.get(r[x] ?? '') ?? []), y]));
+    if (groups.size < 2 || groups.size > 15 || groups.size > rows.length / 2) return [];
+    const list = [...groups].map(([name, at]) => {
+      const sums = numbers.map((n) => `${n.head} ${at.reduce((s, y) => s + ((n.cells[y] as { v?: number } | null)?.v ?? 0), 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+      return `${name.slice(0, 60) || '(leer)'}: ${at.length}${sums.length ? ` (${sums.join(', ')})` : ''}`;
+    });
+    return [`je ${c.head}: ${list.join('; ')}`];
+  }).slice(0, 4);
+}

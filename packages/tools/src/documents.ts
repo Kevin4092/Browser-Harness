@@ -1,7 +1,8 @@
-import { type CreateDocumentSpec, type DesignChoice, errorResult, type LetterSpec, type OfficeEditResult, type OfficeEditSpec, type SheetChart, type SlideSpec, type Tool, type ToolContext } from '@bh/agent-core';
+import { type CreateDocumentSpec, type DesignChoice, errorResult, type LetterSpec, type OfficeEditResult, type OfficeEditSpec, type SheetChart, type SheetCell, type SlideSpec, type Tool, type ToolContext } from '@bh/agent-core';
 import { editScript, readScriptResult, wrapScript } from './office-live.js';
 import { basename, extname, normalizePath } from '@bh/fs';
 import { lookAt, REVIEW } from './office-look.js';
+import { typedColumn } from './browser-table.js';
 import { otherTemplates, deckReport, DESIGN_SCHEMA, findTemplate, loadImages, slideImages, SLIDE_HELP, SLIDE_PROPERTIES } from './slides.js';
 import { formatSize } from './util.js';
 
@@ -12,7 +13,7 @@ interface CreateInput {
   subtitle?: string;
   letter?: LetterSpec;
   markdown?: string;
-  sheets?: { name: string; rows: (string | number | boolean | null)[][]; charts?: SheetChart[] }[];
+  sheets?: { name: string; rows?: (string | number | boolean | null)[][]; source?: string; charts?: SheetChart[] }[];
   slides?: SlideSpec[];
   design?: DesignChoice;
   template?: string;
@@ -50,6 +51,16 @@ export function letterOf(l: CreateInput['letter']): LetterSpec | undefined {
   return { ...l, from: list(l.from), to: list(l.to), details: details.filter((x) => { const v = value(x); return !v || dayOf(v) !== dayOf(date); }), date };
 }
 
+/** Zeilen eines Blatts: angegebene, und dahinter die Tabelle aus einer Datei mit erkannten Zahlen und Daten */
+async function sheetRows(ctx: ToolContext, s: NonNullable<CreateInput['sheets']>[number]): Promise<SheetCell[][]> {
+  const own: SheetCell[][] = (s.rows ?? []).map((r) => r.map((v) => (isFormulaText(v) ? { f: v.slice(1) } : v)));
+  if (!s.source) return own;
+  const p = normalizePath(s.source);
+  const t = await ctx.services.documents!.readTable!(await ctx.fs.readFile(p), p);
+  const columns = t.headers.map((h) => typedColumn(h, t.rows.map((r) => r[h] ?? ''), false));
+  return [...own, ...(own.length ? [[]] : []), t.headers, ...t.rows.map((_, y) => columns.map((c) => c.cells[y] ?? null))];
+}
+
 export const CreateDocumentTool: Tool<CreateInput> = {
   name: 'CreateDocument',
   label: 'Dokument erstellen',
@@ -58,7 +69,7 @@ export const CreateDocumentTool: Tool<CreateInput> = {
 - docx / pdf: aus markdown (Überschriften ab #, Absätze, **fett**, *kursiv*, Listen, Tabellen; in docx auch Bilder aus dem Ordner: ![Unterschrift](pfad)). title und subtitle stehen oben, wiederhole sie nicht im Text.
   Briefe, Angebote, Rechnungen, Mahnungen (docx): letter statt title und subtitle; markdown beginnt dann mit der Anrede und endet mit Grußformel und Name. Den Briefkopf setzt die App, fehlende Anschriften markiert sie als [Platzhalter]. Positionen und Summen gehören in EINE Tabelle, Summen als letzte Zeilen, Gesamtbetrag **fett**. Nur Rechnungen und Mahnungen bitten um Zahlung und nennen die Bankverbindung, ohne Angabe als [IBAN]; ein Angebot nie.
   Erfinde nichts: keine Gründe, Zusagen, Ursachen, Kunden, Nummern oder Kontaktdaten, die weder der Nutzer noch die Dateien nennen. Was fehlt, schreibst du als [Platzhalter] und sagst es dem Nutzer.
-- xlsx: aus sheets (Blätter mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen, Anteile als 0.21, Datum als "2026-01-31"; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19"). charts zeichnet Diagramme aus den Spalten. Änderbare Sätze (Zuschläge, Steuer) stehen einmal in eigenen Zellen. Handelskalkulation: Einkaufspreis + Handlungskosten = Selbstkosten, + Gewinn = Barverkaufspreis; Skonto und Rabatt für Kunden im Hundert, also geteilt durch (1 − Satz), danach Umsatzsteuer; den Betrag als Differenz beider Preise rechnen, damit die Zeile aufgeht.
+- xlsx: aus sheets (Blätter mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen, Anteile als 0.21, Datum als "2026-01-31"; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19"). Mehrere Tabellen auf einem Blatt: Leerzeile, Titelzeile, Überschriften, Daten. charts zeichnet Diagramme aus den Spalten. Vorhandene Daten (.csv, .xlsx) tippst du nie ab: source nennt die Datei, die App übernimmt alle Zeilen. Auswertungen daraus rechnest du als Formel auf dieses Blatt, z. B. "=SUMIFS(Rohdaten!D2:D35,Rohdaten!B2:B35,A3)"; dafür brauchst du kein Python. Änderbare Sätze (Zuschläge, Steuer) stehen einmal in eigenen Zellen. Handelskalkulation: Einkaufspreis + Handlungskosten = Selbstkosten, + Gewinn = Barverkaufspreis; Skonto und Rabatt für Kunden im Hundert, also geteilt durch (1 − Satz), danach Umsatzsteuer; den Betrag als Differenz beider Preise rechnen, damit die Zeile aufgeht.
 - pptx: aus slides. Plane die ganze Präsentation und übergib alle Folien in einem Aufruf.
 Gestaltung: Gibt es eine zentrale Vorlage der Firma, wird sie von selbst verwendet. template nimmt eine andere (Pfad im Ordner oder Name einer zentralen); "keine" nur, wenn der Nutzer ausdrücklich eine andere Gestaltung will, dann gilt design.
 Eine bestehende Datei wird ersetzt (vorher gesichert). Zum Ändern: SlidesEdit für Folien, OfficeEdit für Text und Zellen.
@@ -89,6 +100,7 @@ ${SLIDE_HELP}`,
           properties: {
             name: { type: 'string' },
             rows: { type: 'array', items: { type: 'array' } },
+            source: { type: 'string', description: 'statt rows: vorhandene Datei (.csv, .xlsx), deren Tabelle das Blatt füllt, z. B. Rohdaten' },
             charts: {
               type: 'array',
               items: {
@@ -98,7 +110,7 @@ ${SLIDE_HELP}`,
               },
             },
           },
-          required: ['name', 'rows'],
+          required: ['name'],
         },
       },
       slides: { type: 'array', items: { type: 'object', properties: SLIDE_PROPERTIES, required: ['title'] } },
@@ -109,14 +121,16 @@ ${SLIDE_HELP}`,
     required: ['path'],
   },
   isEnabled: ({ services }) => !!services.documents,
-  paths: (i) => [i.path, ...slideImages(i.slides), ...markdownImages(i.markdown ?? '')],
+  paths: (i) => [i.path, ...(i.sheets ?? []).flatMap((s) => (s.source ? [s.source] : [])), ...slideImages(i.slides), ...markdownImages(i.markdown ?? '')],
   title: (i) => basename(i.path),
   validate(i) {
     const f = formatOf(i);
     if (!f) return 'Format unbekannt: Endung .docx, .pdf, .xlsx oder .pptx verwenden oder format angeben.';
     if ((f === 'docx' || f === 'pdf') && !i.markdown) return `Für ${f} ist markdown nötig.`;
     if (f === 'xlsx' && !i.sheets?.length) return 'Für xlsx sind sheets nötig.';
-    const german = f === 'xlsx' && i.sheets!.flatMap((s) => s.rows.flat()).find((v) => isFormulaText(v) && GERMAN_FORMULA.test(v.replace(/"[^"]*"/g, '')));
+    const empty = f === 'xlsx' && i.sheets!.find((s) => !s.source && !Array.isArray(s.rows));
+    if (empty) return `Das Blatt „${empty.name}“ braucht rows oder source.`;
+    const german = f === 'xlsx' && i.sheets!.flatMap((s) => (s.rows ?? []).flat()).find((v) => isFormulaText(v) && GERMAN_FORMULA.test(v.replace(/"[^"]*"/g, '')));
     if (german) return `Die Formel ${String(german).slice(0, 80)} braucht englische Funktionsnamen (z. B. SUM statt SUMME) und Kommas als Trennzeichen.`;
     if (f === 'pptx' && !i.slides?.length) return 'Für pptx sind slides nötig.';
     return null;
@@ -127,7 +141,7 @@ ${SLIDE_HELP}`,
     const f = formatOf(i)!;
     const summary =
       f === 'xlsx'
-        ? i.sheets!.map((s) => `${s.name}: ${s.rows.length} Zeilen`).join(', ')
+        ? i.sheets!.map((s) => `${s.name}: ${s.source ? `Tabelle aus ${s.source}` : `${s.rows!.length} Zeilen`}`).join(', ')
         : f === 'pptx'
           ? `${i.slides!.length} Folien:\n${i.slides!.map((x, n) => `${n + 1}. ${x.title}`).join('\n')}`
           : (i.markdown ?? '').slice(0, 2000);
@@ -143,7 +157,7 @@ ${SLIDE_HELP}`,
       const template = f === 'docx' || f === 'pptx' ? await findTemplate(ctx, f, i.template, true) : undefined;
       if (template) notes.push(`Gestaltet nach der ${template.central ? 'zentralen ' : ''}Vorlage „${template.name}“.${i.design ? ` design wurde deshalb nicht angewendet.${template.central ? await otherTemplates(ctx, f as 'docx' | 'pptx', template.name) : ''}` : ''}`);
       const look = template ? { template: template.bytes } : { design: i.design };
-      if (f === 'xlsx') spec = { format: 'xlsx', design: i.design, sheets: i.sheets!.map((s) => ({ ...s, rows: s.rows.map((r) => r.map((v) => (isFormulaText(v) ? { f: v.slice(1) } : v))) })) };
+      if (f === 'xlsx') spec = { format: 'xlsx', design: i.design, sheets: await Promise.all(i.sheets!.map(async (s) => ({ name: s.name, charts: s.charts, rows: await sheetRows(ctx, s) }))) };
       else if (f === 'pptx') spec = { format: 'pptx', slides: i.slides!, title: i.title, footer: i.footer, ...look, images: await loadImages(ctx, slideImages(i.slides)) };
       else if (f === 'docx') spec = { format: 'docx', markdown: i.markdown!, title: i.title, subtitle: i.subtitle, letter: letterOf(i.letter), ...look, images: await loadImages(ctx, markdownImages(i.markdown!)) };
       else spec = { format: 'pdf', markdown: i.markdown!, title: i.title };

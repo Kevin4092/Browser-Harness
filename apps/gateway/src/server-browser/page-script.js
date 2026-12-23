@@ -775,6 +775,26 @@
     return { links: out, pattern: { href, at }, lang: (document.documentElement.lang || 'de').slice(0, 5) };
   }
 
+  /** Größte Gruppe gleichartiger Verweise außerhalb der Navigation: vermutlich eine Liste mit Unterseiten */
+  function detailGroup() {
+    if (sensitive()) return null;
+    const groups = new Map();
+    for (const el of walk(document)) {
+      if (tagOf(el) !== 'a' || !el.href || !/^https?:/.test(el.href) || el.href.split('#')[0] === location.href.split('#')[0] || !visible(el)) continue;
+      if (closest(el, (n) => /^(nav|header|footer|aside)$/.test(n.localName) || /^(navigation|banner|contentinfo|menu|menubar|tablist)$/.test(attr(n, 'role')))) continue;
+      const u = new URL(el.href);
+      if (u.origin !== location.origin) continue;
+      const key = `${u.pathname.replace(/[^/]*$/, '')} ${[...u.searchParams.keys()]} ${el.parentElement?.localName} ${closest(el, (n) => /^(td|th)$/.test(n.localName))?.cellIndex ?? ''}`;
+      const g = groups.get(key) ?? new Map();
+      g.set(el.href, el);
+      groups.set(key, g);
+    }
+    const best = [...groups.values()].sort((a, b) => b.size - a.size)[0];
+    // Reine Seitenzahlen einer Blätterleiste sind keine Unterseiten
+    if (!best || best.size < 4 || [...best.values()].every((el) => /^\W*\d{0,4}\W*$/.test(textOf(el)))) return null;
+    return { ref: idFor(best.values().next().value), count: best.size };
+  }
+
   /** Angaben einer Einzelseite als Beschriftung und Wert */
   function pairs(fields) {
     if (sensitive()) return { auth: true };
@@ -939,5 +959,5 @@
     return { text: sel.toString(), html: box.innerHTML, editable: !!anchor?.isContentEditable };
   }
 
-  globalThis.__bh = { sensitive, snapshot, locate, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection, tables, leaveBlock, fieldState, checked, radio, choice, pager, similarLinks, pairs, cover, uncover };
+  globalThis.__bh = { sensitive, snapshot, locate, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection, tables, leaveBlock, fieldState, checked, radio, choice, pager, similarLinks, detailGroup, pairs, cover, uncover };
 })();

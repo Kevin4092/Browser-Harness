@@ -109,7 +109,7 @@ describe('Browser-Werkzeuge', () => {
     expect(t.calls).toEqual([['collect', { next: 'Weiter', table: undefined, tab: undefined }]]);
     expect(t.results()[0]).toContain('2 Zeilen von 2 Seiten');
     expect(t.results()[0]).toContain('Summe Betrag: 1.020,50 €');
-    expect(await t.fs.readText('a.csv')).toContain(`1;"'=1+1";1.000,50 €\r\n2;"A; B";20,00 €`);
+    expect(await t.fs.readText('a.csv')).toContain(`1;"'=1+1";1000,5\r\n2;"A; B";20`);
   });
 
   it('zeigt Bilder nur Modellen, die sehen können', async () => {

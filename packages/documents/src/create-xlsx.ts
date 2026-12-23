@@ -80,6 +80,9 @@ function formulaCell(f: string, v: CellValue | undefined): XLSX.CellObject {
 // ───────────────────────── Aufbau eines Blatts ─────────────────────────
 
 interface Layout {
+  /** Erste und letzte Zeile dieses Abschnitts */
+  from: number;
+  to: number;
   /** Zeile der Überschriften, -1 ohne Tabelle */
   head: number;
   /** Letzte Zeile des zusammenhängenden Tabellenblocks */
@@ -91,13 +94,37 @@ interface Layout {
 
 const filled = (r: Cell[] | undefined) => !!r?.some((v) => !isEmpty(v));
 
+/**
+ * Mehrere Tabellen untereinander, z. B. „Umsatz je Kunde“ und „Umsatz je Status“: Nach einer Leerzeile beginnt eine neue,
+ * wenn (nach höchstens einem Titel) eine reine Textzeile kommt und direkt darunter eine Zeile mit Zahlen.
+ */
+function layouts(rows: Cell[][]): Layout[] {
+  const out = [layout(rows, 0)];
+  for (;;) {
+    const at = out.at(-1)!;
+    if (at.head < 0) return out;
+    let next = -1;
+    for (let y = at.end + 1; y < rows.length - 1 && next < 0; y++) {
+      if (filled(rows[y - 1]) || !filled(rows[y])) continue;
+      const titled = rows[y]!.filter((v) => !isEmpty(v)).length === 1 && isText(rows[y]!.find((v) => !isEmpty(v)));
+      const head = titled ? y + 1 + (filled(rows[y + 1]) ? 0 : 1) : y;
+      const cells = (rows[head] ?? []).filter((v) => !isEmpty(v));
+      if (cells.length >= 2 && cells.every(isText) && rows[head + 1]?.some((v) => typeof v === 'number' || isFormula(v) || isFormatted(v))) next = y;
+    }
+    if (next < 0) return out;
+    at.to = next - 1;
+    out.push(layout(rows, next));
+  }
+}
+
 /** Kopfzeile ist die erste Zeile mit mindestens zwei Texten, nach der Daten folgen; davor stehen Titel */
-function layout(rows: Cell[][]): Layout {
+function layout(rows: Cell[][], from: number): Layout {
   const cols = rows.reduce((n, r) => Math.max(n, r.length), 0);
-  let head = rows.findIndex((r, y) => r.filter(isText).length >= 2 && rows.slice(y + 1).some(filled));
+  const to = rows.length - 1;
+  let head = rows.findIndex((r, y) => y >= from && r.filter(isText).length >= 2 && rows.slice(y + 1).some(filled));
   // Einspaltige Liste
   if (head < 0 && cols === 1 && isText(rows[0]?.[0]) && filled(rows[1])) head = 0;
-  if (head < 0) return { head, end: -1, total: -1, cols };
+  if (head < 0) return { from, to, head, end: -1, total: -1, cols };
   let start = head + 1;
   while (start < rows.length && !filled(rows[start])) start++;
   let end = start;
@@ -108,7 +135,7 @@ function layout(rows: Cell[][]): Layout {
     if (isText(first) && /^\s*(summe|gesamt|total|insgesamt)/i.test(first)) total = y;
     else if (y === end && rows[y]!.some((v) => isFormula(v) && /^\s*(SUM|SUBTOTAL)\(/i.test(v.f))) total = y;
   }
-  return { head, end, total, cols };
+  return { from, to, head, end, total, cols };
 }
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -249,9 +276,12 @@ interface Sheet {
   numeric: boolean[];
 }
 
+/** Der Abschnitt, zu dem eine Zeile gehört */
+const partAt = (parts: Sheet[], y: number) => parts.find((p) => y <= p.at.to) ?? parts.at(-1)!;
+
 function analyse(name: string, rows: Cell[][], at: Layout, value: Sheet['value']): Sheet {
   const columns = Array.from({ length: at.cols }, (_, x) => x);
-  const body = at.head < 0 ? [] : rows.map((_, y) => y).filter((y) => y > at.head);
+  const body = at.head < 0 ? [] : rows.map((_, y) => y).filter((y) => y > at.head && y <= at.to);
   const formats: (string | undefined)[] = [];
   const numeric: boolean[] = [];
   for (const x of columns) {
@@ -266,7 +296,7 @@ function analyse(name: string, rows: Cell[][], at: Layout, value: Sheet['value']
     let width = 8;
     rows.forEach((r, y) => {
       // Titel über der Tabelle laufen in die Nachbarzellen und bestimmen keine Breite
-      if (isEmpty(r[x]) || (y < at.head && !isInput(r))) return;
+      if (y < at.from || y > at.to || isEmpty(r[x]) || (y < at.head && !isInput(r))) return;
       const v = r[x]!;
       const z = isFormatted(v) ? v.z : typeof v === 'number' || isFormula(v) ? formats[x] : undefined;
       const length = shownLength(value(y, x), z);
@@ -283,7 +313,7 @@ const isInput = (r: Cell[] | undefined) => !!r && isText(r.find((v) => !isEmpty(
 
 /** Überschrift des Blatts: die erste gefüllte Zeile, wenn sie keine Annahme ist */
 function titleRow(s: Sheet): number {
-  const first = s.rows.findIndex(filled);
+  const first = s.rows.findIndex((r, y) => y >= s.at.from && filled(r));
   return first < s.at.head && !isInput(s.rows[first]) ? first : -1;
 }
 
@@ -319,11 +349,12 @@ function look(s: Sheet, y: number, x: number): Look | undefined {
   };
 }
 
-function sheetXml(xml: string, s: Sheet, styles: ReturnType<typeof stylesheet>, breaks?: number[]): string {
+function sheetXml(xml: string, parts: Sheet[], styles: ReturnType<typeof stylesheet>, breaks?: number[]): string {
   const written = new Map<string, string>();
   for (const m of xml.matchAll(/<c r="([A-Z]+\d+)"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g)) written.set(m[1]!, m[0]);
   const rows: string[] = [];
-  s.rows.forEach((_, y) => {
+  parts[0]!.rows.forEach((_, y) => {
+    const s = partAt(parts, y);
     let cells = '';
     for (let x = 0; x < s.at.cols; x++) {
       const ref = `${colLetter(x)}${y + 1}`;
@@ -336,7 +367,9 @@ function sheetXml(xml: string, s: Sheet, styles: ReturnType<typeof stylesheet>, 
     const height = y === s.at.head ? 24 : y === s.at.total ? 21 : s.at.head >= 0 && y < s.at.head && y === titleRow(s) ? 26 : 0;
     if (cells || height) rows.push(`<row r="${y + 1}"${height && !(y === s.at.head && s.rows[y]!.some((v, x) => typeof v === 'string' && v.length * 1.3 + 5 > s.widths[x]!)) ? ` ht="${height}" customHeight="1"` : ''}>${cells}</row>`);
   });
-  const frozen = s.at.head >= 0 && s.at.head < 20 ? `<pane ySplit="${s.at.head + 1}" topLeftCell="A${s.at.head + 2}" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A${s.at.head + 2}" sqref="A${s.at.head + 2}"/>` : '';
+  const s = parts[0]!;
+  // Bei mehreren Tabellen stünde sonst die falsche Kopfzeile oben
+  const frozen = parts.length === 1 && s.at.head >= 0 && s.at.head < 20 ? `<pane ySplit="${s.at.head + 1}" topLeftCell="A${s.at.head + 2}" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A${s.at.head + 2}" sqref="A${s.at.head + 2}"/>` : '';
   const page = `<pageMargins left="0.5" right="0.5" top="0.7" bottom="0.7" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${breaks?.length ? `<rowBreaks count="${breaks.length}" manualBreakCount="${breaks.length}">${breaks.map((y) => `<brk id="${y}" max="16383" man="1"/>`).join('')}</rowBreaks>` : ''}`;
   return xml
     .replace(/<sheetPr\b[^>]*?(\/>|>[\s\S]*?<\/sheetPr>)/, '')
@@ -355,13 +388,22 @@ const PX = 7;
 const ROW_PX = 22;
 const PAGE = { width: 1020, height: 640 };
 
-function charts(s: Sheet, list: SheetChart[], c: Colors): { xml: string[]; drawing: string; breaks: number[] } {
+/** Die Tabelle, aus der ein Diagramm seine Spalten nimmt, mit den Zeilennummern ihrer Daten */
+function chartSource(parts: Sheet[], chart: SheetChart) {
+  const wanted = [chart.category, ...(chart.values ?? [])].filter((n): n is string => !!n);
+  const all = parts.map((s) => Array.from({ length: s.at.cols }, (_, x) => String(s.rows[s.at.head]?.[x] ?? '').trim()));
+  const has = (h: string[], n: string) => h.some((x) => x.toLowerCase() === n.trim().toLowerCase());
+  const fits = parts.filter((_, i) => wanted.every((n) => has(all[i]!, n)));
+  // Passen mehrere, entscheidet der Titel: „Umsatz je Status“
+  const words = (t: unknown) => String(t ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3);
+  const score = (s: Sheet) => words(chart.title).filter((w) => words(`${s.rows[titleRow(s)]?.find((v) => !isEmpty(v)) ?? ''} ${all[parts.indexOf(s)]!.join(' ')}`).includes(w)).length;
+  const s = (fits.length ? fits : parts).reduce((a, b) => (score(b) > score(a) ? b : a));
   const { head, end, total } = s.at;
   if (head < 0) throw new Error(`Diagramm: Das Blatt „${s.name}“ hat keine Tabelle mit Überschriften und Daten.`);
   const headers = Array.from({ length: s.at.cols }, (_, x) => String(s.rows[head]![x] ?? '').trim());
   const column = (name: string) => {
     const x = headers.findIndex((h) => h.toLowerCase() === name.trim().toLowerCase());
-    if (x < 0) throw new Error(`Diagramm: Die Spalte „${name}“ gibt es im Blatt „${s.name}“ nicht. Vorhanden: ${headers.filter(Boolean).join(', ')}.`);
+    if (x < 0) throw new Error(`Diagramm: Die Spalte „${name}“ gibt es im Blatt „${s.name}“ nicht. Vorhanden: ${all.map((h) => h.filter(Boolean).join(', ')).join(' | ')}.`);
     return x;
   };
   // Nur der zusammenhängende Block direkt unter der Kopfzeile, ohne Summenzeile
@@ -369,15 +411,20 @@ function charts(s: Sheet, list: SheetChart[], c: Colors): { xml: string[]; drawi
   while (last < end && last + 1 !== total && filled(s.rows[last + 1])) last++;
   if (last === head) throw new Error(`Diagramm: Im Blatt „${s.name}“ stehen direkt unter der Kopfzeile keine Daten.`);
   const data = Array.from({ length: last - head }, (_, i) => head + 1 + i);
+  return { s, head, headers, column, data };
+}
 
-  const width = s.widths.reduce((a, b) => a + b, 0);
+function charts(parts: Sheet[], list: SheetChart[], c: Colors): { xml: string[]; drawing: string; breaks: number[] } {
+  const sheet = parts[0]!;
+
+  const width = sheet.widths.reduce((a, b) => a + b, 0);
   // Neben schmalen Tabellen untereinander, sonst darunter paarweise nebeneinander
   const beside = width <= 70;
   const [cx, cy] = beside ? [540, 320] : list.length > 1 ? [500, 300] : [Math.max(560, Math.min(900, width * PX)), 320];
   const perRow = beside || list.length < 2 ? 1 : 2;
-  const gap = s.widths[0]! * PX;
-  const top = beside ? head : s.rows.length + 1;
-  const col = beside ? s.at.cols + 1 : 0;
+  const gap = (sheet.widths[0] ?? 8) * PX;
+  const top = beside ? Math.max(0, sheet.at.head) : sheet.rows.length + 1;
+  const col = beside ? sheet.at.cols + 1 : 0;
   // Beim Drucken wird auf eine Seite Breite verkleinert; so viele Pixel passen dann in die Höhe
   const total_px = beside ? (width + 3) * PX + cx : Math.max(width * PX, perRow * cx);
   const page = PAGE.height * Math.max(1, total_px / PAGE.width);
@@ -388,13 +435,14 @@ function charts(s: Sheet, list: SheetChart[], c: Colors): { xml: string[]; drawi
   const xml: string[] = [];
   let drawing = '';
   list.forEach((chart, i) => {
+    const { s, head, headers, column, data } = chartSource(parts, chart);
     const row = top + Math.floor(i / perRow) * rowsPerChart;
     // Kein Diagramm über den Seitenrand
     if (i % perRow === 0 && (row - pageStart) * ROW_PX + cy > page) breaks.push((pageStart = row - 1));
     // Zweites Diagramm der Zeile beginnt in der Spalte hinter dem ersten
     let [at, offset] = [col, 0];
     if (i % perRow) {
-      for (offset = cx + Math.min(gap, 24); offset >= (s.widths[at] ?? 9) * PX + 5; at++) offset -= (s.widths[at] ?? 9) * PX + 5;
+      for (offset = cx + Math.min(gap, 24); offset >= (sheet.widths[at] ?? 9) * PX + 5; at++) offset -= (sheet.widths[at] ?? 9) * PX + 5;
     }
     const category = chart.category ? column(chart.category) : 0;
     const values = chart.values?.length
@@ -436,25 +484,30 @@ export async function createXlsx(sheets: SheetInput[], design?: DesignChoice): P
   const used = new Set<string>();
   const list: SheetInput[] = sheets.length ? sheets : [{ name: 'Tabelle1', rows: [] }];
   const names = list.map((s, i) => safeSheetName(s.name, used, i));
-  const layouts = list.map((s) => layout(s.rows));
-  const typed = list.map((s, i) => ({ rows: dates(s.rows, layouts[i]!.head) }));
+  const found = list.map((s) => layouts(s.rows));
+  const typed = list.map((s, i) => ({ rows: dates(s.rows, found[i]![0]!.head) }));
   const result = calculator(typed, names);
   const analysed = typed.map(({ rows }, i) => {
     const value = (y: number, x: number): CellValue | undefined => {
       const v = rows[y]?.[x];
       return isFormula(v) ? result(names[i]!, y, x) : isFormatted(v) ? v.v : (v ?? null);
     };
-    return analyse(names[i]!, rows, layouts[i]!, value);
+    const parts = found[i]!.map((at) => analyse(names[i]!, rows, at, value));
+    // Die Spalten teilen sich alle Tabellen des Blatts
+    const widths = parts[0]!.widths.map((_, x) => Math.max(...parts.map((p) => p.widths[x]!)));
+    for (const p of parts) p.widths = widths;
+    return parts;
   });
 
-  analysed.forEach((s, i) => {
+  analysed.forEach((parts, i) => {
+    const s = parts[0]!;
     // null → leere Zelle; Zahlen bleiben Zahlen
     const aoa = s.rows.map((r, y) => r.map((v, x) => (v === null || v === undefined ? undefined : isFormula(v) ? formulaCell(v.f, result(names[i]!, y, x)) : isFormatted(v) ? { t: 'n', v: v.v, z: v.z } : v)));
     const ws = XLSX.utils.aoa_to_sheet(aoa as unknown[][]);
     if (s.widths.length) ws['!cols'] = s.widths.map((wch) => ({ wch }));
     const { head, end, total } = s.at;
     const last = total >= 0 ? total - 1 : end;
-    if (head >= 0 && last - head >= 2) ws['!autofilter'] = { ref: `A${head + 1}:${colLetter(s.at.cols - 1)}${last + 1}` };
+    if (parts.length === 1 && head >= 0 && last - head >= 2) ws['!autofilter'] = { ref: `A${head + 1}:${colLetter(s.at.cols - 1)}${last + 1}` };
     XLSX.utils.book_append_sheet(wb, ws, s.name);
   });
   const zip = await JSZip.loadAsync(XLSX.write(wb, { type: 'array', bookType: 'xlsx', compression: true }) as ArrayBuffer);
@@ -464,11 +517,11 @@ export async function createXlsx(sheets: SheetInput[], design?: DesignChoice): P
   let types = '';
   let chartNo = 0;
   let drawingNo = 0;
-  for (const [i, s] of analysed.entries()) {
+  for (const [i, parts] of analysed.entries()) {
     const path = `xl/worksheets/sheet${i + 1}.xml`;
     const wanted = list[i]!.charts ?? [];
-    const made = wanted.length ? charts(s, wanted, c) : undefined;
-    zip.file(path, sheetXml(await zip.file(path)!.async('string'), s, styles, made?.breaks));
+    const made = wanted.length ? charts(parts, wanted, c) : undefined;
+    zip.file(path, sheetXml(await zip.file(path)!.async('string'), parts, styles, made?.breaks));
     if (!made) continue;
     const d = ++drawingNo;
     const rels: [string, string, string][] = made.xml.map((xml, k) => {

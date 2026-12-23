@@ -74,6 +74,31 @@ describe('Excel erzeugen', () => {
     expect(chart).toContain('<c:v>31.01.2026</c:v>');
   });
 
+  it('gestaltet mehrere Tabellen untereinander und ordnet jedem Diagramm die richtige zu', async () => {
+    const rows = [
+      ['Umsatz je Kunde'], ['Kunde', 'Umsatz', 'Aufträge'], ['Alster', 4551, 5], ['Förde', 4016.5, 5], ['Gesamt', 8567.5, 10],
+      [], ['Umsatz je Status'], ['Status', 'Umsatz', 'Aufträge'], ['offen', 7000, 8], ['erledigt', 1567.5, 2], ['Gesamt', { f: 'SUM(B9:B10)' }, 10],
+    ];
+    const bytes = await createXlsx([{ name: 'A', rows, charts: [{ type: 'column', title: 'Umsatz je Kunde', values: ['Umsatz'] }, { type: 'pie', title: 'Umsatz je Status', values: ['Umsatz'] }, { type: 'bar', category: 'Status', values: ['Aufträge'] }] }]);
+    const xml = await part(bytes, 'xl/worksheets/sheet1.xml');
+    const style = (ref: string) => new RegExp(`<c r="${ref}"[^>]*? s="(\\d+)"`).exec(xml)?.[1];
+    expect(style('A8')).toBe(style('A2'));
+    expect(style('B11')).toBe(style('B5'));
+    expect(style('A7')).toBe(style('A1'));
+    // Zwei Tabellen: keine fixierte Kopfzeile und kein Filter, die nur für die erste stimmen
+    expect(xml).not.toContain('<pane');
+    expect(xml).not.toContain('<autoFilter');
+    expect(await part(bytes, 'xl/charts/chart1.xml')).toContain('$A$3:$A$4');
+    expect(await part(bytes, 'xl/charts/chart2.xml')).toContain('$A$9:$A$10');
+    expect(await part(bytes, 'xl/charts/chart3.xml')).toContain('$C$9:$C$10');
+    expect(read(bytes).Sheets['A']!['B11']!.v).toBe(8567.5);
+  });
+
+  it('hält Anmerkungen unter der Tabelle nicht für eine zweite', async () => {
+    const xml = await part(await createXlsx([{ name: 'A', rows: [...table, [], ['Hinweis', 'Alle Werte netto'], ['Stand', 'heute']] }]), 'xl/worksheets/sheet1.xml');
+    expect(xml).toContain('<pane');
+  });
+
   it('nennt eine fehlende Spalte', async () => {
     await expect(createXlsx([{ name: 'T', rows: table, charts: [{ type: 'column', values: ['Gewinn'] }] }])).rejects.toThrow(/„Gewinn“ gibt es im Blatt „T“ nicht. Vorhanden: Monat/);
   });

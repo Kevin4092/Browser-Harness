@@ -185,6 +185,13 @@ export async function read(session: Session, req: BrowserReadRequest): Promise<B
     else notes.push(search ? 'Kein Element passt zur Suche.' : 'Keine bedienbaren Elemente.');
     if (from + shown.length < all.length) notes.push(`${all.length - from - shown.length} weitere Elemente: BrowserRead mit what="elements" und offset=${from + shown.length}, oder mit search gezielt suchen.`);
   }
+  if (what !== 'elements' && !offset && !search) {
+    const group = await tab.call<{ ref: string; count: number } | null>('detailGroup').catch(() => null);
+    if (group) {
+      session.nextRef = Math.max(session.nextRef, Number(group.ref.slice(1)) + 1);
+      notes.push(`Hier führen ${group.count} gleichartige Verweise zu Unterseiten (der erste ist ${group.ref}). Brauchst du Angaben von mehreren davon, holt BrowserTable mit details="${group.ref}" alle in einem Aufruf in eine Datei.`);
+    }
+  }
   return { content: [tabList(session), `Gelesen: ${where(tab)}`, ...(parts.length ? [foreign(parts.join('\n\n'))] : []), ...notes].join('\n\n') };
 }
 
