@@ -47,6 +47,38 @@ describe('Antwort neu erzeugen und Nachricht bearbeiten', () => {
   });
 });
 
+describe('Festgefahrene Modelle', () => {
+  it('sperrt ein Werkzeug, das immer mit derselben Meldung scheitert, bis zur nächsten Nachricht', async () => {
+    let runs = 0;
+    const broken = { ...tools().find((t) => t.name === 'Read')!, name: 'Kaputt', kind: 'read' as const, isReadOnly: true, description: '', inputSchema: { type: 'object', properties: {} }, validate: undefined, title: () => 'x', paths: undefined, permission: undefined, run: async () => (runs++, { content: `Fehler in Zeile ${runs}: gibt es nicht`, isError: true }) };
+    const again = (n: number) => ({ tools: [{ name: 'Kaputt', arguments: { path: `versuch ${n}` } }] });
+    const model = new ScriptedModel([...Array.from({ length: 9 }, (_, i) => again(i)), 'ging nicht', again(99), 'Ende']);
+    const agent = new Agent({ model, profile, fs: new MemoryFs('P'), tools: [broken as never], host: autoHost });
+    await agent.send('los');
+    expect(runs).toBe(6);
+    const results = agent.state.messages.filter((m) => m.role === 'tool').map((m) => String(m.content));
+    expect(results[1]).not.toContain('Hinweis');
+    expect(results[2]).toContain('Dieselbe Meldung kam jetzt 3-mal');
+    expect(results[8]).toContain('gesperrt');
+    await agent.send('noch einmal');
+    expect(runs).toBe(7);
+  });
+
+  it('fragt ohne Denkprozess nach, wenn das Modell nur gedacht hat, bis die Länge aufgebraucht war', async () => {
+    const thinking: unknown[] = [];
+    const cut = { message: { role: 'assistant' as const, content: null }, finishReason: 'length' as const };
+    const script = [cut, { message: { role: 'assistant' as const, content: 'Hier ist die Antwort.' }, finishReason: 'stop' as const }, cut, cut];
+    const model = { chat: async (r: { thinking?: unknown }) => (thinking.push(r.thinking), script.shift()!) };
+    const agent = new Agent({ model: model as never, profile, fs: new MemoryFs('P'), tools: tools(), host: autoHost });
+    await agent.send('Frage');
+    expect(texts(agent)).toEqual(['Hier ist die Antwort.']);
+    expect(thinking[1]).toBe(false);
+    expect(thinking[0]).not.toBe(false);
+    await agent.send('Frage 2');
+    expect(texts(agent).at(-1)).toContain('Längenbegrenzung');
+  });
+});
+
 describe('Quellenangaben', () => {
   it('ermittelt benutzte Quellen aus den Werkzeugaufrufen und liest Zitate aus dem Text', async () => {
     const fs = new MemoryFs('P', { 'Verträge/rahmen.txt': 'Kündigungsfrist 3 Monate', 'b.txt': 'Kündigungsfrist 6 Wochen' });

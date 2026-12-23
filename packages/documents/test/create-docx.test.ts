@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { createDocx } from '../src/create-docx.js';
+import { addressLines, createDocx } from '../src/create-docx.js';
 import { createDocumentService } from '../src/index.js';
 
 const svc = createDocumentService();
@@ -20,6 +20,8 @@ async function template(): Promise<Uint8Array> {
   zip.file('word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rId7"/></w:sectPr></w:pPr></w:p><w:p><w:r><w:t>Beispieltext</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="2000" w:right="1000"/></w:sectPr></w:body></w:document>`);
   return zip.generateAsync({ type: 'uint8array' });
 }
+
+const docs = createDocumentService();
 
 describe('Word erzeugen', () => {
   it('nutzt Formatvorlagen statt Direktformatierung und zählt Seiten', async () => {
@@ -79,7 +81,40 @@ describe('Word erzeugen', () => {
     expect((await svc.extract(bytes, 'a.docx')).text).toContain('1. Eins');
   });
 
+  it('setzt den Kopf eines Geschäftsbriefs und markiert, was fehlt', async () => {
+    const body = 'Sehr geehrte Frau Winter,\n\nanbei das Angebot.\n\nMit freundlichen Grüßen\nHansen GmbH\n[Name]';
+    const doc = await part(await createDocx(body, { title: 'Angebot', letter: { from: ['Hansen GmbH', 'Hafenstr. 3', '20457 Hamburg', 'Tel. 040 1234'], to: ['Sonnenkorn GmbH', 'z. H. Frau Winter'], date: '1. Dezember 2026', subject: 'Betreff: Kassen' } }), 'word/document.xml');
+    const lines = [...doc.matchAll(/<w:p>.*?<\/w:p>/g)].map((m) => m[0].replace(/<w:br\/>/g, '⏎').replace(/<[^>]+>/g, ''));
+    expect(lines.slice(0, 12)).toEqual(['Hansen GmbH', 'Hafenstr. 3', '20457 Hamburg', 'Tel. 040 1234', 'Sonnenkorn GmbH', 'z. H. Frau Winter', '[Straße und Hausnummer]', '[PLZ Ort]', '1. Dezember 2026', 'Kassen', 'Sehr geehrte Frau Winter,', 'anbei das Angebot.']);
+    expect(lines[12]).toBe('Mit freundlichen Grüßen⏎Hansen GmbH⏎[Name]');
+    expect(doc.match(/w:highlight/g)).toHaveLength(3);
+    expect(addressLines(['A GmbH', '10115 Berlin'], 'x')).toEqual(['A GmbH', '[Straße und Hausnummer]', '10115 Berlin']);
+    expect(addressLines(undefined, 'Empfänger')).toEqual(['[Empfänger]', '[Straße und Hausnummer]', '[PLZ Ort]']);
+  });
+
+  it('behält kurze Zeilen und verbindet umbrochenen Fließtext', async () => {
+    const long = 'Dieser Satz ist so lang, dass ihn ein Editor von selbst am Zeilenende umbrochen hat';
+    const doc = await part(await createDocx(`Zeile eins\nZeile zwei<br>drei\n\n${long}\nund hier weitergeht.`), 'word/document.xml');
+    expect(doc.match(/<w:br\/>/g)).toHaveLength(2);
+    expect(doc.replace(/<[^>]+>/g, '')).toContain(`${long} und hier`);
+  });
+
+  it('gibt jeder Spalte Platz für ihr längstes Wort', async () => {
+    const doc = await part(await createDocx(`| Pos. | Leistung | Menge | Gesamtpreis |\n|---|---|---|---|\n| 1 | ${'sehr lange Beschreibung '.repeat(5)} | 3 | 5,00 € |`), 'word/document.xml');
+    const widths = [...doc.matchAll(/gridCol w:w="(\d+)"/g)].map((m) => Number(m[1]));
+    expect(widths[2]).toBeGreaterThan(1000);
+    expect(widths[3]).toBeGreaterThan(1700);
+  });
+
   it('meldet eine unbrauchbare Vorlage', async () => {
     await expect(createDocx('x', { template: new Uint8Array([1, 2, 3]) })).rejects.toThrow(/keine Word-Datei/);
+  });
+
+  it('ergänzt in Briefen fehlende Anrede und Grußformel, aber nie doppelt', async () => {
+    const text = async (markdown: string) => (await docs.extract(await docs.create({ format: 'docx', markdown, letter: { to: ['Muster GmbH'], subject: 'Angebot' } }), 'x.docx')).text;
+    const bare = await text('vielen Dank für Ihr Interesse.');
+    expect(bare).toMatch(/Sehr geehrte Damen und Herren,[\s\S]*vielen Dank[\s\S]*Mit freundlichen Grüßen[\s\S]*\[Name\]/);
+    const full = await text('Guten Tag Frau Kurz,\n\nanbei das Angebot.\n\nViele Grüße\n\nMia Kern');
+    expect(full).not.toMatch(/Sehr geehrte|Mit freundlichen|\[Name\]/);
   });
 });

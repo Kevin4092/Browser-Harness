@@ -31,7 +31,7 @@ describe('Präsentationen: erstellen, ansehen, umbauen', () => {
     const fs = new MemoryFs('P');
     fs.writeSync('bild.png', PNG);
     const r = await run(fs, [
-      { name: 'CreateDocument', arguments: { ...DECK, design: { name: 'nacht' }, slides: [...DECK.slides, { title: 'Bild', image: 'bild.png' }] } },
+      { name: 'CreateDocument', arguments: { ...DECK, design: { name: 'nacht' }, slides: [...DECK.slides, { title: 'Bild', image: 'bild.png' }, { title: 'Frei', layout: 'free', elements: [{ x: 0, y: 0, w: 300, h: 300, image: 'bild.png' }] }] } },
       { name: 'CreateDocument', arguments: { ...DECK, path: 'b.pptx', slides: [{ title: 'X', image: 'fehlt.png' }] } },
     ]);
     expect(r.results[0]).toContain('Das Bild zeigt Folien 1–2 von 9');

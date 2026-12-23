@@ -5,6 +5,8 @@ export interface Run {
   bold?: boolean;
   italic?: boolean;
   code?: boolean;
+  /** Platzhalter, den noch jemand ausfüllen muss */
+  mark?: boolean;
 }
 
 export type Block =
@@ -120,15 +122,23 @@ const isSeparator = (l: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|
 /** Zeile, die nur aus Bildern besteht: ![Text](pfad) */
 const IMAGE = /!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
 
-/** images: Zeilen mit Bildern werden zu eigenen Blöcken; sonst bleiben sie Text */
-export function parseMarkdown(md: string, opts: { images?: boolean } = {}): Block[] {
+/** Kürzere Zeilen hat jemand mit Absicht umbrochen (Anschrift, Grußformel), längere sind nur umbrochener Fließtext */
+const PROSE = 65;
+
+/**
+ * images: Zeilen mit Bildern werden zu eigenen Blöcken; sonst bleiben sie Text.
+ * breaks: gewollte Zeilenumbrüche im Absatz bleiben als \n im Text erhalten.
+ */
+export function parseMarkdown(md: string, opts: { images?: boolean; breaks?: boolean } = {}): Block[] {
+  if (opts.breaks) md = md.replace(/<br\s*\/?>/gi, '\u2028');
   const lines = md.replace(/\r\n?/g, '\n').split('\n');
   const blocks: Block[] = [];
   let i = 0;
   let para: string[] = [];
   const flushPara = () => {
     if (para.length) {
-      blocks.push({ type: 'paragraph', runs: parseInline(para.join(' ')) });
+      const text = para.map((l, k) => (k === para.length - 1 ? l.replace(/\\$/, '') : opts.breaks && (/(\\| {2,})$/.test(l) || l.trim().length < PROSE) ? `${l.trim().replace(/\\$/, '')}\n` : `${l.trim()} `)).join('');
+      blocks.push({ type: 'paragraph', runs: parseInline(text.trim()) });
       para = [];
     }
   };
@@ -215,7 +225,7 @@ export function parseMarkdown(md: string, opts: { images?: boolean } = {}): Bloc
       blocks.push({ type: 'quote', runs: parseInline(q.join(' ')) });
       continue;
     }
-    para.push(line.trim());
+    para.push(opts.breaks ? line.trimStart() : line.trim());
     i++;
   }
   flushPara();

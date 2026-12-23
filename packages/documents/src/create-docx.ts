@@ -3,11 +3,12 @@
  * an einer Stelle ändern kann. Ohne Vorlage entsteht zuerst ein leeres Gerüst, mit Vorlage dient deren Datei als
  * Gerüst; in beides wird derselbe Inhalt eingesetzt.
  */
-import type { DesignChoice } from '@bh/agent-core';
+import type { DesignChoice, LetterSpec } from '@bh/agent-core';
 import JSZip from 'jszip';
 import { contrast, type Design, inkOn, makeDesign } from './design.js';
 import { byTag, childEls, type El, parse, serialize, W } from './edit-office.js';
 import { parseMarkdown, type Run, runsToPlain } from './markdown.js';
+import { longestWord } from './text-fit.js';
 import { imageSize } from './office.js';
 import { escapeXml } from './util.js';
 import { lighten, parseHex, themeColors, toHex } from './view-color.js';
@@ -15,6 +16,7 @@ import { lighten, parseHex, themeColors, toHex } from './view-color.js';
 export interface DocxOptions {
   title?: string;
   subtitle?: string;
+  letter?: LetterSpec;
   design?: DesignChoice;
   /** Bytes einer .dotx oder .docx */
   template?: Uint8Array;
@@ -305,11 +307,11 @@ async function body(zip: JSZip) {
   return { before, after, width, height };
 }
 
-const text = (t: string) => `<w:t xml:space="preserve">${escapeXml(t)}</w:t>`;
+const text = (t: string) => t.split(/[\n\u2028]/).map((l) => `<w:t xml:space="preserve">${escapeXml(l)}</w:t>`).join('<w:br/>');
 function runs(list: Run[], codeStyle: string, bold = false): string {
   return list
     .map((r) => {
-      const pr = `${r.code ? `<w:rStyle w:val="${codeStyle}"/>` : ''}${r.bold || bold ? '<w:b/><w:bCs/>' : ''}${r.italic ? '<w:i/><w:iCs/>' : ''}`;
+      const pr = `${r.code ? `<w:rStyle w:val="${codeStyle}"/>` : ''}${r.bold || bold ? '<w:b/><w:bCs/>' : ''}${r.italic ? '<w:i/><w:iCs/>' : ''}${r.mark ? '<w:highlight w:val="yellow"/>' : ''}`;
       return `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}${text(r.text)}</w:r>`;
     })
     .join('');
@@ -330,6 +332,12 @@ function table(header: Run[][], rows: Run[][][], width: number, map: Record<stri
   });
   const sum = need.reduce((a, b) => a + b, 0);
   const widths = need.map((n) => Math.floor((width * n) / sum));
+  // Kein Wort soll mitten durchbrechen, schon gar nicht im Tabellenkopf; 10,5 pt fett und die Zellränder
+  const least = Array.from({ length: cols }, (_, i) => Math.ceil(Math.max(...all.map((r) => longestWord(plain(r, i), 10.5, 'Montserrat', true))) * 20) + 300);
+  const lack = widths.map((w, i) => Math.max(0, least[i]! - w));
+  const spare = widths.map((w, i) => Math.max(0, w - least[i]!));
+  const [missing, extra] = [lack.reduce((a, b) => a + b, 0), spare.reduce((a, b) => a + b, 0)];
+  if (missing && missing <= extra) for (const [i, w] of widths.entries()) widths[i] = Math.floor(w + lack[i]! - (spare[i]! * missing) / extra);
   widths[cols - 1] = width - widths.slice(0, -1).reduce((a, b) => a + b, 0);
   const numeric = widths.map((_, i) => {
     const values = rows.map((r) => plain(r, i)).filter((v) => v && !/^[-–—]$/.test(v));
@@ -340,6 +348,48 @@ function table(header: Run[][], rows: Run[][][], width: number, map: Record<stri
       .map((w, i) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:vAlign w:val="${head ? 'bottom' : 'top'}"/></w:tcPr>${para(map['cell']!.id, runs(cells[i] ?? [], map['codeChar']!.id, head && boldHeader), `${head ? '<w:keepNext/>' : ''}${numeric[i] ? '<w:jc w:val="right"/>' : ''}`)}</w:tc>`)
       .join('')}</w:tr>`;
   return `<w:tbl><w:tblPr><w:tblStyle w:val="${map['table']!.id}"/><w:tblW w:w="${width}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblLook w:val="0420" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${row(header, true)}${rows.map((r) => row(r, false)).join('')}</w:tbl>`;
+}
+
+/** Steht im Kopf der Vorlage schon etwas, ist es Firmenpapier und der Absender käme doppelt */
+async function hasLetterhead(zip: JSZip): Promise<boolean> {
+  for (const n of Object.keys(zip.files).filter((f) => /^word\/header\d*\.xml$/.test(f))) if (/<w:t[ >][^<]*[^<\s]|<(w:drawing|w:pict)\b/.test(await zip.file(n)!.async('string'))) return true;
+  return false;
+}
+
+/** Ergänzt, was zu einer Anschrift fehlt, als Platzhalter */
+export function addressLines(lines: string[] | undefined, who: string): string[] {
+  const all = (Array.isArray(lines) ? lines : lines ? [String(lines)] : []).flatMap((l) => String(l).split('\n')).map((l) => l.trim()).filter(Boolean);
+  const town = all.some((l) => /\b\d{4,5}\s+\p{L}|\[.*(PLZ|Ort).*\]/iu.test(l));
+  const street = all.some((l) => /(str(\.|aße|asse)|weg|platz|allee|gasse|ring|ufer|damm|chaussee|postfach).*\d|\p{L}\s+\d+\s*[a-z]?$|\[.*(Straße|Anschrift).*\]/iu.test(l) && !/\b(tel|fax|mobil|ust)/i.test(l));
+  // Vor Telefon und E-Mail
+  const at = all.findIndex((l) => /@|\b(tel|telefon|fax|mobil|e-?mail|www|ust|iban)\b/i.test(l));
+  const add = [...(all.length ? [] : [`[${who}]`]), ...(street ? [] : ['[Straße und Hausnummer]']), ...(town ? [] : ['[PLZ Ort]'])];
+  // Fehlt nur die Straße, gehört sie vor den Ort
+  const before = !street && town ? all.findIndex((l) => /\b\d{4,5}\s+\p{L}/u.test(l)) : -1;
+  all.splice(before >= 0 ? before : at >= 0 ? at : all.length, 0, ...add);
+  return all;
+}
+
+/** Platzhalter in eckigen Klammern hervorheben, damit keiner übersehen wird */
+const marked = (list: Run[]): Run[] => list.flatMap((r) => (r.code ? [r] : r.text.split(/(\[[^\]\n]+\])/).filter(Boolean).map((t) => (/^\[[^\]]+\]$/.test(t) ? { ...r, text: t, mark: true } : { ...r, text: t }))));
+
+/** Absender, Anschrift, Datum und Betreff eines Geschäftsbriefs. Platzhalter in [ ] sind gelb markiert. */
+function letterHead(l: LetterSpec, title: string | undefined, hasSender: boolean): string[] {
+  const line = (t: string, o: { size?: number; bold?: boolean; right?: boolean; before?: number; after?: number } = {}) => {
+    const pr = (mark: boolean) => `<w:rPr>${o.bold ? '<w:b/><w:bCs/>' : ''}${o.size ? `<w:sz w:val="${o.size * 2}"/><w:szCs w:val="${o.size * 2}"/>` : ''}${mark ? '<w:highlight w:val="yellow"/>' : ''}</w:rPr>`;
+    const parts = t.replace(/\*\*/g, '').split(/(\[[^\]]+\])/).filter(Boolean);
+    return para(undefined, parts.map((p) => `<w:r>${pr(/^\[/.test(p))}${text(p)}</w:r>`).join(''), `<w:spacing w:before="${o.before ?? 0}" w:after="${o.after ?? 0}" w:line="264" w:lineRule="auto"/>${o.right ? '<w:jc w:val="right"/>' : ''}`);
+  };
+  const from = hasSender ? [] : addressLines(l.from, 'Absender');
+  const to = addressLines(l.to, 'Empfänger');
+  const right = [...(l.date ? [l.date] : []), ...(l.details ?? []).map(String)];
+  const subject = l.subject || title;
+  return [
+    ...from.map((t, i) => line(t, { right: true, bold: i === 0, size: i ? 9 : 12 })),
+    ...to.map((t, i) => line(t, { before: i ? 0 : 480 })),
+    ...right.map((t, i) => line(t, { right: true, before: i ? 0 : 360 })),
+    ...(subject ? [line(subject.replace(/^betreff:\s*/i, ''), { bold: true, size: 13, before: 480, after: 240 })] : []),
+  ];
 }
 
 export async function createDocx(markdown: string, opts: DocxOptions = {}): Promise<Uint8Array> {
@@ -380,16 +430,31 @@ export async function createDocx(markdown: string, opts: DocxOptions = {}): Prom
     if (alt) out.push(para(id('caption'), runs([{ text: alt }], id('codeChar'))));
   };
 
-  const blocks = parseMarkdown(markdown, { images: true });
-  if (opts.title) {
+  const blocks = parseMarkdown(markdown, { images: true, breaks: true });
+  if (opts.letter) {
+    const head = letterHead(opts.letter, opts.title, !!zip && (await hasLetterhead(zip)));
+    out.push(...head);
+    const first = blocks[0];
+    if (first?.type === 'heading' && first.level === 1) blocks.shift();
+    // Anrede und Grußformel vergessen Modelle gern, ein Brief braucht beide
+    const said = blocks.map((b) => ('runs' in b ? runsToPlain(b.runs).trim() : ''));
+    const add = (text: string) => ({ type: 'paragraph' as const, runs: [{ text }] });
+    if (!said.some((t) => /^(sehr geehrte|guten (tag|morgen|abend)|hallo|liebe|moin|grüß|dear|hello)/i.test(t))) blocks.unshift(add('Sehr geehrte Damen und Herren,'));
+    if (!said.some((t) => /(grüßen|grüsse|grüße|gruß|gruss|hochachtungsvoll|regards|sincerely)/i.test(t.slice(0, 80)) && t.length < 160)) blocks.push(add('Mit freundlichen Grüßen'), add('[Name]'));
+    for (const b of blocks) {
+      if ('runs' in b) b.runs = marked(b.runs);
+      else if (b.type === 'list') for (const it of b.items) it.runs = marked(it.runs);
+      else if (b.type === 'table') b.rows = b.rows.map((r) => r.map(marked));
+    }
+  } else if (opts.title) {
     out.push(para(id('title'), runs([{ text: opts.title }], id('codeChar'))));
     // Modelle wiederholen den Titel gern als erste Überschrift
     const first = blocks[0];
     if (first?.type === 'heading' && runsToPlain(first.runs).trim().toLowerCase() === opts.title.trim().toLowerCase()) blocks.shift();
   }
-  if (opts.subtitle) out.push(para(id('subtitle'), runs([{ text: opts.subtitle }], id('codeChar'))));
+  if (opts.subtitle && !opts.letter) out.push(para(id('subtitle'), runs([{ text: opts.subtitle }], id('codeChar'))));
   // Abstand, der nicht mehr zum Akzentbalken gehört
-  if (!zip && (opts.title || opts.subtitle)) out.push(para(id('gap'), ''));
+  if (!zip && !opts.letter && (opts.title || opts.subtitle)) out.push(para(id('gap'), ''));
 
   for (const b of blocks) {
     switch (b.type) {

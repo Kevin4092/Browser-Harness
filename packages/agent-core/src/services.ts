@@ -65,7 +65,42 @@ export interface ChartSpec {
   highlight?: string;
 }
 
-export type SlideLayout = 'title' | 'section' | 'bullets' | 'cards' | 'steps' | 'stats' | 'compare' | 'chart' | 'table' | 'quote' | 'image' | 'closing';
+export type SlideLayout = 'title' | 'section' | 'bullets' | 'cards' | 'steps' | 'stats' | 'compare' | 'chart' | 'table' | 'quote' | 'image' | 'closing' | 'free';
+
+/** Element einer freien Folie; Lage in Einheiten der Zeichenfläche (Breite 1000). Fehlt sie bei allen, ordnet die App selbst an. */
+export interface SlideElement {
+  id?: string;
+  /** id des Bereichs, in dem es liegt; nur ohne x und y */
+  in?: string;
+  shape?: 'box' | 'round' | 'circle' | 'diamond' | 'hexagon' | 'cylinder' | 'cloud' | 'triangle' | 'chevron' | 'arrow' | 'text';
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  text?: string;
+  icon?: string;
+  image?: string;
+  chart?: ChartSpec;
+  table?: SlideSpec['table'];
+  /** accent1 bis accent6, surface, background, none oder #RRGGBB */
+  fill?: string;
+  color?: string;
+  /** Rahmenfarbe */
+  line?: string;
+  dashed?: boolean;
+  size?: number;
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+}
+/** Verbinder zwischen zwei Elementen, genannt nach id */
+export interface SlideConnection {
+  from: string;
+  to: string | string[];
+  text?: string;
+  arrow?: 'end' | 'both' | 'none';
+  dashed?: boolean;
+  color?: string;
+}
 export interface SlideItem {
   title?: string;
   text?: string;
@@ -86,6 +121,11 @@ export interface SlideSpec {
   columns?: { title: string; bullets: string[]; icon?: string }[];
   chart?: ChartSpec;
   table?: { header: string[]; rows: (string | number | null)[][] };
+  /** Für layout „free“ */
+  elements?: SlideElement[];
+  connect?: SlideConnection[];
+  /** elements über die ganze Folie, ohne Titelzeile */
+  full?: boolean;
   quote?: string;
   author?: string;
   /** Schlüssel in DeckSpec.images */
@@ -121,6 +161,8 @@ export interface DeckChanges extends DeckOptions {
   order?: number[];
   /** Gestaltung aus dieser Vorlage übernehmen (statt design) */
   template?: Uint8Array;
+  /** design darf auch eine fremde Vorlage ersetzen */
+  dropTemplate?: boolean;
 }
 
 export interface DeckResult {
@@ -138,10 +180,20 @@ export interface DeckProblem {
 }
 
 export type CreateDocumentSpec =
-  | { format: 'docx'; markdown: string; title?: string; subtitle?: string; design?: DesignChoice; template?: Uint8Array; images?: Record<string, Uint8Array> }
+  | { format: 'docx'; markdown: string; title?: string; subtitle?: string; letter?: LetterSpec; design?: DesignChoice; template?: Uint8Array; images?: Record<string, Uint8Array> }
   | { format: 'pdf'; markdown: string; title?: string }
   | { format: 'xlsx'; sheets: { name: string; rows: SheetCell[][]; charts?: SheetChart[] }[]; design?: DesignChoice }
   | ({ format: 'pptx'; slides: SlideSpec[]; title?: string; template?: Uint8Array } & DeckOptions);
+
+/** Kopf eines Geschäftsbriefs; Zeilen in der Reihenfolge, in der sie stehen */
+export interface LetterSpec {
+  from?: string[];
+  to?: string[];
+  date?: string;
+  /** Angaben unter dem Datum, z. B. „Angebotsnummer: A-17“ */
+  details?: string[];
+  subject?: string;
+}
 
 /** Diagramm in einer neuen Excel-Datei; die Zahlen kommen aus dem Blatt */
 export interface SheetChart {
@@ -260,7 +312,17 @@ export interface ShapeView {
   style: ViewStyle;
   /** Verweis in DeckView.images */
   image?: number;
-  line?: { color: string; width: number; flip: boolean };
+  line?: {
+    color: string;
+    width: number;
+    flip: boolean;
+    /** Verlauf geknickter Verbinder, gemessen ab x und y der Form */
+    points?: [number, number][];
+    dashed?: boolean;
+    /** Pfeilspitzen */
+    head?: boolean;
+    tail?: boolean;
+  };
   text?: { style: ViewStyle; paragraphs: TextParagraph[] };
   table?: { widths: number[]; rows: { height: number; cells: { style: ViewStyle; paragraphs: TextParagraph[]; colSpan?: number; rowSpan?: number }[] }[] };
   /** Inhalt, den die Ansicht nicht zeichnen kann, z. B. "Diagramm" */

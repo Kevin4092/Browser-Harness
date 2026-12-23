@@ -1,4 +1,4 @@
-import type { SlideSpec } from '@bh/agent-core';
+import type { ShapeView, SlideSpec } from '@bh/agent-core';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { createDocumentService } from '../src/index.js';
@@ -119,6 +119,9 @@ describe('Präsentation umbauen', () => {
     expect(text.indexOf('Danke')).toBeLessThan(text.indexOf('Merksatz'));
     expect(text.indexOf('Merksatz')).toBeLessThan(text.indexOf('Gefahren'));
     await expect(docs.changeDeck!(b, { delete: [12] })).rejects.toThrow('Folie 12 gibt es nicht');
+    // Ohne Titel ersetzen geht; fehlt die Nummer, sagt die Meldung, was zu tun ist
+    expect((await docs.changeDeck!(b, { replace: [{ slide: 2, bullets: ['Eins', 'Zwei'] } as never] })).changed).toEqual([2]);
+    await expect(docs.changeDeck!(b, { replace: [{ title: 'Neu' } as never] })).rejects.toThrow('insert');
     await expect(docs.changeDeck!(b, { order: [1, 1] })).rejects.toThrow('doppelt');
   });
 
@@ -232,5 +235,30 @@ describe('Folien prüfen', () => {
     const r = await docs.changeDeck!(b, { replace: [{ slide: 5, title: 'Anders', bullets: ['x'] }] });
     expect(await docs.changedSlides!(b, b)).toEqual([]);
     expect(await docs.changedSlides!(b, r.bytes)).toEqual([5]);
+  });
+
+  it('ersetzt eine fremde Vorlage nicht nebenbei durch ein Design', async () => {
+    const zip = await JSZip.loadAsync(await docs.create({ format: 'pptx', slides: SLIDES.slice(0, 3) }));
+    for (const f of Object.keys(zip.files).filter((x) => /slideLayouts\/slideLayout\d+\.xml$/.test(x))) zip.file(f, (await zip.file(f)!.async('string')).replace(/<p:cSld name="[^"]*"/, '<p:cSld name="Firma"'));
+    const fremd = await zip.generateAsync({ type: 'uint8array' });
+    await expect(docs.changeDeck!(fremd, { design: { name: 'nacht' } })).rejects.toThrow('folgt einer Vorlage');
+    expect((await docs.changeDeck!(fremd, { design: { name: 'nacht' }, dropTemplate: true })).changed.length).toBeGreaterThan(0);
+  });
+
+  it('zeigt in der Vorschau die Foliennummer, verschobene Nummern gelten nicht als Änderung', async () => {
+    const b = await docs.create({ format: 'pptx', slides: SLIDES.slice(0, 3) });
+    const { bytes } = await docs.changeDeck!(b, { insert: [{ after: 1, title: 'Neu', bullets: ['x'] }] } as never);
+    const view = (await docs.viewOffice!(bytes, 'pptx', b)) as { slides: { n: number; shapes: ShapeView[] }[] };
+    const last = view.slides.at(-1)!;
+    const number = last.shapes.find((s) => s.text?.paragraphs[0]?.runs.map((r) => r.text).join('') === String(last.n));
+    expect(number).toBeTruthy();
+    expect(number!.changed).toBeUndefined();
+  });
+
+  it('schreibt lange Einheiten einmal über das Diagramm', async () => {
+    const bytes = await docs.create({ format: 'pptx', slides: [{ title: 'Preis', chart: { type: 'line', categories: ['A', 'B'], series: [{ name: 'x', values: [1, 2] }], unit: 'Cent/kWh' } }] });
+    const zip = await JSZip.loadAsync(bytes);
+    const xml = await zip.file(Object.keys(zip.files).find((f) => /charts\/chart[^/]*\.xml$/.test(f))!)!.async('string');
+    expect(xml.match(/Cent\/kWh/g)).toHaveLength(1);
   });
 });

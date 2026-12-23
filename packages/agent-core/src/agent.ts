@@ -193,6 +193,9 @@ export interface ContextBreakdown {
 
 const FILE_TOOLS_FOR_NESTED = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'List', 'Glob', 'Grep', 'NotebookEdit', 'CreateDocument', 'OfficeEdit', 'SlidesEdit']);
 
+/** So oft darf ein Werkzeug in einer Runde mit derselben Meldung scheitern */
+const STUCK = 6;
+
 export class Agent {
   readonly state: SessionState;
   readonly permissions: PermissionManager;
@@ -202,6 +205,8 @@ export class Agent {
   private abortCtl: AbortController | null = null;
   private unattended = false;
   private failures = new Map<string, number>();
+  /** Werkzeuge, die in dieser Runde immer wieder gleich scheitern, mit der Meldung */
+  private stuck = new Map<string, string>();
   private _running = false;
   private steerQueue: { content: string | ContentPart[]; display?: string }[] = [];
   private hookRunner: HookRunner;
@@ -517,6 +522,7 @@ export class Agent {
     const turn = this.state.turns.length;
     this.workspace.setTurn(turn);
     this.failures.clear();
+    this.stuck.clear();
     this.turnModel = sendOpts.model ?? null;
     this.unattended = !!sendOpts.unattended;
     let temporaryGrants = sendOpts.allowTools ?? [];
@@ -565,6 +571,8 @@ export class Agent {
       const maxTurns = this.opts.maxTurns ?? 150;
       let stopHookRounds = 0;
       let emptyReplies = 0;
+    /** Hat das Modell sich verzettelt und nur gedacht, antwortet es einmal ohne Denkprozess */
+    let blunt = false;
       let i = 0;
       for (; i < maxTurns; i++) {
         if (signal.aborted) throw new DOMException('Abgebrochen', 'AbortError');
@@ -584,7 +592,7 @@ export class Agent {
             messages: [{ role: 'system', content: system }, ...this.state.messages],
             tools: tools.map(toToolSpec),
             signal,
-            thinking,
+            thinking: blunt ? false : thinking,
             priority: this.opts.isSubagent ? 'background' : 'interactive',
           },
           (e) => {
@@ -607,6 +615,11 @@ export class Agent {
         const msg = res.message;
         const calls = msg.tool_calls ?? [];
         const empty = !calls.length && !messageText(msg).trim();
+        if (empty && res.finishReason === 'length' && !blunt) {
+          blunt = true;
+          continue;
+        }
+        blunt = false;
         if (empty && res.finishReason === 'length') {
           this.pushMessage({ role: 'assistant', content: '(Antwort wurde wegen der Längenbegrenzung abgeschnitten.)' });
         } else if (!empty) {
@@ -917,6 +930,12 @@ export class Agent {
         const key = `${name}:${call.function.arguments}`;
         const n = (this.failures.get(key) ?? 0) + 1;
         this.failures.set(key, n);
+        // Kleine Modelle drehen sich sonst im Kreis: leicht andere Aufrufe, immer dieselbe Meldung
+        const same = `${name}!${r.content.replace(/\d+/g, '#').slice(0, 160)}`;
+        const often = (this.failures.get(same) ?? 0) + 1;
+        if (!denied) this.failures.set(same, often);
+        if (often === STUCK) this.stuck.set(name, r.content.slice(0, 300));
+        if (often >= 3 && n < 3) r = { ...r, content: `${r.content}\n\nHinweis: Dieselbe Meldung kam jetzt ${often}-mal. Dieser Weg führt nicht zum Ziel. Nimm ein anderes Werkzeug oder schließe ab und sage dem Nutzer, was offen ist.` };
         if (n >= 3) r = { ...r, content: `${r.content}\n\nHinweis: Dieser Aufruf ist ${n}-mal fehlgeschlagen. Wiederhole ihn nicht unverändert, sondern ändere dein Vorgehen oder frage den Nutzer.` };
       }
       const resultView: ToolResultView = { ok: !r.isError, content: r.content, display: r.display, durationMs: Date.now() - start, denied };
@@ -933,6 +952,10 @@ export class Agent {
           : `Unbekanntes Werkzeug "${name}". Verfügbar: ${[...tools.keys()].join(', ')}`,
         isError: true,
       });
+    }
+    if (this.stuck.has(name)) {
+      this.emit({ type: 'tool_start', call: view });
+      return finish({ content: `${name} ist für diese Anfrage gesperrt, weil es ${STUCK}-mal gleich gescheitert ist (${this.stuck.get(name)}). Nimm ein anderes Werkzeug oder schließe ab und sage dem Nutzer, was offen ist.`, isError: true });
     }
     if (!parsed.ok) {
       this.emit({ type: 'tool_start', call: view });

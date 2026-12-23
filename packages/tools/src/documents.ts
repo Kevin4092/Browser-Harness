@@ -1,8 +1,8 @@
-import { type CreateDocumentSpec, type DesignChoice, errorResult, type OfficeEditResult, type OfficeEditSpec, type SheetChart, type SlideSpec, type Tool, type ToolContext } from '@bh/agent-core';
+import { type CreateDocumentSpec, type DesignChoice, errorResult, type LetterSpec, type OfficeEditResult, type OfficeEditSpec, type SheetChart, type SlideSpec, type Tool, type ToolContext } from '@bh/agent-core';
 import { editScript, readScriptResult, wrapScript } from './office-live.js';
 import { basename, extname, normalizePath } from '@bh/fs';
-import { lookAt } from './office-look.js';
-import { deckReport, DESIGN_SCHEMA, findTemplate, loadImages, SLIDE_HELP, SLIDE_PROPERTIES } from './slides.js';
+import { lookAt, REVIEW } from './office-look.js';
+import { otherTemplates, deckReport, DESIGN_SCHEMA, findTemplate, loadImages, slideImages, SLIDE_HELP, SLIDE_PROPERTIES } from './slides.js';
 import { formatSize } from './util.js';
 
 interface CreateInput {
@@ -10,6 +10,7 @@ interface CreateInput {
   format?: 'docx' | 'pdf' | 'xlsx' | 'pptx';
   title?: string;
   subtitle?: string;
+  letter?: LetterSpec;
   markdown?: string;
   sheets?: { name: string; rows: (string | number | boolean | null)[][]; charts?: SheetChart[] }[];
   slides?: SlideSpec[];
@@ -30,13 +31,34 @@ function formatOf(i: CreateInput): 'docx' | 'pdf' | 'xlsx' | 'pptx' | null {
   return ['docx', 'pdf', 'xlsx', 'pptx'].includes(f) ? (f as 'docx') : null;
 }
 
+/** Tag, Monat und Jahr als Vergleichswert: „23. Dezember 2026“ und „23.12.2026“ sind dasselbe Datum */
+function dayOf(text: string): string {
+  const months = ['jan', 'feb', 'mär', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dez'];
+  const m = /(\d{1,2})\.\s*(\d{1,2}\.|\p{L}+)\s*(\d{4})/u.exec(text);
+  if (!m) return text.trim();
+  const month = parseInt(m[2]!, 10) || months.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1;
+  return `${Number(m[1])}.${month}.${m[3]}`;
+}
+
+/** Ohne Datum gilt heute; Einträge dürfen auch mehrzeilige Texte sein. Das Datum steht nur einmal im Brief */
+export function letterOf(l: CreateInput['letter']): LetterSpec | undefined {
+  if (!l || typeof l !== 'object') return undefined;
+  const list = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []).flatMap((x) => String(x).split('\n'));
+  const value = (x: string) => /^\s*(?:(?:angebots|brief)?datum|date)\s*:?\s+(.*\d.*)$/i.exec(x)?.[1]?.trim();
+  const details = list(l.details);
+  const date = l.date || details.map(value).find(Boolean) || new Date().toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
+  return { ...l, from: list(l.from), to: list(l.to), details: details.filter((x) => { const v = value(x); return !v || dayOf(v) !== dayOf(date); }), date };
+}
+
 export const CreateDocumentTool: Tool<CreateInput> = {
   name: 'CreateDocument',
   label: 'Dokument erstellen',
   kind: 'write',
   description: `Erstellt ein neues Office-Dokument oder PDF, fertig gestaltet, und zeigt dir danach das Ergebnis als Bild.
 - docx / pdf: aus markdown (Überschriften ab #, Absätze, **fett**, *kursiv*, Listen, Tabellen; in docx auch Bilder aus dem Ordner: ![Unterschrift](pfad)). title und subtitle stehen oben, wiederhole sie nicht im Text.
-- xlsx: aus sheets (Blätter mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen, Anteile als 0.21, Datum als "2026-01-31"; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19"). charts zeichnet Diagramme aus den Spalten.
+  Briefe, Angebote, Rechnungen, Mahnungen (docx): letter statt title und subtitle; markdown beginnt dann mit der Anrede und endet mit Grußformel und Name. Den Briefkopf setzt die App, fehlende Anschriften markiert sie als [Platzhalter]. Positionen und Summen gehören in EINE Tabelle, Summen als letzte Zeilen, Gesamtbetrag **fett**. Nur Rechnungen und Mahnungen bitten um Zahlung und nennen die Bankverbindung, ohne Angabe als [IBAN]; ein Angebot nie.
+  Erfinde nichts: keine Gründe, Zusagen, Ursachen, Kunden, Nummern oder Kontaktdaten, die weder der Nutzer noch die Dateien nennen. Was fehlt, schreibst du als [Platzhalter] und sagst es dem Nutzer.
+- xlsx: aus sheets (Blätter mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen, Anteile als 0.21, Datum als "2026-01-31"; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19"). charts zeichnet Diagramme aus den Spalten. Änderbare Sätze (Zuschläge, Steuer) stehen einmal in eigenen Zellen. Handelskalkulation: Einkaufspreis + Handlungskosten = Selbstkosten, + Gewinn = Barverkaufspreis; Skonto und Rabatt für Kunden im Hundert, also geteilt durch (1 − Satz), danach Umsatzsteuer; den Betrag als Differenz beider Preise rechnen, damit die Zeile aufgeht.
 - pptx: aus slides. Plane die ganze Präsentation und übergib alle Folien in einem Aufruf.
 Gestaltung: Gibt es eine zentrale Vorlage der Firma, wird sie von selbst verwendet. template nimmt eine andere (Pfad im Ordner oder Name einer zentralen); "keine" nur, wenn der Nutzer ausdrücklich eine andere Gestaltung will, dann gilt design.
 Eine bestehende Datei wird ersetzt (vorher gesichert). Zum Ändern: SlidesEdit für Folien, OfficeEdit für Text und Zellen.
@@ -49,6 +71,17 @@ ${SLIDE_HELP}`,
       title: { type: 'string', description: 'Titel des Dokuments; bei pptx nicht zusätzlich zu einer Titelfolie' },
       subtitle: { type: 'string', description: 'Nur docx' },
       markdown: { type: 'string', description: 'Inhalt für docx/pdf' },
+      letter: {
+        type: 'object',
+        description: 'Briefkopf für docx',
+        properties: {
+          from: { type: 'array', items: { type: 'string' }, description: 'Absender, je Zeile ein Eintrag' },
+          to: { type: 'array', items: { type: 'string' }, description: 'Empfänger: Firma, "z. H. …", Straße, PLZ Ort' },
+          date: { type: 'string', description: 'sonst heute' },
+          details: { type: 'array', items: { type: 'string' }, description: 'z. B. "Angebotsnummer: A-17"' },
+          subject: { type: 'string', description: 'Betreff ohne das Wort „Betreff“' },
+        },
+      },
       sheets: {
         type: 'array',
         items: {
@@ -69,14 +102,14 @@ ${SLIDE_HELP}`,
         },
       },
       slides: { type: 'array', items: { type: 'object', properties: SLIDE_PROPERTIES, required: ['title'] } },
-      template: { type: 'string', description: 'Vorlage für docx/pptx: Pfad, Name einer zentralen Vorlage oder "keine"' },
+      template: { type: 'string', description: 'Vorlage für docx/pptx: Name einer zentralen Vorlage (nennt der Nutzer eine, genau diesen Namen), Pfad oder "keine"' },
       design: DESIGN_SCHEMA,
       footer: { type: 'string', description: 'Nur pptx: Text der Fußzeile' },
     },
     required: ['path'],
   },
   isEnabled: ({ services }) => !!services.documents,
-  paths: (i) => [i.path, ...(i.slides ?? []).flatMap((s) => (s?.image ? [s.image] : [])), ...markdownImages(i.markdown ?? '')],
+  paths: (i) => [i.path, ...slideImages(i.slides), ...markdownImages(i.markdown ?? '')],
   title: (i) => basename(i.path),
   validate(i) {
     const f = formatOf(i);
@@ -108,11 +141,11 @@ ${SLIDE_HELP}`,
     let spec: CreateDocumentSpec;
     try {
       const template = f === 'docx' || f === 'pptx' ? await findTemplate(ctx, f, i.template, true) : undefined;
-      if (template) notes.push(`Gestaltet nach der ${template.central ? 'zentralen ' : ''}Vorlage „${template.name}“.${i.design ? ' design wurde deshalb nicht angewendet.' : ''}`);
+      if (template) notes.push(`Gestaltet nach der ${template.central ? 'zentralen ' : ''}Vorlage „${template.name}“.${i.design ? ` design wurde deshalb nicht angewendet.${template.central ? await otherTemplates(ctx, f as 'docx' | 'pptx', template.name) : ''}` : ''}`);
       const look = template ? { template: template.bytes } : { design: i.design };
       if (f === 'xlsx') spec = { format: 'xlsx', design: i.design, sheets: i.sheets!.map((s) => ({ ...s, rows: s.rows.map((r) => r.map((v) => (isFormulaText(v) ? { f: v.slice(1) } : v))) })) };
-      else if (f === 'pptx') spec = { format: 'pptx', slides: i.slides!, title: i.title, footer: i.footer, ...look, images: await loadImages(ctx, i.slides!.map((s) => s.image)) };
-      else if (f === 'docx') spec = { format: 'docx', markdown: i.markdown!, title: i.title, subtitle: i.subtitle, ...look, images: await loadImages(ctx, markdownImages(i.markdown!)) };
+      else if (f === 'pptx') spec = { format: 'pptx', slides: i.slides!, title: i.title, footer: i.footer, ...look, images: await loadImages(ctx, slideImages(i.slides)) };
+      else if (f === 'docx') spec = { format: 'docx', markdown: i.markdown!, title: i.title, subtitle: i.subtitle, letter: letterOf(i.letter), ...look, images: await loadImages(ctx, markdownImages(i.markdown!)) };
       else spec = { format: 'pdf', markdown: i.markdown!, title: i.title };
     } catch (e) {
       return errorResult((e as Error).message);
@@ -121,7 +154,7 @@ ${SLIDE_HELP}`,
     const bytes = deck?.bytes ?? (await docs.create(spec));
     const existed = !!(await ctx.fs.stat(p));
     await ctx.workspace.write(p, bytes);
-    const report = f === 'pptx' ? await deckReport(ctx, p, bytes, deck?.warnings ?? []) : await lookAt(ctx, p, bytes, { max: 2 }).then((l) => ({ content: l.text, images: l.images }));
+    const report = f === 'pptx' ? await deckReport(ctx, p, bytes, deck?.warnings ?? []) : await lookAt(ctx, p, bytes, { max: 2 }).then((l) => ({ content: l.images ? `${l.text}\nSieh genau hin: Text vollständig und lesbar, nichts abgeschnitten oder doppelt, Tabellen und Abstände sauber? ${REVIEW} Einzelheiten besserst du mit ${ctx.services.liveOffice ? 'OfficeScript' : 'OfficeEdit'} nach, statt alles neu zu erstellen.` : l.text, images: l.images }));
     return {
       content: [`${p} ${existed ? 'ersetzt' : 'erstellt'} (${deck ? `${deck.changed.length} Folien, ` : ''}${formatSize(bytes.length)}).`, ...notes, report.content].join('\n'),
       images: report.images,

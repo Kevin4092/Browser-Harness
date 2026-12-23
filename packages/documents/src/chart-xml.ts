@@ -18,6 +18,8 @@ export interface ChartStyle {
   size: number;
   /** Farben der Reihen: Designfarben (accent1) oder RRGGBB */
   colors: string[];
+  /** dunkler Hintergrund */
+  dark?: boolean;
   text: string;
   muted: string;
   /** Schrift auf den Farben (Ring- und Kreisstücke) */
@@ -65,6 +67,9 @@ export function cleanChart(c: ChartSpec): ChartSpec {
 
 export function chartXml(input: ChartSpec, at: ChartPlace, style: ChartStyle): string {
   const c = cleanChart(input);
+  // Lange Einheiten („Cent/kWh“) stehen einmal über dem Diagramm statt an jedem Wert
+  const unit = (c.unit ?? '').trim();
+  if (unit.length > 6) Object.assign(c, { unit: undefined, title: c.title ? (c.title.includes(unit) ? c.title : `${c.title} (${unit})`) : unit });
   const { size, colors, text, muted } = style;
   const n = c.categories.length;
   const round = c.type === 'pie' || c.type === 'doughnut';
@@ -79,6 +84,8 @@ export function chartXml(input: ChartSpec, at: ChartPlace, style: ChartStyle): s
   const plain = `<c:numFmt formatCode="${round && !c.unit ? '0%' : format}" sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>`;
   const label = (ink: string, pos: string) =>
     `<c:dLbls>${round ? c.categories.map((_, k) => `<c:dLbl><c:idx val="${k}"/>${plain}${textPr(size, style.inks?.[k % colors.length] ?? 'FFFFFF', true)}${shows}</c:dLbl>`).join('') : ''}${plain}${textPr(size, ink, true)}${pos ? `<c:dLblPos val="${pos}"/>` : ''}${shows}${round ? '<c:showLeaderLines val="0"/>' : ''}</c:dLbls>`;
+  // Auf dunklem Grund verschwänden durchscheinende Farben, dort treten die übrigen Werte grau zurück
+  const faded = (v: string) => color(v).replace('/>', `><a:alpha val="${style.dark ? 45_000 : 38_000}"/></${/^[0-9a-f]{6}$/i.test(v) ? 'a:srgbClr' : 'a:schemeClr'}>`);
   const highlight = c.highlight === undefined ? -1 : c.categories.indexOf(String(c.highlight));
 
   const series = c.series.map((s, i) => {
@@ -86,7 +93,7 @@ export function chartXml(input: ChartSpec, at: ChartPlace, style: ChartStyle): s
     const points = round
       ? c.categories.map((_, k) => `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/><c:spPr>${fill(colors[k % colors.length]!)}<a:ln w="19050">${fill('bg1')}</a:ln></c:spPr></c:dPt>`).join('')
       : highlight >= 0 && c.series.length === 1 && !lines
-        ? c.categories.map((_, k) => (k === highlight ? '' : `<c:dPt><c:idx val="${k}"/><c:invertIfNegative val="0"/><c:bubble3D val="0"/><c:spPr><a:solidFill>${color(own).replace('/>', `><a:alpha val="38000"/></${/^[0-9a-f]{6}$/i.test(own) ? 'a:srgbClr' : 'a:schemeClr'}>`)}</a:solidFill></c:spPr></c:dPt>`)).join('')
+        ? c.categories.map((_, k) => (k === highlight ? '' : `<c:dPt><c:idx val="${k}"/><c:invertIfNegative val="0"/><c:bubble3D val="0"/><c:spPr><a:solidFill>${faded(style.dark ? text : own)}</a:solidFill></c:spPr></c:dPt>`)).join('')
         : '';
     const look = c.type === 'line'
       ? `<c:spPr><a:ln w="38100" cap="rnd">${fill(own)}<a:round/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="8"/><c:spPr>${fill(own)}<a:ln w="9525">${fill('bg1')}</a:ln></c:spPr></c:marker>`
@@ -100,7 +107,7 @@ export function chartXml(input: ChartSpec, at: ChartPlace, style: ChartStyle): s
   const grouping = c.stacked ? 'stacked' : 'clustered';
   const plot =
     c.type === 'pie' ? `<c:pieChart><c:varyColors val="1"/>${series}<c:firstSliceAng val="0"/></c:pieChart>`
-    : c.type === 'doughnut' ? `<c:doughnutChart><c:varyColors val="1"/>${series}<c:firstSliceAng val="0"/><c:holeSize val="62"/></c:doughnutChart>`
+    : c.type === 'doughnut' ? `<c:doughnutChart><c:varyColors val="1"/>${series}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>`
     : c.type === 'line' ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:marker val="1"/>${axes}</c:lineChart>`
     : c.type === 'area' ? `<c:areaChart><c:grouping val="${c.stacked ? 'stacked' : 'standard'}"/><c:varyColors val="0"/>${series}${axes}</c:areaChart>`
     : `<c:barChart><c:barDir val="${c.type === 'bar' ? 'bar' : 'col'}"/><c:grouping val="${grouping}"/><c:varyColors val="0"/>${series}<c:gapWidth val="${c.series.length > 1 ? 60 : 55}"/>${c.stacked ? '<c:overlap val="100"/>' : c.series.length > 1 ? '<c:overlap val="-8"/>' : ''}${axes}</c:barChart>`;

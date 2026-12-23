@@ -32,6 +32,10 @@ describe('Tool-Call-Fallbacks', () => {
     expect(JSON.parse(a.calls[0]!.function.arguments)).toEqual({ path: 'a.txt' });
     const b = extractTextToolCalls('<tool_call><function=Grep><parameter=pattern>foo</parameter><parameter=head_limit>5</parameter></function></tool_call>');
     expect(JSON.parse(b.calls[0]!.function.arguments)).toEqual({ pattern: 'foo', head_limit: 5 });
+    const open = extractTextToolCalls('Ich ändere es.<tool_call>\n<function=SlidesEdit>\n<parameter=path>\na.pptx\n</parameter>\n<parameter=replace>\n[{"slide": 1}]\n</parameter>\n</function>');
+    expect(open.text).toBe('Ich ändere es.');
+    expect(JSON.parse(open.calls[0]!.function.arguments)).toEqual({ path: 'a.pptx', replace: [{ slide: 1 }] });
+    expect(extractTextToolCalls('Der Text <tool_call> steht so da.')).toEqual({ text: 'Der Text <tool_call> steht so da.', calls: [] });
   });
   it('repariert JSON', () => {
     expect(parseToolArguments('```json\n{"a":1}\n```')).toEqual({ ok: true, value: { a: 1 } });

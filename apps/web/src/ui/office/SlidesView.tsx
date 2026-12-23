@@ -63,11 +63,26 @@ const Slide = memo(function Slide({ slide, images, width, height, scale }: { sli
   );
 });
 
+/** Pfeilspitze am Ende einer Linie */
+function Tip({ from, to, size, color }: { from: [number, number]; to: [number, number]; size: number; color: string }) {
+  const turn = (Math.atan2(to[1] - from[1], to[0] - from[0]) * 180) / Math.PI;
+  return <path d={`M0 0L${-size} ${-size / 2}L${-size} ${size / 2}Z`} fill={color} transform={`translate(${to[0]} ${to[1]}) rotate(${turn})`} />;
+}
+
 function Shape({ shape: s, images }: { shape: ShapeView; images: string[] }) {
   const place: CSSProperties = { left: s.x, top: s.y, width: s.w, height: s.h };
   const cls = `live-shape${s.changed ? ' is-changed' : ''}`;
   if (s.line) {
-    const { color, width, flip } = s.line;
+    const { color, width, flip, points, dashed, head, tail } = s.line;
+    if (points) {
+      return (
+        <svg className={cls} style={{ ...place, width: Math.max(s.w, 1), height: Math.max(s.h, 1), overflow: 'visible' }} aria-hidden>
+          <polyline points={points.map((p) => p.join(',')).join(' ')} fill="none" stroke={color} strokeWidth={width} strokeDasharray={dashed ? `${width * 4} ${width * 3}` : undefined} />
+          {tail && <Tip from={points.at(-2)!} to={points.at(-1)!} size={width * 3} color={color} />}
+          {head && <Tip from={points[1]!} to={points[0]!} size={width * 3} color={color} />}
+        </svg>
+      );
+    }
     return (
       <svg className={cls} style={{ ...place, width: Math.max(s.w, 1), height: Math.max(s.h, 1) }} aria-hidden>
         <line x1={0} y1={flip ? s.h : 0} x2={s.w} y2={flip ? 0 : s.h} stroke={color} strokeWidth={width} />

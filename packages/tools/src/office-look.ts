@@ -5,6 +5,9 @@ import { parsePageList } from './util.js';
 
 const KINDS = new Set(['docx', 'xlsx', 'pptx']);
 
+/** Aufforderung zur Selbstkontrolle; der Inhalt zählt so viel wie das Aussehen */
+export const REVIEW = 'Stimmen alle Zahlen und Summen, und steht nichts darin, was weder der Nutzer noch die Dateien nennen (Namen, Kunden, Gründe, Zusagen)? Sonst entfernen oder als [Platzhalter] bzw. „Beispiel“ kennzeichnen.';
+
 export interface Look {
   images?: string[];
   text: string;

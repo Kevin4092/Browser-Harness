@@ -55,6 +55,9 @@ export function paraXml(p: Para): string {
 
 export interface ShapeOptions {
   name: string;
+  /** schon vergebene Nummer, wenn andere Formen darauf verweisen */
+  id?: number;
+  dashed?: boolean;
   geometry?: string;
   /** Rundung in cm */
   radius?: number;
@@ -73,12 +76,16 @@ export class Canvas {
   private id = 1;
   next = (): number => ++this.id;
 
+  raw(make: (id: number) => string): void {
+    this.out.push(make(this.next()));
+  }
+
   shape(b: Box, o: ShapeOptions): void {
-    const id = this.next();
+    const id = o.id ?? this.next();
     const geometry = o.geometry?.startsWith('<') ? o.geometry : `<a:prstGeom prst="${o.geometry ?? (o.radius ? 'roundRect' : 'rect')}"><a:avLst>${o.radius ? `<a:gd name="adj" fmla="val ${Math.round(Math.min(0.5, o.radius / Math.min(b.w, b.h)) * 100_000)}"/>` : ''}</a:avLst></a:prstGeom>`;
     const [l, t, r, bottom] = (o.inset ?? [0, 0, 0, 0]).map(emu);
     const text = `<p:txBody><a:bodyPr wrap="square" lIns="${l}" tIns="${t}" rIns="${r}" bIns="${bottom}" anchor="${o.anchor ?? 't'}" rtlCol="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${o.text?.length ? o.text.map(paraXml).join('') : '<a:p><a:endParaRPr lang="de-DE"/></a:p>'}</p:txBody>`;
-    this.out.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${escapeXml(o.name)} ${id}"${o.descr ? ` descr="${escapeXml(o.descr)}"` : ''}/><p:cNvSpPr${o.fill || o.line ? '' : ' txBox="1"'}/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(b)}${geometry}${fillXml(o.fill)}<a:ln${o.line ? ` w="${Math.round(o.line.width * 12_700)}"` : ''}>${fillXml(o.line?.color)}</a:ln></p:spPr>${text}</p:sp>`);
+    this.out.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${escapeXml(o.name)} ${id}"${o.descr ? ` descr="${escapeXml(o.descr)}"` : ''}/><p:cNvSpPr${o.fill || o.line ? '' : ' txBox="1"'}/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(b)}${geometry}${fillXml(o.fill)}<a:ln${o.line ? ` w="${Math.round(o.line.width * 12_700)}"` : ''}>${fillXml(o.line?.color)}${o.dashed ? '<a:prstDash val="dash"/>' : ''}</a:ln></p:spPr>${text}</p:sp>`);
   }
 
   icon(name: IconName, b: Box, color: Color): void {

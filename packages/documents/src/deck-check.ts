@@ -1,7 +1,7 @@
 /** Folien auf Lesbarkeit prüfen und Fassungen vergleichen. Grundlage ist dasselbe Zeichenmodell wie in der Live-Ansicht. */
 import type { DeckProblem, ShapeView, SlideView, TextParagraph } from '@bh/agent-core';
 import { contrast } from './design.js';
-import { type TextBlock, textHeight } from './text-fit.js';
+import { longestWord, type TextBlock, textHeight } from './text-fit.js';
 import { viewPptx } from './view-pptx.js';
 
 const px = (v: unknown): number => parseFloat(String(v ?? 0)) || 0;
@@ -25,13 +25,17 @@ function textBox(s: ShapeView): ShapeView {
   const h = textHeight(blocks, width, String(ps[0]?.runs[0]?.style.fontFamily ?? '')) + top + bottom;
   const anchor = s.text!.style.justifyContent;
   const y = anchor === 'center' ? s.y + (s.h - h) / 2 : anchor === 'flex-end' ? s.y + s.h - h : s.y;
-  return { ...s, x: s.x + left, w: s.w - left - right, y: y + top, h: h - top - bottom };
+  // Einzeiliger Text links nimmt nur seine eigene Breite ein
+  const long = blocks.length === 1 && !ps[0]!.style.textAlign?.toString().match(/center|right/) ? longestWord(blocks[0]!.text.replace(/\s/g, '_'), blocks[0]!.size, String(ps[0]?.runs[0]?.style.fontFamily ?? ''), blocks[0]!.bold) : Infinity;
+  return { ...s, x: s.x + left, w: Math.min(width, s.w - left - right, long), y: y + top, h: h - top - bottom };
 }
 
 function checkSlide(slide: SlideView, W: number, H: number): string[] {
   const out: string[] = [];
   // Formen aus Layout und Master tragen dessen Namen in der Kennung
   const own = (s: ShapeView) => !s.id.includes('-');
+  // Zeichnungen mit Verbindern haben kurze Beschriftungen, die kleiner sein dürfen
+  const drawing = slide.shapes.some((s) => s.line?.points);
   for (const [i, s] of slide.shapes.entries()) {
     if (!own(s)) continue;
     const text = s.text ? textOf(s.text.paragraphs) : '';
@@ -41,7 +45,7 @@ function checkSlide(slide: SlideView, W: number, H: number): string[] {
     const small = s.y > H * 0.86 || /^(Quelle|Stand)\b/.test(text);
     const runs = s.text!.paragraphs.flatMap((p) => p.runs).filter((r) => r.text.replace(/\u200b/g, '').trim());
     const size = Math.min(...runs.map((r) => px(r.style.fontSize))) * 0.75;
-    if (!small && size < 11.5) out.push(`„${short(text)}“ hat nur ${Math.round(size)} pt. Mindestens 14 pt, besser 18.`);
+    if (!small && size < (drawing ? 8.5 : 11.5)) out.push(`„${short(text)}“ hat nur ${Math.round(size)} pt. Mindestens 14 pt, besser 18.`);
 
     const box = textBox(s);
     if (!small && box.h > s.h * 1.35 + 6) out.push(`„${short(text)}“ passt nicht in sein Feld (etwa ${Math.round((box.h / s.h) * 100)} % der Höhe).`);

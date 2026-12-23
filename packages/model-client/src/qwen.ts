@@ -66,10 +66,12 @@ export function newToolCallId(): string {
  */
 export function extractTextToolCalls(content: string): { text: string; calls: ToolCall[] } {
   const calls: ToolCall[] = [];
-  const re = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g;
+  // Manche Server liefern das schließende </tool_call> nicht mit
+  const re = /<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g;
   const text = content.replace(re, (_m, body: string) => {
     const call = parseToolCallBody(body.trim());
-    if (call) calls.push(call);
+    if (!call) return _m;
+    calls.push(call);
     return '';
   });
   return { text: text.trim(), calls };

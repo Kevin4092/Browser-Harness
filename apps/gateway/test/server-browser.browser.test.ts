@@ -328,7 +328,8 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
   it('liest und beschreibt Kartenfelder nie', async () => {
     await openPage('/karte', 'anna', true);
     const r = await read();
-    expect(r).not.toContain('4111');
+    // Ganze Vierergruppen: „4111“ allein steht manchmal zufällig in der Portnummer
+    expect(r).not.toContain('41111111');
     expect(r).toContain('geschützt');
     const card = ref(r, /"Kartennummer"/);
     expect((await agent('act', { action: 'type', ref: card, text: '1' })).content).toContain('schreibe ich nie');

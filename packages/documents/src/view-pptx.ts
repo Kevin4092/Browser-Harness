@@ -65,6 +65,28 @@ const CLIP: Record<string, string> = {
   upArrow: 'polygon(25% 100%, 75% 100%, 75% 35%, 100% 35%, 50% 0, 0 35%, 25% 35%)',
 };
 
+/** Spiegelung und Drehung der Form auf einen Verlauf anwenden */
+function along(path: [number, number][], box: { w: number; h: number }, xfrm: El | undefined): [number, number][] {
+  const turn = ((numAttr(xfrm, 'rot') ?? 0) / 60_000) * (Math.PI / 180);
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  const [fx, fy] = [xfrm?.getAttribute('flipH') === '1' ? -1 : 1, xfrm?.getAttribute('flipV') === '1' ? -1 : 1];
+  const round = (n: number) => Math.round(n * 10) / 10 + 0;
+  return path.map(([x, y]) => {
+    const [u, v] = [(x - box.w / 2) * fx, (y - box.h / 2) * fy];
+    return [round(box.w / 2 + u * cos - v * sin), round(box.h / 2 + u * sin + v * cos)];
+  });
+}
+
+/** Verlauf geknickter Verbinder; undefined bei geraden Linien */
+function bent(geom: string, box: { w: number; h: number }, xfrm: El | undefined, spPr: El | undefined): [number, number][] | undefined {
+  const { w, h } = box;
+  if (/^(bent|curved)Connector2$/.test(geom)) return along([[0, 0], [w, 0], [w, h]], box, xfrm);
+  if (!/^(bent|curved)Connector3$/.test(geom)) return undefined;
+  const gd = path(spPr, 'prstGeom/avLst/gd')?.getAttribute('fmla') ?? '';
+  const m = (Number(/val (-?\d+)/.exec(gd)?.[1] ?? 50_000) / 100_000) * w;
+  return along([[0, 0], [m, 0], [m, h], [w, h]], box, xfrm);
+}
+
 /** Frei gezeichnete Form (z. B. ein Symbol) als CSS-Umriss; undefined bei Bögen oder Formeln */
 function freeform(geom: El, box: Box): string | undefined {
   const out: string[] = [];
@@ -132,7 +154,7 @@ class SlideContext {
   private clrMap: El | undefined;
   private fonts: { major: string; minor: string };
 
-  constructor(readonly slide: Part, readonly layout: Part | undefined, readonly master: Part | undefined, theme: Part | undefined, readonly defaults: El | undefined) {
+  constructor(readonly slide: Part, readonly layout: Part | undefined, readonly master: Part | undefined, theme: Part | undefined, readonly defaults: El | undefined, readonly number: number) {
     this.theme = themeColors(theme?.root);
     this.clrMap = path(slide.root, 'clrMapOvr/overrideClrMapping') ?? path(layout?.root, 'clrMapOvr/overrideClrMapping') ?? kid(master?.root, 'clrMap');
     const scheme = path(theme?.root, 'themeElements/fontScheme');
@@ -200,7 +222,7 @@ function textOf(ctx: SlideContext, body: El, lists: (El | undefined)[], bodyPrs:
     };
     const runs: TextParagraph['runs'] = [];
     for (const r of childEls(p)) {
-      if (r.localName === 'r' || r.localName === 'fld') runs.push({ text: kid(r, 't')?.textContent ?? '', style: runStyle(kid(r, 'rPr')) });
+      if (r.localName === 'r' || r.localName === 'fld') runs.push({ text: r.getAttribute('type') === 'slidenum' ? String(ctx.number) : (kid(r, 't')?.textContent ?? ''), style: runStyle(kid(r, 'rPr')) });
       else if (r.localName === 'br') runs.push({ text: '\n', style: runStyle(kid(r, 'rPr')) });
     }
     const attr = (n: string) => firstDefined(levels, (e) => e.getAttribute(n) || undefined);
@@ -311,11 +333,20 @@ async function readShapes(deck: DeckReader, ctx: SlideContext, part: Part, tree:
 
     if (e.localName === 'cxnSp' || geom === 'line' || geom.includes('Connector')) {
       shape.line = { color: border?.color ?? '#000000', width: border?.width ?? 1, flip: (xfrm?.getAttribute('flipH') === '1') !== (xfrm?.getAttribute('flipV') === '1') };
+      const points = bent(geom, box, xfrm, kid(e, 'spPr'));
+      const tip = (n: string) => !!kid(ln, n) && kid(ln, n)!.getAttribute('type') !== 'none';
+      // Mit Pfeil zählt die Richtung, deshalb auch gerade Linien als Verlauf
+      const arrows = tip('headEnd') || tip('tailEnd');
+      if (points || arrows) Object.assign(shape.line, { points: points ?? along([[0, 0], [box.w, box.h]], box, xfrm) });
+      if (tip('headEnd')) shape.line.head = true;
+      if (tip('tailEnd')) shape.line.tail = true;
+      if (border && border.style !== 'solid') shape.line.dashed = true;
       out.push(shape);
       continue;
     }
     if (border) s.border = `${border.width}px ${border.style} ${border.color}`;
-    if (geom === 'ellipse') s.borderRadius = '50%';
+    if (geom === 'ellipse' || geom === 'cloud') s.borderRadius = '50%';
+    else if (geom === 'can') s.borderRadius = '50% / 14%';
     else if (geom === 'roundRect') s.borderRadius = `${Math.round(Math.min(box.w, box.h) * 0.1667)}px`;
     else if (CLIP[geom]) s.clipPath = CLIP[geom]!;
     const free = kid(kid(e, 'spPr'), 'custGeom');
@@ -407,7 +438,7 @@ async function build(bytes: Uint8Array): Promise<Extract<OfficeView, { type: 'pp
     if (!slide) continue;
     const layout = await deck.related(slide, 'slideLayout');
     const master = await deck.related(layout, 'slideMaster');
-    const ctx = new SlideContext(slide, layout, master, await deck.related(master, 'theme'), kid(pres?.root, 'defaultTextStyle'));
+    const ctx = new SlideContext(slide, layout, master, await deck.related(master, 'theme'), kid(pres?.root, 'defaultTextStyle'), i + Number(pres?.root.getAttribute('firstSlideNum') || 1));
     const parts = [slide, layout, master].filter((p) => !!p);
     let background = '#ffffff';
     let backgroundImage: number | undefined;
@@ -443,7 +474,9 @@ export async function viewPptx(bytes: Uint8Array, before?: Uint8Array): Promise<
   const view = await build(bytes);
   const old = before && (await build(before).catch(() => null));
   if (!old) return view;
-  const all = view.slides.flatMap((s) => s.shapes);
-  for (const i of changedIndexes(old.slides.flatMap((s) => s.shapes).map((s) => keyOf(s, old.images)), all.map((s) => keyOf(s, view.images)))) all[i]!.changed = true;
+  // Verschobene Foliennummern sind keine Änderung
+  const shapes = (v: typeof view) => v.slides.flatMap((s) => s.shapes.filter((x) => !(x.text?.paragraphs.length === 1 && x.text.paragraphs[0]!.runs.map((r) => r.text).join('') === String(s.n))));
+  const all = shapes(view);
+  for (const i of changedIndexes(shapes(old).map((s) => keyOf(s, old.images)), all.map((s) => keyOf(s, view.images)))) all[i]!.changed = true;
   return view;
 }

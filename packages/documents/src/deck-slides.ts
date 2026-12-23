@@ -7,12 +7,16 @@ import { type ChartStyle, cleanChart } from './chart-xml.js';
 import { type Box, Canvas, type Color, type Para, PT_PER_CM } from './deck-xml.js';
 import { HAIRLINE } from './deck-base.js';
 import { contrast, inkOn } from './design.js';
+import { drawFree } from './deck-free.js';
 import { findIcon, guessIcon, type IconName } from './icons.js';
 import { countLines, fitSize, glue, longestWord, plain, type TextBlock, textHeight } from './text-fit.js';
 
 /** Gestaltung der Präsentation, in die gezeichnet wird (eigenes Design oder fremde Vorlage) */
 export interface Look {
   dark: boolean;
+  /** Fläche in der Farbe des Hintergrunds; flat = der Hintergrund ist einfarbig */
+  paper: Color;
+  flat: boolean;
   font: string;
   titleBold: boolean;
   titleFont: string;
@@ -46,6 +50,8 @@ export interface Drawn {
   kind: LayoutKind;
   shapes: string;
   warnings: string[];
+  /** ganze Folie frei gestaltet: ohne den Schmuck des eigenen Masters */
+  bare?: boolean;
 }
 
 const ACCENTS = [1, 2, 3, 4, 5, 6].map((n) => `accent${n}`);
@@ -74,8 +80,9 @@ function lift(spec: SlideSpec): SlideSpec {
 export function normalizeSlide(spec: SlideSpec, first: boolean): SlideSpec & { layout: NonNullable<SlideSpec['layout']>; missing?: string } {
   const s = lift(spec);
   const out = { ...s, title: plain(s.title), bullets: list(s.bullets).map(String), items: list(s.items).map((i) => (typeof i === 'string' ? itemsFromBullets([i, i, i])?.[0] ?? { title: i } : i)), columns: list(s.columns).map((c) => ({ ...c, bullets: list(c.bullets).map(String) })) };
-  const known = ['title', 'section', 'bullets', 'cards', 'steps', 'stats', 'compare', 'chart', 'table', 'quote', 'image', 'closing'];
+  const known = ['title', 'section', 'bullets', 'cards', 'steps', 'stats', 'compare', 'chart', 'table', 'quote', 'image', 'closing', 'free'];
   let layout = known.includes(s.layout ?? '') ? s.layout : undefined;
+  if (s.elements?.length) layout = 'free';
   if (!layout) {
     if (s.chart) layout = 'chart';
     else if (s.table) layout = 'table';
@@ -98,9 +105,9 @@ export function normalizeSlide(spec: SlideSpec, first: boolean): SlideSpec & { l
   }
   if (layout === 'compare' && !out.columns.length) layout = out.items.length ? 'cards' : 'bullets';
   if ((layout === 'cards' || layout === 'steps' || layout === 'stats') && !out.items.length) layout = 'bullets';
-  const need = { chart: 'chart mit type, categories und series', table: 'table mit header und rows', image: 'image mit einem Bildpfad' } as Record<string, string>;
-  const missing = layout && need[layout] && !s[layout as 'chart' | 'table' | 'image'] ? `Für layout „${layout}“ fehlt ${need[layout]}; die Folie zeigt deshalb nur den Rest.` : undefined;
-  if ((layout === 'chart' && !s.chart) || (layout === 'table' && !s.table) || (layout === 'image' && !s.image)) layout = out.items.length ? 'cards' : 'bullets';
+  const need = { chart: 'chart mit type, categories und series', table: 'table mit header und rows', image: 'image mit einem Bildpfad', free: 'elements' } as Record<string, string>;
+  const missing = layout && need[layout] && !s[(layout === 'free' ? 'elements' : layout) as 'chart' | 'table' | 'image'] ? `Für layout „${layout}“ fehlt ${need[layout]}; die Folie zeigt deshalb nur den Rest.` : undefined;
+  if ((layout === 'chart' && !s.chart) || (layout === 'table' && !s.table) || (layout === 'image' && !s.image) || (layout === 'free' && !s.elements?.length)) layout = out.items.length ? 'cards' : 'bullets';
   if (layout === 'quote' && !s.quote) out.quote = s.text || out.bullets[0] || s.title;
   return { ...out, layout: layout!, missing };
 }
@@ -137,6 +144,18 @@ export class SlidePainter {
     if (s.missing) this.warnings.push(s.missing);
     if (s.layout === 'title' || s.layout === 'closing' || s.layout === 'section') return this.cover(s);
     const { look } = this;
+    if (s.layout === 'free' && s.elements) {
+      // Den Titel als eigenes Element zu wiederholen ist überflüssig. In einer Vorlage gehört er an ihre Stelle.
+      const same = (t?: string) => (t ?? '').replace(/[*\s]+/g, ' ').trim().toLowerCase();
+      const words = new Set(same(s.title).split(' '));
+      const head = s.elements.find((e) => e?.shape === 'text' && e.text && !e.text.includes('\n') && (same(e.text) === same(s.title) || (!look.own && s.full && Number(e.y) < 80 && (!s.title || same(e.text).split(' ').some((w) => w.length > 3 && words.has(w))))));
+      if (head && (!s.full || !look.own)) s = { ...s, title: s.title || head.text!, elements: s.elements.filter((e) => e !== head) };
+    }
+    // Ordnet die App selbst an, bleibt der Titel stehen; Kopf, Rand und Logo einer Vorlage bleiben immer frei
+    if (s.layout === 'free' && s.full && look.own && s.elements?.some((e) => e?.x !== undefined)) {
+      this.free(s, { x: 0, y: 0, ...look.slide });
+      return { kind: 'titleOnly', shapes: this.c.out.join(''), warnings: this.warnings, bare: look.own };
+    }
     const title = look.title;
     if (title) {
       this.c.placeholder('type="title"', 'Titel', [{ text: s.title, ...this.titleSize(s.title, title) }]);
@@ -172,6 +191,7 @@ export class SlidePainter {
     if (visual === 'chart') this.chart(s.chart!, area);
     else if (visual === 'table') this.table(s.table!, area);
     else if (visual === 'image') this.image(s.image!, s.title, area);
+    else if (s.layout === 'free') this.free({ ...s, full: false }, area);
     else if (s.layout === 'cards') this.cards(s.items!, area);
     else if (s.layout === 'steps') this.steps(s.items!, area);
     else if (s.layout === 'stats') this.stats(s.items!, area);
@@ -195,10 +215,17 @@ export class SlidePainter {
     return this.finish(kind);
   }
 
+  private free(s: SlideSpec, area: Box): void {
+    drawFree(s, area, {
+      canvas: this.c, look: this.look, warn: (t) => this.warnings.push(t),
+      chart: (c, b) => this.chart(c, b), table: (t, b) => this.table(t, b), image: (n, d, b) => this.image(n, d, b),
+    });
+  }
+
   /** Schriftgröße nur setzen, wenn der Titel in der Größe der Vorlage nicht passt */
   private titleSize(text: string, box: Box): { size?: number } {
     const { titleSize: max, titleBold: bold } = this.look;
-    const { size, fits } = fitSize((n) => [{ text, size: n, bold }], this.pt(box.w - 0.5), this.pt(box.h), max, Math.min(20, max), this.look.titleFont);
+    const { size, fits } = fitSize((n) => [{ text, size: n, bold }], this.pt(box.w - 0.5) * 0.95, this.pt(box.h), max, Math.min(20, max), this.look.titleFont);
     if (!fits) this.warnings.push('Der Titel ist zu lang. Kürzen, am besten auf höchstens 50 Zeichen.');
     return size < max ? { size } : {};
   }
@@ -417,7 +444,7 @@ export class SlidePainter {
     const c = cleanChart(spec);
     const crowded = c.categories.length > 12;
     if (crowded && c.type !== 'line' && c.type !== 'area') this.warnings.push(`${c.categories.length} Kategorien machen das Diagramm unübersichtlich. Besser die wichtigsten zeigen und den Rest zusammenfassen.`);
-    const rel = this.assets.chart(c, { size: crowded ? 12 : 16, colors: ACCENTS, inks: ACCENTS.map((a) => this.on(a)), text: this.look.text, muted: this.look.text });
+    const rel = this.assets.chart(c, { size: crowded ? 12 : 16, dark: this.look.dark, colors: ACCENTS, inks: ACCENTS.map((a) => this.on(a)), text: this.look.text, muted: this.look.text });
     this.c.chart(area, rel, c.title || `Diagramm: ${c.series.map((s) => s.name).join(', ')}`);
   }
 

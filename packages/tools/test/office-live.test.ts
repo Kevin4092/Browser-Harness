@@ -137,6 +137,15 @@ describe('readScriptResult', () => {
 
 const TRICKY = 'Er sagte "nein" \\ \'doch\' </script><!-- ${x} `y` \u2028\u2029 ÄÖ';
 
+describe('Hilfen im Skript', () => {
+  it('PowerPoint: GetDocument meint die Präsentation, und Methoden am falschen Objekt werden zugeordnet', () => {
+    const slide = { SetBackground() {}, GetAllShapes: () => [] };
+    const run = (code: string) => readScriptResult(evaluate(wrapScript(code, 'pptx', { helpers: true }), { GetPresentation: () => ({ GetAllSlides: () => [slide], GetSlideByIndex: () => slide, GetSlidesCount: () => 1 }) }));
+    expect(run('return Api.GetDocument().GetAllSlides().length')).toEqual({ value: 1 });
+    expect(run('return Api.GetAllSlides()').near?.[0]).toBe('GetAllSlides (an Api.GetPresentation())');
+  });
+});
+
 describe('editScript', () => {
   const run = (kind: LiveKind, spec: Parameters<typeof editScript>[1], api: unknown) => readScriptResult(evaluate(wrapScript(editScript(kind, spec)!, kind), api));
 

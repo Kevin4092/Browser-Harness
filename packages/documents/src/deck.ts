@@ -185,6 +185,11 @@ class Deck {
     return found ?? pool.find((l) => has(l, 'title')) ?? pool[0]!;
   }
 
+  /** Eigene Gestaltung der App statt einer fremden Vorlage? */
+  async isOwn(): Promise<boolean> {
+    return (await this.look(this.layoutFor('content', this.layouts[0]!.master))).own;
+  }
+
   private async look(layout: LayoutInfo): Promise<Look> {
     const master = await this.root(layout.master);
     const themePart = (await this.rels(layout.master)).find((r) => r.type === 'theme')?.target;
@@ -198,7 +203,7 @@ class Deck {
     // Bei Hintergrundbildern sagt das Farbschema wenig; die Schriftfarbe des Masters verrät, ob es hell oder dunkel ist
     const styled = path(master, 'txStyles/bodyStyle/lvl1pPr/defRPr/solidFill');
     const ink = drawingColor(styled, colors, map);
-    const picture = !!path(back, 'bgPr/blipFill') || (kid(back, 'bgRef') && Number(kid(back, 'bgRef')!.getAttribute('idx')) > 1001);
+    const picture = !!path(back, 'bgPr/blipFill') || !!path(back, 'bgPr/gradFill') || (kid(back, 'bgRef') && Number(kid(back, 'bgRef')!.getAttribute('idx')) > 1001);
     const dark = picture && ink ? luminance(ink) > 0.4 : luminance(background) < 0.25;
     const size = kid(await this.root('ppt/presentation.xml'), 'sldSz');
     const slide = { w: Number(size?.getAttribute('cx') ?? 12_192_000) / 360_000, h: Number(size?.getAttribute('cy') ?? 6_858_000) / 360_000 };
@@ -215,6 +220,17 @@ class Deck {
     const titleStyle = [path(Deck.placeholders(layout.root).find((p) => /itle$/.test(p.type) && p.type !== 'subTitle')?.sp, 'txBody/lstStyle/lvl1pPr/defRPr'), path(master, 'txStyles/titleStyle/lvl1pPr/defRPr')];
     const titleAttr = (n: string) => titleStyle.map((e) => e?.getAttribute(n)).find(Boolean);
     const body = boxOf(content.root, ['obj', 'body']) ?? boxOf(master, ['body']) ?? { x: slide.w * 0.05, y: slide.h * 0.22, w: slide.w * 0.9, h: slide.h * 0.68 };
+    // Farbbalken am linken oder rechten Rand bleiben frei, auch wenn der Platzhalter ein Stück hineinreicht
+    for (const sp of [master, layout.root].flatMap((r) => childEls(path(r, 'cSld/spTree') ?? r)).filter((e) => e.localName === 'sp' && !path(e, 'nvSpPr/nvPr/ph'))) {
+      const pr = kid(sp, 'spPr');
+      const [off, ext] = [path(pr, 'xfrm/off'), path(pr, 'xfrm/ext')];
+      if (!off || !ext || !(kid(pr, 'solidFill') ?? kid(pr, 'gradFill') ?? kid(pr, 'blipFill') ?? kid(sp, 'style')) || kid(pr, 'noFill')) continue;
+      const [x, y, w, h] = [[off, 'x'], [off, 'y'], [ext, 'cx'], [ext, 'cy']].map(([e, n]) => Number((e as El).getAttribute(n as string)) / 360_000) as [number, number, number, number];
+      if (h < slide.h * 0.85 || y > slide.h * 0.1 || w > slide.w * 0.45) continue;
+      const right = body.x + body.w;
+      if (x <= 0.1 && x + w > body.x - 0.3) Object.assign(body, { x: x + w + 0.5, w: right - x - w - 0.5 });
+      else if (x + w >= slide.w - 0.1 && x < right + 0.3) body.w = x - 0.5 - body.x;
+    }
     const styleSize = (n: string) => Number(path(master, `txStyles/${n}/lvl1pPr/defRPr`)?.getAttribute('sz') ?? 0) / 100;
     const own = !!theme && this.layouts.every((l) => ['Titelfolie', 'Abschnitt', 'Titel und Inhalt', 'Nur Titel'].includes(l.name)) && Math.abs(slide.w - SLIDE_W) < 0.1 && this.layouts.length === 4;
     const surface = own ? 'bg2' : dark ? (picture ? '1F2430' : 'bg1+lumMod:80000,lumOff:20000') : 'accent1+lumMod:20000,lumOff:80000';
@@ -226,7 +242,9 @@ class Deck {
     };
     const scheme = kid(styled, 'schemeClr')?.getAttribute('val');
     const text = !own && ink && contrast(ink, dark ? '000000' : 'FFFFFF') >= 4.5 ? (scheme && scheme !== 'phClr' && !childEls(kid(styled, 'schemeClr')!).length ? scheme : ink.slice(1, 7).toUpperCase()) : 'tx1';
-    return { dark, own, slide, text, body, title, hex, surface, muted: `${text}+alpha:72000`, font: path(theme, 'themeElements/fontScheme/minorFont/latin')?.getAttribute('typeface') || 'Calibri', titleSize: Number(titleAttr('sz') ?? 3000) / 100, titleFont: path(theme, 'themeElements/fontScheme/majorFont/latin')?.getAttribute('typeface') || 'Calibri', titleBold: titleAttr('b') === '1', foot: new Set(Deck.placeholders(layout.root).map((p) => p.type)), bodySize: own ? 24 : styleSize('bodyStyle') || 20 };
+    // Farbe für Flächen, die wie der Hintergrund aussehen sollen; bei Bildern die, auf der die Schrift lesbar bleibt
+    const plain = picture ? (['bg1', 'FFFFFF', '1F2430'].find((p) => contrast(hex(text), hex(p)) >= 4.5) ?? 'bg1') : background.toLowerCase() === `#${hex('bg1')}`.toLowerCase() ? 'bg1' : background.slice(1).toUpperCase();
+    return { paper: plain, flat: !picture, dark, own, slide, text, body, title, hex, surface, muted: `${text}+alpha:72000`, font: path(theme, 'themeElements/fontScheme/minorFont/latin')?.getAttribute('typeface') || 'Calibri', titleSize: Number(titleAttr('sz') ?? 3000) / 100, titleFont: path(theme, 'themeElements/fontScheme/majorFont/latin')?.getAttribute('typeface') || 'Calibri', titleBold: titleAttr('b') === '1', foot: new Set(Deck.placeholders(layout.root).map((p) => p.type)), bodySize: own ? 24 : styleSize('bodyStyle') || 20 };
   }
 
   // ───────────── Folien ─────────────
@@ -351,7 +369,7 @@ class Deck {
     this.warnings.push(...drawn.warnings.map((w) => `${label}: ${w}`));
     rels[0]!.target = relative(part, (drawn.kind === guess ? layout : this.layoutFor(drawn.kind, master)).part);
     if (s.notes?.trim()) rels.push({ id: `rId${rels.length + 1}`, type: 'notesSlide', target: relative(part, await this.addNotes(part, s.notes)) });
-    this.zip.file(part, `${XML}<p:sld ${NS}><p:cSld><p:spTree>${GROUP}${this.adapt(drawn.shapes, drawn.kind === guess ? layout : this.layoutFor(drawn.kind, master))}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
+    this.zip.file(part, `${XML}<p:sld ${NS}${drawn.bare ? ' showMasterSp="0"' : ''}><p:cSld><p:spTree>${GROUP}${this.adapt(drawn.shapes, drawn.kind === guess ? layout : this.layoutFor(drawn.kind, master))}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
     this.zip.file(relFile(part), relsXml(rels));
     await this.contentType(part, CT.slide);
 
@@ -626,7 +644,7 @@ class Deck {
   }
 }
 
-const short = (t: string) => (t.length > 50 ? `${t.slice(0, 49)}…` : t);
+const short = (t = '') => (t.length > 50 ? `${t.slice(0, 49)}…` : t);
 
 export async function createDeck(spec: Omit<Extract<CreateDocumentSpec, { format: 'pptx' }>, 'format'>): Promise<DeckResult> {
   const slides = [...spec.slides];
@@ -637,7 +655,8 @@ export async function createDeck(spec: Omit<Extract<CreateDocumentSpec, { format
     const cover = !points || spec.title?.trim() === first.title?.trim();
     slides[0] = { ...first, layout: normalizeSlide(first, cover).layout };
   }
-  if (!first || (spec.title && slides[0]!.layout !== 'title')) slides.unshift({ layout: 'title', title: spec.title || 'Präsentation' });
+  // Eine einzelne Folie mit fester Art (Netzplan, Diagramm) ist genau das, was gewünscht war
+  if (!first || (spec.title && (slides.length > 1 || !spec.slides[0]!.layout) && slides[0]!.layout !== 'title')) slides.unshift({ layout: 'title', title: spec.title || 'Präsentation' });
   const deck = spec.template ? await Deck.open(spec.template) : await Deck.blank(spec, spec.title ?? slides[0]!.title);
   // Eine Vorlage bringt ihre Gestaltung mit; spec.design gilt nur ohne sie
   if (spec.template) await deck.asTemplate();
@@ -649,12 +668,15 @@ export async function changeDeck(bytes: Uint8Array, c: DeckChanges): Promise<Dec
   const deck = await Deck.open(bytes);
   const old = (await deck.slides()).map((s) => s.part);
   const check = (n: number) => {
-    if (!Number.isInteger(n) || n < 1 || n > old.length) throw new Error(`Folie ${n} gibt es nicht (vorhanden: 1 bis ${old.length}).`);
+    if (!Number.isInteger(n) || n < 1 || n > old.length) throw new Error(n === undefined ? 'In replace fehlt slide, die Nummer der Folie. Neue Folien gehören in insert.' : `Folie ${n} gibt es nicht (vorhanden: 1 bis ${old.length}).${n > old.length ? ' Neue Folien gehören in insert, ohne after ans Ende.' : ''}`);
   };
   for (const n of [...(c.delete ?? []), ...(c.order ?? []), ...(c.replace ?? []).map((r) => r.slide), ...(c.insert ?? []).flatMap((i) => (i.after ? [i.after] : []))]) check(n);
   if (c.order && new Set(c.order).size !== c.order.length) throw new Error('order nennt eine Folie doppelt.');
   if (c.template) await deck.setDesign(c, await Deck.open(c.template));
-  else if (c.design) await deck.setDesign(c);
+  else if (c.design) {
+    if (!c.dropTemplate && !(await deck.isOwn())) throw new Error('Die Präsentation folgt einer Vorlage, design würde sie ersetzen. Nur wenn der Nutzer das ausdrücklich will: template "keine" zusammen mit design angeben. Eine andere Vorlage wählt template.');
+    await deck.setDesign(c);
+  }
 
   // Reihenfolge erst als Plan aufstellen: Nummern beziehen sich auf den alten Stand
   type Step = { old?: string; spec?: SlideSpec };

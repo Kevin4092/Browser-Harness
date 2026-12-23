@@ -169,8 +169,8 @@ export const DrawImageTool: Tool<DrawInput> = {
   label: 'Grafik zeichnen',
   kind: 'write',
   description: `Zeichnet eine eigene Grafik: du schreibst SVG, daraus entsteht eine PNG-Datei im Arbeitsordner, und du siehst das Ergebnis.
-- Nutzen für: Schaubilder, Abläufe, Infografiken, Illustrationen, eigene Symbole, Titelbilder und Hintergründe für Folien, Word und Excel.
-- Nicht für: Diagramme aus Zahlen (dafür echte Diagramme in PowerPoint/Excel) und Fotos.
+- Nutzen für: Illustrationen, Infografiken, eigene Symbole, Titelbilder und Hintergründe für Folien, Word und Excel.
+- Nicht für: Diagramme aus Zahlen (dafür echte Diagramme in PowerPoint/Excel), Fotos und auf Folien nicht für Netzplan, Ablauf oder Organigramm (dafür layout free: Der Nutzer will die Formen in PowerPoint ändern können).
 - Gut: viewBox="0 0 1600 900" für Folien; Schrift mindestens 28 px (Montserrat ist Standard); wenige kräftige Farben passend zum Dokument; Formen und Verläufe sind erlaubt. SVG bricht Text nicht um: lange Zeilen mit <tspan> teilen, nichts aus Kästen laufen lassen. Ergebnis ansehen und nachbessern.
 - Ohne background ist der Hintergrund durchsichtig. Skripte, foreignObject und externe Verweise werden entfernt.
 - Verwendung danach: CreateDocument (Folien: Feld image; Word: ![Beschreibung](pfad)).
