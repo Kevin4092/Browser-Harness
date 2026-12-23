@@ -50,6 +50,7 @@ export function parseInput(value: unknown): BrowserInput {
     case 'reload':
     case 'stop':
     case 'newTab':
+    case 'closeTabs':
       return { type: e.type };
     case 'closeTab':
     case 'activate':

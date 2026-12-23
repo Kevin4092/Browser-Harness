@@ -121,6 +121,7 @@ const PAGES: Record<string, (other: string) => string> = {
       <p id="hinweis"></p><button>Weiter</button></form>
       <script>ort.onclick = () => setTimeout(() => orte.hidden = false, 200); for (const o of orte.children) o.onclick = () => { ort.textContent = o.textContent; orte.hidden = true; };</script>`),
   '/weg': () => page('<h1>Fehler 404 - Seite nicht gefunden</h1><p>Hier ist nichts.</p>'),
+  '/entwurf': () => page(`<textarea aria-label="Entwurf" autofocus></textarea><script>addEventListener('beforeunload', (e) => { if (document.querySelector('textarea').value) e.preventDefault(); });</script>`),
   '/sperre': () => page('<h1>Sorry! Something has gone wrong.</h1><p>Please contact customer care with reference ID 0.7e28</p>'),
   '/artikel': () => page(`<h1>Was ist ein Captcha?</h1><p>${'Ein Captcha prüft, ob ein Mensch die Seite bedient. '.repeat(40)}</p>`),
   // Vorschläge sind schon zu sehen, aber erst nach dem Aufklappen anklickbar (wie auf bahn.de)
@@ -707,6 +708,25 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
     }
     // Nur der Ort, nicht der Inhalt
     expect(JSON.stringify(seen)).not.toContain('geheim');
+  });
+
+  it('schließt alle Tabs auf einmal, behält Anmeldungen und lässt Seiten mit ungespeicherten Eingaben offen', async () => {
+    await openPage('/cookie#geblieben', 'anna', true);
+    const cookie = await read({ what: 'text' });
+    const draft = /Tab (t\d+)/.exec(await openPage('/entwurf', 'anna', true))![1]!;
+    await agent('act', { action: 'click', ref: ref(await read(), /"Entwurf"/) });
+    await input([{ type: 'text', text: 'halb fertig' }]);
+    expect(await input([{ type: 'closeTabs' }])).toEqual({ kept: 1 });
+    // Kein Hinweisfenster bleibt stehen, der Agent kann weiterarbeiten
+    const left = await read({ what: 'text' });
+    expect(left).toContain(`${draft}*`);
+    expect(left.match(/\bt\d+\b/g)!.every((t) => t === draft)).toBe(true);
+    await agent('act', { action: 'type', ref: ref(await read(), /"Entwurf"/), text: '' });
+    await input([{ type: 'closeTab', tab: draft }]);
+    await openPage('/cookie#anders', 'anna', true);
+    expect(cookie).toContain('wer=');
+    expect(await read({ what: 'text' })).toContain(/wer=\w+/.exec(cookie)![0]);
+    expect(await input([{ type: 'closeTabs' }])).toEqual({ kept: 0 });
   });
 
   it('lässt WebRTC nicht am Proxy vorbei', async () => {

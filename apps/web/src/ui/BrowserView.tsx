@@ -269,7 +269,7 @@ export function BrowserView() {
         {state.agentBusy && <p className="browser-agent" role="status">Der Agent arbeitet auf dieser Seite …</p>}
         {state.hint && <p className="browser-hint" role="status">{state.hint}</p>}
         {tab?.loading && <div className="browser-loading" role="progressbar" aria-label="Seite lädt" />}
-        {state.status === 'empty' && (
+        {(state.status === 'empty' || (state.status === 'ready' && !state.tabs.length)) && (
           <div className="browser-overlay">
             <p>Noch keine Seite geöffnet.</p>
             <p className="quiet small">Gib oben eine Adresse ein oder bitte mich, eine Seite zu öffnen. Dieser Browser läuft auf dem Server der Firma; anmelden musst du dich darin selbst.</p>

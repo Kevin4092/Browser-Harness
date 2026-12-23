@@ -61,6 +61,7 @@ export async function importSessionFile(): Promise<void> {
   const json = await file.text();
   const snap = await app.feature.call('importSession', { json });
   app.feature.set({ session: sessionFromSnapshot(snap), live: { ...IDLE }, notices: [], changed: {}, outbox: [] });
+  await app.closeViews();
   app.go('work');
   app.notice(IMPORT_NOTICE);
 }

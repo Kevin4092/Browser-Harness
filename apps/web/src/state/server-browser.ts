@@ -187,6 +187,15 @@ export class ServerBrowserView {
     this.abort = undefined;
   }
 
+  /** Seiten schließen, Anmeldungen behalten; liefert, wie viele wegen ungespeicherter Eingaben offen blieben */
+  async closeTabs(): Promise<number> {
+    const id = this.id ?? (await this.deps.client.browserSession().catch(() => ({ id: null }))).id;
+    if (!id) return 0;
+    this.lastImage = undefined;
+    this.set({ tabs: [], active: null, dialog: null, pointer: undefined });
+    return (await this.deps.client.browserInput(id, [{ type: 'closeTabs' }]).catch(() => ({ kept: 0 }))).kept ?? 0;
+  }
+
   async end(): Promise<void> {
     const id = this.id ?? (await this.deps.client.browserSession().catch(() => ({ id: null }))).id;
     this.reset('empty');

@@ -1144,12 +1144,36 @@ export class AppController {
       return;
     }
     try {
+      // Einen Assistenten wählt man oft erst, wenn die Datei schon offen ist
+      const keep = !!opts.assistantId && !this.state.session.messages.length;
+      await this.saveDocuments();
       const snap = await this.call('newSession', { temporary: opts.temporary, assistantId: opts.assistantId });
       this.applySnapshot(snap);
+      if (!keep) await this.closeViews();
       if (this.state.view !== 'work' && this.state.view !== 'start') this.go(this.state.folders.length ? 'work' : 'start');
     } catch (e) {
       this.toast((e as Error).message, 'error');
     }
+  }
+
+  /** Vor einem Sitzungswechsel, damit Eingaben noch zur alten Sitzung zählen */
+  private async saveDocuments(): Promise<void> {
+    await Promise.race([this.officeEditors.flush().catch(() => undefined), new Promise((r) => setTimeout(r, 5000))]);
+  }
+
+  /** Vorschau und Browser gehören zur Sitzung: beim Wechsel schließen, Seitenbereich wie beim Start */
+  async closeViews(browser = true): Promise<void> {
+    clearTimeout(this.liveTimer);
+    this.liveWritten.clear();
+    const { side, settings } = this.state;
+    const shown = side.tab === 'preview' || side.tab === 'browser';
+    this.set({ previewPath: null, previewTarget: null, ...(shown ? { side: { open: settings.sidePanelOpen, tab: 'todos' as const } } : {}) });
+    if (browser && this.state.config?.features.serverBrowser) {
+      void this.serverBrowser.closeTabs().then((kept) => {
+        if (kept) this.toast(kept === 1 ? 'Eine Seite mit ungespeicherten Eingaben ist im Browser offen geblieben.' : `${kept} Seiten mit ungespeicherten Eingaben sind im Browser offen geblieben.`);
+      });
+    }
+    await this.officeEditors.flush(true).catch(() => undefined);
   }
 
   private applySnapshot(snap: SessionSnapshot): void {
@@ -1166,8 +1190,10 @@ export class AppController {
       return;
     }
     try {
+      await this.saveDocuments();
       const snap = await this.call('loadSession', { id });
       this.applySnapshot(snap);
+      await this.closeViews();
       this.go('work');
       // Ordner der Sitzung wieder einbinden, sofern die Berechtigung noch besteht
       const missing = snap.folders.filter((f) => !this.state.folders.some((m) => m.id === f.id));
@@ -1198,8 +1224,11 @@ export class AppController {
 
   async deleteSession(id: string): Promise<void> {
     try {
+      const current = id === this.state.session.id;
+      if (current) await this.saveDocuments();
       const sessions = await this.call('deleteSession', { id });
       this.set({ sessions });
+      if (current) await this.closeViews();
     } catch (e) {
       this.toast((e as Error).message, 'error');
     }
@@ -1442,8 +1471,11 @@ export class AppController {
       }
       const now = Date.now();
       const caughtUp = !item.manual && isMissed(t, now);
+      await this.saveDocuments();
       const snap = await this.call('newSession', { mode: t.mode });
       this.applySnapshot(snap);
+      // Von selbst gestartet: Seiten im Browser könnten gerade in Gebrauch sein
+      await this.closeViews(!!item.manual);
       if (item.manual || this.state.view === 'start') this.go('work');
       if (!item.manual) {
         const updated = { ...t, nextRun: nextRunAfter(t.repeat, t.time, now), lastRun: { at: now, sessionId: snap.state.id, caughtUp } };

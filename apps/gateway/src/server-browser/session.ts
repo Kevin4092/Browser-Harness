@@ -629,6 +629,27 @@ export class Session {
     return next;
   }
 
+  private async closeTabs(): Promise<BrowserInputResult> {
+    const kept = await Promise.all(
+      [...this.tabs].map(async (t) => {
+        // Hinter einem offenen Hinweisfenster hängt die Seite und reagiert nicht mehr
+        if (t.dialog) await this.cdp.send('Target.closeTarget', { targetId: t.targetId }).catch(() => undefined);
+        else await t.unlessDialog(t.send('Page.close')).catch(() => undefined);
+        for (let i = 0; i < 40 && this.tabs.includes(t); i++) {
+          if (t.dialog?.type === 'beforeunload') {
+            await t.send('Page.handleJavaScriptDialog', { accept: false }).catch(() => undefined);
+            t.dialog = null;
+            return true;
+          }
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        return false;
+      }),
+    );
+    this.changed();
+    return { kept: kept.filter(Boolean).length };
+  }
+
   private async apply(e: BrowserInput): Promise<BrowserInputResult | void> {
     if (e.type === 'newTab') return void (await this.createTab());
     if (e.type === 'resize') {
@@ -649,6 +670,7 @@ export class Session {
       if (t) await t.unlessDialog(t.send('Page.close')).catch(() => undefined);
       return;
     }
+    if (e.type === 'closeTabs') return this.closeTabs();
     if (e.type === 'navigate') {
       const tab = this.active ?? (await this.createTab());
       const blocked = this.blockedHost(e.url);

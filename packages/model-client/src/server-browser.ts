@@ -56,6 +56,8 @@ export type BrowserInput =
   | { type: 'stop' }
   | { type: 'newTab' }
   | { type: 'closeTab'; tab: string }
+  /** Alle Tabs; Anmeldungen bleiben, ebenso Seiten, die vor ungespeicherten Eingaben warnen */
+  | { type: 'closeTabs' }
   | { type: 'activate'; tab: string }
   | { type: 'share'; tab: string; shared: boolean }
   | { type: 'resize'; width: number; height: number }
@@ -64,6 +66,8 @@ export type BrowserInput =
 export interface BrowserInputResult {
   /** Antwort auf "copy" */
   clipboard?: { text: string; html: string };
+  /** Antwort auf "closeTabs": so viele blieben wegen ungespeicherter Eingaben offen */
+  kept?: number;
 }
 
 // ───────────── Werkzeuge des Agenten ─────────────

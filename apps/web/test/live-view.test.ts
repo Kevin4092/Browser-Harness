@@ -142,6 +142,38 @@ describe('Mitlaufen', () => {
     });
   });
 
+  describe('Sitzungswechsel', () => {
+    let calls: string[];
+    const snap = () => ({ state: { ...app.state.session, id: 'neu', messages: [], turns: [], todos: [] }, tools: {}, folders: [], running: false });
+    beforeEach(() => {
+      calls = [];
+      const inner = app as unknown as { call(m: string): Promise<unknown>; set(p: object): void };
+      vi.spyOn(inner, 'call').mockImplementation(async (m) => (calls.push(m), m.endsWith('Session') ? snap() : []));
+      vi.spyOn(app.officeEditors, 'flush').mockImplementation(async (close) => void calls.push(close ? 'schließen' : 'sichern'));
+      vi.spyOn(app.serverBrowser, 'closeTabs').mockImplementation(async () => (calls.push('Seiten zu'), 0));
+      inner.set({ live: { ...app.state.live, running: false }, config: { ...config, features: { ...config.features, serverBrowser: true } } });
+      app.openPreview('a.docx');
+    });
+
+    it('sichert offene Dokumente, dann schließen Vorschau und Browser', async () => {
+      await app.newSession();
+      expect(calls).toEqual(['sichern', 'newSession', 'Seiten zu', 'schließen']);
+      expect(app.state).toMatchObject({ previewPath: null, side: { open: true, tab: 'todos' } });
+      app.openPreview('a.docx');
+      app.setSide({ tab: 'browser' });
+      await app.loadSession('andere');
+      expect(app.state).toMatchObject({ previewPath: null, side: { open: true, tab: 'todos' } });
+    });
+
+    it('bleibt offen, wenn der Wechsel scheitert oder man vor der ersten Nachricht einen Assistenten wählt', async () => {
+      await app.newSession({ assistantId: 'x' });
+      expect(shown()).toBe('a.docx');
+      vi.spyOn(app as unknown as { call(m: string): Promise<unknown> }, 'call').mockRejectedValue(new Error('nein'));
+      await app.newSession();
+      expect(shown()).toBe('a.docx');
+    });
+  });
+
   it('springt auf schmalen Bildschirmen nicht auf', () => {
     wide = false;
     start('OfficeEdit', 'a.docx');
