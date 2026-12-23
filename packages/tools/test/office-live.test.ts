@@ -16,6 +16,26 @@ function localeApi(start = 1031) {
   let locale = start;
   return { calls, GetLocale: () => locale, SetLocale: (l: number) => (calls.push(l), (locale = l)) };
 }
+/** Mappe mit Blättern; AddSheet liefert wie im echten Editor nichts zurück */
+function sheetsApi(names: string[], ranges: string[]) {
+  const removed: string[] = [];
+  class Chart {
+    Chart: { deleteDrawingBase: () => void };
+    constructor(name: string) { this.Chart = { deleteDrawingBase: () => void removed.push(name) }; }
+    SetTitle() {}
+  }
+  class Range { constructor(private sheet: Sheet) {} GetWorksheet() { return this.sheet; } }
+  class Sheet {
+    constructor(private name: string) {}
+    GetName() { return this.name; }
+    GetRange() { return new Range(this); }
+    AddChart(r: string) { ranges.push(r); return new Chart(this.name); }
+    GetAllCharts() { return [new Chart(this.name)]; }
+  }
+  const sheets = names.map((n) => new Sheet(n));
+  const api = { ...localeApi(), CreateRGBColor: () => ({}), GetSheets: () => sheets, GetActiveSheet: () => sheets.at(-1), GetSheet: (n: string) => sheets.find((s) => s.GetName() === n) ?? null, AddSheet: (n: string) => void sheets.push(new Sheet(n)) };
+  return { api, removed };
+}
 const apiFor = (kind: LiveKind) => (kind === 'xlsx' ? localeApi() : {});
 
 describe('wrapScript', () => {
@@ -66,16 +86,29 @@ describe('wrapScript', () => {
 
   it('gibt den Excel-Helfern absolute Bereiche mit Blattnamen', () => {
     const ranges: string[] = [];
-    const sheet = { GetName: () => 'Umsatz', AddChart: (r: string) => (ranges.push(r), { SetTitle: () => undefined }) };
-    const api = { ...localeApi(), GetActiveSheet: () => sheet };
-    for (const range of ['A1:B5', '$A$1:$B$5', "'Anderes Blatt'!C2:D3"]) expect(JSON.parse(evaluate(wrapScript(`bh.chart(${JSON.stringify(range)})`, 'xlsx', { helpers: true }), api))).toEqual({ ok: null });
+    const { api } = sheetsApi(['Umsatz', 'Anderes Blatt'], ranges);
+    for (const range of ['Umsatz!A1:B5', 'Umsatz!$A$1:$B$5', "'Anderes Blatt'!C2:D3"]) expect(JSON.parse(evaluate(wrapScript(`bh.chart(${JSON.stringify(range)})`, 'xlsx', { helpers: true }), api))).toEqual({ ok: null });
     expect(ranges).toEqual(["'Umsatz'!$A$1:$B$5", "'Umsatz'!$A$1:$B$5", "'Anderes Blatt'!$C$2:$D$3"]);
+  });
+
+  it('nimmt ohne Blattnamen das zuletzt geholte Blatt; AddSheet liefert es, Diagramme lassen sich entfernen', () => {
+    const ranges: string[] = [];
+    const { api, removed } = sheetsApi(['Kunden'], ranges);
+    const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'xlsx', { helpers: true }), api));
+    expect(run('var s = Api.AddSheet("Je Region"); bh.chart("A1:B3"); return s.GetName();')).toEqual({ ok: 'Je Region' });
+    expect(run('bh.chart("Je Region!A1:B4"); Api.GetSheet("Kunden"); bh.chart("A1:B2");')).toEqual({ ok: null });
+    expect(ranges).toEqual(["'Je Region'!$A$1:$B$3", "'Je Region'!$A$1:$B$4", "'Kunden'!$A$1:$B$2"]);
+    // Ein neues Skript fängt ohne gemerktes Blatt an
+    expect(run('bh.chart("A1:B2")').error).toContain('mehrere Blätter');
+    expect(run('Api.GetSheet("Kunden").AddChart("A1:B2", "bar")').error).toContain('bh.chart');
+    run('Api.GetSheet("Kunden").GetAllCharts()[0].Delete();');
+    expect(removed).toEqual(['Kunden']);
   });
 
   // FEHLER in office-live.ts (bh.chart): Ein Apostroph im Blattnamen muss im Bezug verdoppelt werden
   it('maskiert einen Apostroph im Blattnamen', () => {
     const ranges: string[] = [];
-    const api = { ...localeApi(), GetActiveSheet: () => ({ GetName: () => "Anna's", AddChart: (r: string) => (ranges.push(r), {}) }) };
+    const { api } = sheetsApi(["Anna's"], ranges);
     evaluate(wrapScript('bh.chart("A1:B5")', 'xlsx', { helpers: true }), api);
     expect(ranges).toEqual(["'Anna''s'!$A$1:$B$5"]);
   });

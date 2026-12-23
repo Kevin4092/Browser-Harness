@@ -230,6 +230,13 @@ describe('Folien prüfen', () => {
     expect(found).not.toMatch(/^1 /m);
   });
 
+  it('macht aus Zeilenumbrüchen beim Ersetzen eigene Absätze', async () => {
+    const b = await docs.create({ format: 'pptx', slides: [{ title: 'Kontakt', bullets: ['Start im Februar', 'Zweiter'] }] });
+    const r = await docs.editOffice!(b, 'pptx', { replacements: [{ find: 'im Februar', replace: 'im März\nTelefon 0431' }] });
+    const xml = await (await JSZip.loadAsync(r.bytes)).file('ppt/slides/slide1.xml')!.async('string');
+    expect([...xml.matchAll(/<a:p>.*?<\/a:p>/gs)].map((m) => [...m[0].matchAll(/<a:t>([^<]*)/g)].map((x) => x[1]).join('')).filter((x) => x && x !== '‹Nr.›')).toEqual(['Kontakt', 'Start im März', 'Telefon 0431', 'Zweiter']);
+  });
+
   it('nennt geänderte Folien', async () => {
     const b = await docs.create({ format: 'pptx', slides: SLIDES, images: { 'bild.png': PNG } });
     const r = await docs.changeDeck!(b, { replace: [{ slide: 5, title: 'Anders', bullets: ['x'] }] });
@@ -243,6 +250,14 @@ describe('Folien prüfen', () => {
     const fremd = await zip.generateAsync({ type: 'uint8array' });
     await expect(docs.changeDeck!(fremd, { design: { name: 'nacht' } })).rejects.toThrow('folgt einer Vorlage');
     expect((await docs.changeDeck!(fremd, { design: { name: 'nacht' }, dropTemplate: true })).changed.length).toBeGreaterThan(0);
+    // Kleineres Folienformat der Vorlage: Das eigene Design braucht seine Maße, der Inhalt wächst mit
+    zip.file('ppt/presentation.xml', (await zip.file('ppt/presentation.xml')!.async('string')).replace(/<p:sldSz[^>]*>/, '<p:sldSz cx="9144000" cy="5143500" type="screen16x9"/>'));
+    const klein = await zip.generateAsync({ type: 'uint8array' });
+    const gross = await JSZip.loadAsync((await docs.changeDeck!(klein, { design: { name: 'wald' }, dropTemplate: true })).bytes);
+    expect(await gross.file('ppt/presentation.xml')!.async('string')).toContain('cx="12192000" cy="6858000"');
+    const ext = async (z: JSZip) => Math.max(...[...(await z.file('ppt/slides/slide3.xml')!.async('string')).matchAll(/<a:ext cx="(\d+)"/g)].map((m) => Number(m[1])));
+    expect((await docs.checkDeck!(await gross.generateAsync({ type: 'uint8array' }))).filter((x) => /passt nicht/.test(x.text))).toEqual([]);
+    expect(await ext(gross)).toBe(Math.round((await ext(zip)) * 4 / 3));
   });
 
   it('zeigt in der Vorschau die Foliennummer, verschobene Nummern gelten nicht als Änderung', async () => {

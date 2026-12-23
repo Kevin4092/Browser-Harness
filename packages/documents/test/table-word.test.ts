@@ -112,6 +112,15 @@ describe('Absätze beim Ersetzen', () => {
 
   it('als Änderungsverfolgung bleibt es ein Absatz', async () => {
     const r = await edit(await file('Eins.'), [{ find: 'Eins.', replace: 'Eins.\nZwei.' }], true);
-    expect(await xmlOf(r.bytes)).toContain('Eins. Zwei.');
+    expect(await xmlOf(r.bytes)).toMatch(/<w:t[^>]*>Eins\.<\/w:t><\/w:r><w:ins [^>]*>.*?<w:t[^>]*> Zwei\.<\/w:t>/s);
+  });
+
+  it('Änderungsverfolgung markiert nur die geänderten Wörter', async () => {
+    const [a, b] = ['Kündbar mit einer Frist von 1 Monat zum Monatsende.', 'Kündbar mit einer Frist von 3 Monaten zum Quartalsende.'];
+    const r = await edit(await file(`**Hinweis:** ${a}`), [{ find: a, replace: b }], true);
+    const xml = await xmlOf(r.bytes);
+    expect([...xml.matchAll(/<w:delText[^>]*>([^<]*)/g)].map((m) => m[1])).toEqual(['1 Monat', 'Monatsende']);
+    expect([...xml.matchAll(/<w:ins .*?<w:t[^>]*>([^<]*)/gs)].map((m) => m[1])).toEqual(['3 Monaten', 'Quartalsende']);
+    expect(r.changes[0]!.after).toBe(`Hinweis: ${b}`);
   });
 });

@@ -16,3 +16,4 @@ export * from './jobs.js';
 export * from './session-utils.js';
 export * from './shell-rules.js';
 export * from './urls.js';
+export * from './word-hunks.js';

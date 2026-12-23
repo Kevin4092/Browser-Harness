@@ -231,6 +231,11 @@ export interface OfficeEditSpec {
   insertRows?: { sheet?: string; after?: string | number; before?: string | number; values: (string | number | boolean | null)[] }[];
   insertColumns?: { sheet?: string; after?: string; before?: string; title?: string; formula?: string; values?: (string | number | boolean | null)[]; number?: string }[];
   remove?: { sheet?: string; row?: string | number; column?: string }[];
+  /** Excel: Datenzeilen einer Tabelle ordnen; Kopf und Summen bleiben, wo sie sind. Mehrere Angaben: die erste zählt am meisten */
+  sort?: { by: string; descending?: boolean; sheet?: string }[];
+  /** Excel: neue Blätter und Diagramme, aufgebaut wie beim Erstellen einer Mappe */
+  addSheets?: { name: string; rows: SheetCell[][]; charts?: SheetChart[] }[];
+  addCharts?: (SheetChart & { sheet?: string })[];
 }
 
 export interface OfficeEditResult {

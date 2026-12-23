@@ -93,13 +93,13 @@ describe('Skills', () => {
   it('liefert Skill mit Zusatzdateien', async () => {
     const { fetchImpl } = makeApp();
     const gw = new GatewayClient({ baseUrl: BASE, fetchImpl });
-    const s = await gw.skill('rechnungen-auswerten');
-    expect(s.name).toBe('rechnungen-auswerten');
+    const s = await gw.skill('protokoll-erstellen');
+    expect(s.name).toBe('protokoll-erstellen');
     expect(s.source).toBe('company');
-    expect(s.description).toMatch(/Rechnungen/);
-    expect(s.content).toContain('# Rechnungen auswerten');
+    expect(s.description).toMatch(/rotokoll/);
+    expect(s.content).toContain('# Protokoll');
     expect(s.content).not.toContain('---');
-    expect(Object.keys(s.files ?? {})).toEqual(['vorlage-spalten.md']);
+    expect(Object.keys(s.files ?? {})).toEqual(['aufbau.md']);
   });
 
   it('unbekannte und unsichere Namen sind 404', async () => {

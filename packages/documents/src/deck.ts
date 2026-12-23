@@ -12,6 +12,7 @@ import { childEls, type El, parse, resolvePath, serialize } from './edit-office.
 import { imageSize } from './office.js';
 import { escapeXml } from './util.js';
 import { drawingColor, themeColors } from './view-color.js';
+import { longestWord, type TextBlock, textHeight } from './text-fit.js';
 
 const REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const CT_NS = 'http://schemas.openxmlformats.org/package/2006/content-types';
@@ -431,8 +432,9 @@ class Deck {
     if (template) {
       const [a, b] = await Promise.all([this, template].map(async (d) => kid(await d.root('ppt/presentation.xml'), 'sldSz')));
       const ratio = (e: El | undefined) => Number(e?.getAttribute('cx') ?? 16) / Number(e?.getAttribute('cy') ?? 9);
-      if (Math.abs(ratio(a) - ratio(b)) > 0.02 || Math.abs(Number(a?.getAttribute('cx')) - Number(b?.getAttribute('cx'))) > 36_000) throw new Error('Die Vorlage hat ein anderes Folienformat als die Präsentation. Erstelle die Präsentation mit CreateDocument und dieser Vorlage neu.');
-    }
+      if (Math.abs(ratio(a) - ratio(b)) > 0.02) throw new Error('Die Vorlage hat ein anderes Folienformat als die Präsentation. Erstelle die Präsentation mit CreateDocument und dieser Vorlage neu.');
+      if (b) await this.resize(Number(b.getAttribute('cx')), Number(b.getAttribute('cy')));
+    } else await this.resize(12_192_000, 6_858_000); // Maße der eigenen Designs
     const slides = await this.slides();
     const kinds = new Map<string, LayoutKind>();
     for (const s of slides) {
@@ -461,8 +463,78 @@ class Deck {
       const layout = this.layoutFor(kinds.get(s.part)!);
       for (const r of childEls(await this.root(relFile(s.part)))) if (r.getAttribute('Type')?.endsWith('/slideLayout')) r.setAttribute('Target', relative(s.part, layout.part));
       await this.cleanSlide(s.part, layout);
+      await this.refit(s.part, (await this.look(layout)).font);
     }
   }
+
+  /** Die Schrift des neuen Designs kann breiter laufen: Text in freien Kästen so weit verkleinern, dass Wörter ganz bleiben. Kästen einer Reihe behalten dieselbe Größe */
+  private async refit(part: string, font: string): Promise<void> {
+    const rows = new Map<string, { sizes: El[]; by: number }>();
+    for (const sp of childEls(path(await this.root(part), 'cSld/spTree')!)) {
+      const [off, ext, body] = [path(sp, 'spPr/xfrm/off'), path(sp, 'spPr/xfrm/ext'), kid(sp, 'txBody')];
+      if (!off || !ext || !body || path(sp, 'nvSpPr/nvPr/ph')) continue;
+      const pr = kid(body, 'bodyPr');
+      const inset = (n: string, or: number) => Number(pr?.getAttribute(n) ?? or);
+      const width = (Number(ext.getAttribute('cx')) - inset('lIns', 91_440) - inset('rIns', 91_440)) / 12_700;
+      const height = (Number(ext.getAttribute('cy')) - inset('tIns', 45_720) - inset('bIns', 45_720)) / 12_700;
+      const sizes: El[] = [];
+      const blocks: TextBlock[] = [];
+      for (const p of childEls(body).filter((e) => e.localName === 'p')) {
+        const runs = childEls(p).filter((e) => e.localName === 'r');
+        const sized = [...runs.map((r) => kid(r, 'rPr')), kid(p, 'endParaRPr')].filter((e): e is El => !!e?.getAttribute('sz'));
+        sizes.push(...sized);
+        if (!runs.length) continue;
+        const size = Math.max(...runs.map((r) => Number(kid(r, 'rPr')?.getAttribute('sz') ?? 1800))) / 100;
+        blocks.push({ text: runs.map((r) => kid(r, 't')?.textContent ?? '').join(''), size, bold: runs.every((r) => kid(r, 'rPr')?.getAttribute('b') === '1'), before: Number(path(p, 'pPr/spcBef/spcPts')?.getAttribute('val') ?? 0) / 100, indent: Number(kid(p, 'pPr')?.getAttribute('marL') ?? 0) / 12_700 });
+      }
+      if (!sizes.length || !blocks.length || width < 20 || pr?.getAttribute('wrap') === 'none') continue;
+      const fits = (by: number) => {
+        const now = blocks.map((b) => ({ ...b, size: b.size * by }));
+        return now.every((b) => longestWord(b.text, b.size, font, b.bold) * 1.05 <= width - (b.indent ?? 0)) && textHeight(now, width, font) <= height * 1.02;
+      };
+      let by = 1;
+      while (by > 0.6 && !fits(by)) by -= 0.04;
+      const key = ['cx', 'cy'].map((a) => Math.round(Number(ext.getAttribute(a)) / 50_000)).concat(Math.round(Number(off.getAttribute('y')) / 50_000)).join();
+      const row = rows.get(key) ?? { sizes: [], by: 1 };
+      rows.set(key, { sizes: [...row.sizes, ...sizes], by: Math.min(row.by, by) });
+    }
+    for (const { sizes, by } of rows.values()) if (by < 1) for (const e of sizes) e.setAttribute('sz', String(Math.floor((Number(e.getAttribute('sz')) * by) / 50) * 50));
+  }
+  /** Folienformat wechseln; Formen, Schriften und Tabellen der vorhandenen Folien wachsen im selben Verhältnis mit */
+  private async resize(cx: number, cy: number): Promise<void> {
+    const size = kid(await this.root('ppt/presentation.xml'), 'sldSz');
+    const [w, h] = [Number(size?.getAttribute('cx')) || cx, Number(size?.getAttribute('cy')) || cy];
+    if (!size || (Math.abs(w - cx) < 9525 && Math.abs(h - cy) < 9525)) return;
+    size.setAttribute('cx', String(cx));
+    size.setAttribute('cy', String(cy));
+    size.removeAttribute('type');
+    const [sx, sy] = [cx / w, cy / h];
+    const s = Math.min(sx, sy);
+    const scale = (e: El, name: string, by: number, step = 1) => {
+      const v = Number(e.getAttribute(name));
+      if (e.getAttribute(name) && Number.isFinite(v)) e.setAttribute(name, String(Math.round((v * by) / step) * step));
+    };
+    for (const { part } of await this.slides()) {
+      const tree = path(await this.root(part), 'cSld/spTree');
+      for (const shape of tree ? childEls(tree) : []) {
+        const picture = shape.localName === 'pic';
+        const xfrm = path(shape, 'spPr/xfrm') ?? path(shape, 'grpSpPr/xfrm') ?? kid(shape, 'xfrm');
+        const [off, ext] = [kid(xfrm, 'off'), kid(xfrm, 'ext')];
+        if (off) { scale(off, 'x', sx); scale(off, 'y', sy); }
+        if (ext) { scale(ext, 'cx', picture ? s : sx); scale(ext, 'cy', picture ? s : sy); }
+      }
+      if (!tree) continue;
+      for (const e of Array.from(tree.getElementsByTagName('*') as unknown as ArrayLike<El>)) {
+        if (['rPr', 'endParaRPr', 'defRPr'].includes(e.localName ?? '')) scale(e, 'sz', s, 100);
+        else if (e.localName === 'spcPts') scale(e, 'val', s, 100);
+        else if (e.localName === 'gridCol') scale(e, 'w', sx);
+        else if (e.localName === 'tr') scale(e, 'h', sy);
+        else if (e.localName === 'bodyPr') for (const a of ['lIns', 'rIns', 'tIns', 'bIns']) scale(e, a, s);
+        else if (e.localName === 'pPr') for (const a of ['marL', 'indent']) scale(e, a, s);
+      }
+    }
+  }
+
   private async writeOwn(options: DeckOptions): Promise<void> {
     const parts = designParts(makeDesign(options.design));
     const clash = this.zip.file('ppt/theme/theme1.xml');

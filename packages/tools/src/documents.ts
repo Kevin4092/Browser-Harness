@@ -61,6 +61,42 @@ async function sheetRows(ctx: ToolContext, s: NonNullable<CreateInput['sheets']>
   return [...own, ...(own.length ? [[]] : []), t.headers, ...t.rows.map((_, y) => columns.map((c) => c.cells[y] ?? null))];
 }
 
+const CHART_SCHEMA = {
+  type: 'object',
+  properties: { type: { type: 'string', enum: ['column', 'bar', 'line', 'area', 'pie', 'doughnut'] }, title: { type: 'string' }, category: { type: 'string', description: 'Überschrift der Spalte mit den Bezeichnungen' }, values: { type: 'array', items: { type: 'string' }, description: 'Überschriften der Wertespalten' }, stacked: { type: 'boolean' } },
+  required: ['type'],
+};
+const SHEETS_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      name: { type: 'string' },
+      rows: { type: 'array', items: { type: 'array' } },
+      source: { type: 'string', description: 'statt rows: vorhandene Datei (.csv, .xlsx), deren Tabelle das Blatt füllt, z. B. Rohdaten' },
+      charts: {
+        type: 'array',
+        items: CHART_SCHEMA,
+      },
+    },
+    required: ['name'],
+  },
+};
+
+const sheetError = (sheets: NonNullable<CreateInput['sheets']>): string | null => {
+  const empty = sheets.find((s) => !s.source && !Array.isArray(s.rows));
+  if (empty) return `Das Blatt „${empty.name}“ braucht rows oder source.`;
+  const german = sheets.flatMap((s) => (s.rows ?? []).flat()).find((v) => isFormulaText(v) && GERMAN_FORMULA.test(v.replace(/"[^"]*"/g, '')));
+  return german ? `Die Formel ${String(german).slice(0, 80)} braucht englische Funktionsnamen (z. B. SUM statt SUMME) und Kommas als Trennzeichen.` : null;
+};
+const sheetInputs = (ctx: ToolContext, sheets: NonNullable<CreateInput['sheets']>) => Promise.all(sheets.map(async (s) => ({ name: s.name, charts: s.charts, rows: await sheetRows(ctx, s) })));
+
+/** Mehrere Absätze untereinander, sonst hält das Modell sie für einen einzigen und liest zur Kontrolle nach */
+const paragraphs = (text: string): string => {
+  const lines = text.split('\n').filter((l) => l.trim());
+  return lines.length > 1 ? `${lines.length} Absätze\n${lines.slice(0, 12).map((l) => `    ${l.replace(/^#{1,6} (.*)/, '$1 (Überschrift)').slice(0, 200)}`).join('\n')}` : text.replace(/\n/g, ' ').slice(0, 300);
+};
+
 export const CreateDocumentTool: Tool<CreateInput> = {
   name: 'CreateDocument',
   label: 'Dokument erstellen',
@@ -93,26 +129,7 @@ ${SLIDE_HELP}`,
           subject: { type: 'string', description: 'Betreff ohne das Wort „Betreff“' },
         },
       },
-      sheets: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            name: { type: 'string' },
-            rows: { type: 'array', items: { type: 'array' } },
-            source: { type: 'string', description: 'statt rows: vorhandene Datei (.csv, .xlsx), deren Tabelle das Blatt füllt, z. B. Rohdaten' },
-            charts: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: { type: { type: 'string', enum: ['column', 'bar', 'line', 'area', 'pie', 'doughnut'] }, title: { type: 'string' }, category: { type: 'string', description: 'Überschrift der Spalte mit den Bezeichnungen' }, values: { type: 'array', items: { type: 'string' }, description: 'Überschriften der Wertespalten' }, stacked: { type: 'boolean' } },
-                required: ['type'],
-              },
-            },
-          },
-          required: ['name'],
-        },
-      },
+      sheets: SHEETS_SCHEMA,
       slides: { type: 'array', items: { type: 'object', properties: SLIDE_PROPERTIES, required: ['title'] } },
       template: { type: 'string', description: 'Vorlage für docx/pptx: Name einer zentralen Vorlage (nennt der Nutzer eine, genau diesen Namen), Pfad oder "keine"' },
       design: DESIGN_SCHEMA,
@@ -128,10 +145,8 @@ ${SLIDE_HELP}`,
     if (!f) return 'Format unbekannt: Endung .docx, .pdf, .xlsx oder .pptx verwenden oder format angeben.';
     if ((f === 'docx' || f === 'pdf') && !i.markdown) return `Für ${f} ist markdown nötig.`;
     if (f === 'xlsx' && !i.sheets?.length) return 'Für xlsx sind sheets nötig.';
-    const empty = f === 'xlsx' && i.sheets!.find((s) => !s.source && !Array.isArray(s.rows));
-    if (empty) return `Das Blatt „${empty.name}“ braucht rows oder source.`;
-    const german = f === 'xlsx' && i.sheets!.flatMap((s) => (s.rows ?? []).flat()).find((v) => isFormulaText(v) && GERMAN_FORMULA.test(v.replace(/"[^"]*"/g, '')));
-    if (german) return `Die Formel ${String(german).slice(0, 80)} braucht englische Funktionsnamen (z. B. SUM statt SUMME) und Kommas als Trennzeichen.`;
+    const wrong = f === 'xlsx' && sheetError(i.sheets!);
+    if (wrong) return wrong;
     if (f === 'pptx' && !i.slides?.length) return 'Für pptx sind slides nötig.';
     return null;
   },
@@ -157,7 +172,7 @@ ${SLIDE_HELP}`,
       const template = f === 'docx' || f === 'pptx' ? await findTemplate(ctx, f, i.template, true) : undefined;
       if (template) notes.push(`Gestaltet nach der ${template.central ? 'zentralen ' : ''}Vorlage „${template.name}“.${i.design ? ` design wurde deshalb nicht angewendet.${template.central ? await otherTemplates(ctx, f as 'docx' | 'pptx', template.name) : ''}` : ''}`);
       const look = template ? { template: template.bytes } : { design: i.design };
-      if (f === 'xlsx') spec = { format: 'xlsx', design: i.design, sheets: await Promise.all(i.sheets!.map(async (s) => ({ name: s.name, charts: s.charts, rows: await sheetRows(ctx, s) }))) };
+      if (f === 'xlsx') spec = { format: 'xlsx', design: i.design, sheets: await sheetInputs(ctx, i.sheets!) };
       else if (f === 'pptx') spec = { format: 'pptx', slides: i.slides!, title: i.title, footer: i.footer, ...look, images: await loadImages(ctx, slideImages(i.slides)) };
       else if (f === 'docx') spec = { format: 'docx', markdown: i.markdown!, title: i.title, subtitle: i.subtitle, letter: letterOf(i.letter), ...look, images: await loadImages(ctx, markdownImages(i.markdown!)) };
       else spec = { format: 'pdf', markdown: i.markdown!, title: i.title };
@@ -236,9 +251,12 @@ interface OfficeEditInput {
   insert_rows?: OfficeEditSpec['insertRows'];
   insert_columns?: OfficeEditSpec['insertColumns'];
   delete?: OfficeEditSpec['remove'];
+  sort?: OfficeEditSpec['sort'];
+  add_sheets?: CreateInput['sheets'];
+  add_charts?: OfficeEditSpec['addCharts'];
 }
 
-const gridOps = (i: OfficeEditInput) => !!(i.insert_rows?.length || i.insert_columns?.length || i.delete?.length);
+const gridOps = (i: OfficeEditInput) => !!(i.insert_rows?.length || i.insert_columns?.length || i.delete?.length || i.sort?.length || i.add_sheets?.length || i.add_charts?.length);
 
 type OfficeKind = 'docx' | 'xlsx' | 'pptx';
 
@@ -249,7 +267,7 @@ function officeKind(path: string): OfficeKind | null {
 
 async function dryRun(i: OfficeEditInput, ctx: ToolContext): Promise<OfficeEditResult> {
   const p = normalizePath(i.path);
-  const spec: OfficeEditSpec = { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells, ...(i.table?.length ? { table: { rows: i.table, number: i.table_number } } : {}), insertRows: i.insert_rows, insertColumns: i.insert_columns, remove: i.delete };
+  const spec: OfficeEditSpec = { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells, ...(i.table?.length ? { table: { rows: i.table, number: i.table_number } } : {}), insertRows: i.insert_rows, insertColumns: i.insert_columns, remove: i.delete, sort: i.sort, addCharts: i.add_charts, ...(i.add_sheets?.length ? { addSheets: await sheetInputs(ctx, i.add_sheets) } : {}) };
   return ctx.services.documents!.editOffice!(await ctx.fs.readFile(p), officeKind(p)!, spec);
 }
 
@@ -274,9 +292,10 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
 - Word-Kommentare: comments = [{find, text}] hängt eine Anmerkung an die Textstelle find, der Text selbst bleibt unverändert. Nutze das, wenn der Nutzer Hinweise, Rückfragen oder eine Durchsicht möchte. Lässt sich mit replacements kombinieren; find bezieht sich dann auf den neuen Text.
 - track_changes: true markiert die Änderungen als Änderungsverfolgung, die man in Word annehmen oder ablehnen kann. Nutze das bei Verträgen und fremden Dokumenten oder wenn der Nutzer Änderungen nachvollziehen will.
 - Excel: cells = [{cell: "B3", sheet?, value}]. value ist eine Zahl, Text, true/false oder null (leert die Zelle); eine Formel als Text mit "=" und englischen Funktionsnamen, z. B. "=SUM(B2:B9)". Ohne sheet gilt das erste Blatt. Das Zellformat bleibt.
-- Excel-Zeilen und -Spalten: insert_rows = [{after: "Monitore", values: ["Drucker", 12000, 11000]}] fügt nach der Zeile mit „Monitore“ ein (after/before: Text in der Zeile oder Zeilennummer; ohne beides vor der Summenzeile). insert_columns = [{after: "Gesamt", title: "Anteil", formula: "=F2/$F$7", number: "0.0%"}]: formula steht für die erste Datenzeile und wird nach unten ausgefüllt; oder values mit einem Wert je Datenzeile. delete = [{row: "Zubehör"}, {column: "Q1"}]. Alle Formeln, Summen, Farben und Diagramme passen sich von selbst an.
+- Excel-Zeilen und -Spalten: insert_rows = [{after: "Monitore", values: ["Drucker", 12000, 11000]}] fügt nach der Zeile mit „Monitore“ ein (after/before: Text in der Zeile oder Zeilennummer; ohne beides vor der Summenzeile). insert_columns = [{after: "Gesamt", title: "Anteil", formula: "=F2/$F$7", number: "0.0%"}]: formula steht für die erste Datenzeile und wird nach unten ausgefüllt; oder values mit einem Wert je Datenzeile. delete = [{row: "Zubehör"}, {column: "Q1"}]. sort = [{by: "Umsatz", descending: true}] ordnet die Datenzeilen, Kopf und Summe bleiben stehen; setz dafür keine Zellen von Hand. Alle Formeln, Summen, Farben und Diagramme passen sich von selbst an.
+- Neues Excel-Blatt oder Diagramm: add_sheets = [{name, rows, charts}] wie bei CreateDocument, Formeln dürfen auf vorhandene Blätter zeigen, z. B. rows: [["Region","Umsatz"],["Nord","=SUMIFS(Kunden!$B$2:$B$9,Kunden!$C$2:$C$9,A2)"],["Summe","=SUM(B2:B2)"]], charts: [{type: "column", title: "Umsatz je Region"}]. add_charts = [{sheet, type, title, category, values}] setzt ein Diagramm zu einer vorhandenen Tabelle.
 - PowerPoint: replacements wie bei Word, auch in Tabellen und Notizen. slide begrenzt auf eine Folie, z. B. {find: "2025", replace: "2026", slide: 3}. Der neue Text sollte ähnlich lang sein, damit er ins Textfeld passt.
-- Folien neu, umbauen oder umgestalten: SlidesEdit. Neue Tabellen oder Diagramme, Schrift und Farben: OfficeScript, falls vorhanden, sonst Python (python-docx, openpyxl).`,
+- Folien neu, umbauen oder umgestalten: SlidesEdit. Neue Word-Tabellen, Schrift und Farben: OfficeScript, falls vorhanden, sonst Python (python-docx, openpyxl).`,
   parameters: {
     type: 'object',
     properties: {
@@ -314,22 +333,27 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
         description: 'Nur Excel: Zeilen oder Spalten löschen',
         items: { type: 'object', properties: { sheet: { type: 'string' }, row: { type: ['string', 'number'], description: 'Text oder Nummer der Zeile' }, column: { type: 'string', description: 'Überschrift oder Buchstabe' } } },
       },
+      sort: { type: 'array', description: 'Nur Excel: Datenzeilen sortieren, nach Überschrift oder Buchstabe der Spalte; geschieht nach dem Einfügen und Löschen', items: { type: 'object', properties: { by: { type: 'string' }, descending: { type: 'boolean' }, sheet: { type: 'string' } }, required: ['by'] } },
+      add_sheets: { ...SHEETS_SCHEMA, description: 'Nur Excel: neue Blätter, wie sheets bei CreateDocument' },
+      add_charts: { type: 'array', description: 'Nur Excel: Diagramme zu vorhandenen Tabellen', items: { ...CHART_SCHEMA, properties: { sheet: { type: 'string' }, ...CHART_SCHEMA.properties } } },
     },
     required: ['path'],
   },
   isEnabled: ({ services }) => !!services.documents?.editOffice,
-  paths: (i) => [i.path],
+  paths: (i) => [i.path, ...(i.add_sheets ?? []).flatMap((s) => (s.source ? [s.source] : []))],
   title: (i) => basename(i.path),
   async validate(i, ctx) {
     const p = normalizePath(i.path);
     const kind = officeKind(p);
     if (!kind) return 'OfficeEdit kann nur .docx-, .xlsx- und .pptx-Dateien ändern. Für .doc/.xls/.ppt nutze Python, für Textdateien Edit.';
-    if (kind === 'docx' && gridOps(i)) return 'insert_rows, insert_columns und delete gibt es nur bei Excel. Für eine Word-Tabelle gib in table die ganze Tabelle als Markdown an, so wie sie danach aussehen soll.';
+    if (kind === 'docx' && gridOps(i)) return 'insert_rows, insert_columns, delete, sort, add_sheets und add_charts gibt es nur bei Excel. Für eine Word-Tabelle gib in table die ganze Tabelle als Markdown an, so wie sie danach aussehen soll.';
     if (kind !== 'docx' && i.table?.length) return kind === 'xlsx' ? 'table gibt es nur bei Word. Für Excel nimm cells, insert_rows, insert_columns oder delete.' : 'table gibt es nur bei Word. Tabellen auf Folien änderst du mit SlidesEdit.';
     if (kind === 'docx' && !i.replacements?.length && !i.comments?.length && !i.table?.length) return 'Für Word-Dateien sind replacements, comments oder table nötig.';
     if (kind === 'pptx' && !i.replacements?.length) return 'Für PowerPoint-Dateien sind replacements nötig.';
     if (kind !== 'docx' && (i.comments?.length || i.track_changes)) return 'Kommentare und Änderungsverfolgung gibt es nur bei Word-Dateien.';
-    if (kind === 'xlsx' && !i.cells?.length && !gridOps(i)) return 'Für Excel-Dateien sind cells, insert_rows, insert_columns oder delete nötig.';
+    if (kind === 'xlsx' && !i.cells?.length && !gridOps(i)) return 'Für Excel-Dateien ist mindestens eines nötig: cells, insert_rows, insert_columns, delete, sort, add_sheets, add_charts.';
+    const wrong = i.add_sheets?.length && sheetError(i.add_sheets);
+    if (wrong) return wrong;
     const st = await ctx.fs.stat(p);
     if (!st) return `${p} gibt es nicht. Neue Dokumente erstellt CreateDocument.`;
     if (!ctx.workspace.wasRead(p)) return `Lies ${p} zuerst mit Read, bevor du die Datei änderst.`;
@@ -368,7 +392,7 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
       display: { type: 'diff', path: p, ...changeText(r, kind) },
     };
     const what = kind === 'xlsx' ? `${r.changes.length} Zelle${r.changes.length === 1 ? '' : 'n'}` : r.changes.length === 1 ? '1 Stelle' : `${r.changes.length} Stellen`;
-    const lines = r.changes.slice(0, 20).map((c) => `- ${c.where}: ${kind === 'xlsx' ? `${c.before || '(leer)'} → ${c.after || '(leer)'}` : c.after.replace(/\n/g, ' ').slice(0, 300)}`);
+    const lines = r.changes.slice(0, 20).map((c) => `- ${c.where}: ${kind === 'xlsx' ? `${c.before || '(leer)'} → ${c.after || '(leer)'}` : paragraphs(c.after)}`);
     return {
       content: [`${p} geändert (${what}).`, ...lines, ...(r.changes.length > 20 ? [`… und ${r.changes.length - 20} weitere`] : []), ...r.warnings].join('\n'),
       display: { type: 'diff', path: p, ...changeText(r, kind) },

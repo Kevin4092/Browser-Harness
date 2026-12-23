@@ -102,7 +102,7 @@ interface Sheet {
 }
 type Cell = NonNullable<OfficeEditSpec['cells']>[number]['value'];
 
-class Book {
+export class Book {
   sheets: Sheet[] = [];
   private shared: string[] = [];
   private constructor(readonly zip: JSZip, readonly wb: Document, readonly rels: Document) {}
@@ -157,9 +157,9 @@ class Book {
   }
 }
 
-const at = (c: El) => readEnd((c.getAttribute('r') ?? 'A1').toUpperCase()) as { row: number; col: number } & End;
+export const at = (c: El) => readEnd((c.getAttribute('r') ?? 'A1').toUpperCase()) as { row: number; col: number } & End;
 const cellAt = (row: El | undefined, col: number) => row && childEls(row).find((c) => c.localName === 'c' && at(c).col === col);
-const formula = (c: El | undefined) => (c ? firstChild(c, S, 'f')?.textContent || undefined : undefined);
+export const formula = (c: El | undefined) => (c ? firstChild(c, S, 'f')?.textContent || undefined : undefined);
 
 /** Geteilte Formeln ausschreiben, damit jede für sich verschoben werden kann */
 function expandShared(s: Sheet) {
@@ -464,7 +464,7 @@ function movePoints(ser: El, k: number, grown: number, size: number, palette: st
 }
 
 /** Ergebnisse aller Formeln neu ausrechnen und die in Diagrammen gespeicherten Werte auffrischen */
-async function recalculate(book: Book): Promise<Map<string, CellValue>> {
+export async function recalculate(book: Book): Promise<Map<string, CellValue>> {
   const cells = new Map<string, { c: El; f?: string }>();
   const size = new Map<string, { rows: number; cols: number }>();
   for (const s of book.sheets) {
@@ -795,6 +795,38 @@ export async function editXlsxGrid(bytes: Uint8Array, spec: OfficeEditSpec): Pro
     });
     changes.push({ where: `${t.sheet.name}, Spalte ${colLetter(col)} eingefügt`, before: '', after: [add.title, f ? `=${f}` : values.map((v) => v ?? '').join(', ')].filter(Boolean).join(': ') });
     shown = { sheet: t.sheet, row: rows[0] ?? t.head };
+  }
+
+  for (const o of [...(spec.sort ?? [])].reverse()) {
+    if (!o.by) throw new Error('sort braucht by: die Überschrift der Spalte, z. B. {by: "Umsatz", descending: true}.');
+    const { t, col } = findColumn(o.by, o.sheet);
+    const rows = t.data;
+    if (rows.length < 2) throw new Error(`Auf dem Blatt „${t.sheet.name}“ gibt es nichts zu sortieren.`);
+    if (rows.at(-1)! - rows[0]! !== rows.length - 1) throw new Error('Die Tabelle hat Zwischensummen, Sortieren würde die Gruppen zerreißen.');
+    const zebra = stripes(t);
+    await recalculate(book); // Berechnete Spalten: nach dem Ergebnis ordnen
+    const before = rows.map((r) => { const v = t.value(r, col); return { r, v: v instanceof CellError ? null : v }; });
+    const sorted = [...before].sort((a, b) => {
+      const empty = [a, b].map((x) => x.v === null || x.v === '');
+      if (empty[0] || empty[1]) return Number(empty[0]) - Number(empty[1]); // Leeres immer ans Ende
+      const c = typeof a.v === 'number' && typeof b.v === 'number' ? a.v - b.v : typeof a.v === typeof b.v ? String(a.v).localeCompare(String(b.v), 'de', { numeric: true }) : typeof a.v === 'number' ? -1 : 1;
+      return o.descending ? -c : c;
+    });
+    const taken = sorted.map(({ r }) => childEls(book.row(t.sheet, r)!).filter((c) => c.localName === 'c' && at(c).col >= t.from && at(c).col <= t.to));
+    for (const list of taken) for (const c of list) c.parentNode!.removeChild(c);
+    sorted.forEach(({ r }, i) => {
+      const row = book.row(t.sheet, rows[i]!)!;
+      for (const c of taken[i]!) {
+        const f = formula(c);
+        const col = at(c).col;
+        c.setAttribute('r', `${colLetter(col)}${rows[i]! + 1}`);
+        if (f) setCell(t.sheet, c, `=${copyFormula(f, rows[i]! - r, 0)}`);
+        row.insertBefore(c, childEls(row).find((x) => x.localName === 'c' && at(x).col > col) ?? null);
+      }
+    });
+    zebra?.();
+    changes.push({ where: `${t.sheet.name}, sortiert nach „${String(t.value(t.head, col) ?? o.by)}“${o.descending ? ' absteigend' : ''}`, before: '', after: `${rows.length} Zeilen` });
+    shown = { sheet: t.sheet, row: rows[0]! };
   }
 
   const lost = broken(book).filter((c) => !known.has(c));

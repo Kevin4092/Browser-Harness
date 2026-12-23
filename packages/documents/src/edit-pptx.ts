@@ -29,6 +29,25 @@ function replaceIn(p: El, a: number, b: number, replace: string): void {
   }
 }
 
+/** Zeilenumbrüche im neuen Text werden eigene Absätze mit demselben Format */
+function splitLines(doc: Document, p: El): void {
+  for (let current = p; ; ) {
+    const t = texts(current).find((x) => x.textContent!.includes('\n'));
+    if (!t) return;
+    const next = current.cloneNode(true) as El;
+    const i = texts(current).indexOf(t);
+    const at = t.textContent!.indexOf('\n');
+    // Links bleibt alles bis zum Umbruch, rechts der Rest
+    texts(current).slice(i + 1).forEach((x) => current.removeChild(x.parentNode!));
+    const copy = texts(next);
+    copy.slice(0, i).forEach((x) => next.removeChild(x.parentNode!));
+    copy[i]!.textContent = t.textContent!.slice(at).replace(/^\n+/, '');
+    t.textContent = t.textContent!.slice(0, at);
+    current.parentNode!.insertBefore(next, current.nextSibling);
+    current = next;
+  }
+}
+
 export async function editPptx(bytes: Uint8Array, spec: OfficeEditSpec): Promise<OfficeEditResult> {
   const reps = spec.replacements ?? [];
   if (!reps.length) throw new Error('Für PowerPoint-Dateien sind replacements nötig.');
@@ -49,13 +68,12 @@ export async function editPptx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
   for (const rep of reps) {
     if (!rep.find) throw new Error('find darf nicht leer sein.');
     if (rep.slide !== undefined && !(rep.slide >= 1 && rep.slide <= slides.length)) throw new Error(`Folie ${rep.slide} gibt es nicht (vorhanden: 1 bis ${slides.length}).`);
-    if (/[\r\n]/.test(rep.replace)) throw new Error('Der neue Text darf keine Zeilenumbrüche enthalten. Ersetze jeden Absatz einzeln.');
     const paras = parts.filter((p) => !rep.slide || p.slide === rep.slide).flatMap((p) => byTag(p.doc, A, 'p').map((el) => ({ el, slide: p.slide })));
     const search = (f: string) => paras.flatMap((p) => findAll(paraText(p.el), f).map(() => p.slide));
     let find = rep.find;
     let hits = search(find);
     if (!hits.length && stripMarkdown(find)) hits = search((find = stripMarkdown(find)));
-    const replace = find === rep.find ? rep.replace : stripMarkdown(rep.replace);
+    const replace = find === rep.find ? rep.replace.replace(/\r/g, '').trimEnd() : stripMarkdown(rep.replace.replace(/\r/g, '').trimEnd());
     if (!hits.length) throw new Error(`„${short(rep.find)}“ steht nicht ${rep.slide ? `auf Folie ${rep.slide}` : 'in der Präsentation'}. Der Text muss aus einem Absatz stammen. Text in Diagrammen und SmartArt lässt sich so nicht ändern.`);
     if (hits.length > 1 && !rep.all) throw new Error(`„${short(rep.find)}“ kommt ${hits.length}-mal vor (Folie ${[...new Set(hits)].join(', ')}). Gib mehr Text oder slide an, oder setze all: true.`);
     for (const { el } of paras) {
@@ -75,6 +93,7 @@ export async function editPptx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
       const [before, after] = [original.get(p)!, paraText(p)];
       changes.push({ where: part.where, before, after });
       if (after.length > before.length * 1.3 + 10 && !part.where.includes('Notizen')) longer.add(part.where);
+      splitLines(part.doc, p);
     }
     zip.file(part.name, serialize(part.doc));
   }

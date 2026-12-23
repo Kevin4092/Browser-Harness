@@ -110,3 +110,68 @@ describe('Zeilen und Spalten in Excel', () => {
     expect([sheet(r.bytes).E5.v, sheet(r.bytes).E6?.v]).toEqual(['offen', undefined]);
   });
 });
+
+describe('Neue Blätter und Diagramme', () => {
+  it('hängt ein gestaltetes Blatt an, dessen Formeln auf das alte zeigen', async () => {
+    const r = await edit(await plan(), { addSheets: [{ name: 'Kurz & knapp', rows: [['Produkt', 'Umsatz', 'Anteil'], ['Notebooks', f('Planung!D2'), f('B2/Planung!$D$6')], ['Monitore', f('Planung!D3'), f('B3/Planung!$D$6')], ['Summe', f('SUM(B2:B3)'), f('SUM(C2:C3)')]], charts: [{ type: 'column', title: 'Top', values: ['Umsatz'] }] }] });
+    const wb = XLSX.read(r.bytes, { type: 'array', cellFormula: true, cellNF: true, cellStyles: true });
+    expect(wb.SheetNames).toEqual(['Planung', 'Kurz & knapp']);
+    const ws = wb.Sheets['Kurz & knapp']!;
+    expect([ws.B2.f, ws.B2.v, ws.B4.v, ws.C2.z]).toEqual(['Planung!D2', 175000, 217000, '0.0%']);
+    const chart = await part(r.bytes, 'xl/charts/chart2.xml');
+    expect(refs(chart).at(-1)).toContain('!$B$2:$B$3');
+    expect(chart).toMatch(/<c:numCache>.*<c:v>175000<\/c:v>/s);
+    // Der Kopf sieht aus wie der alte
+    const styles = await part(r.bytes, 'xl/styles.xml');
+    const xfs = /<cellXfs.*?<\/cellXfs>/s.exec(styles)![0].match(/<xf .*?(?:\/>|<\/xf>)/gs)!;
+    const fills = /<fills.*?<\/fills>/s.exec(styles)![0].match(/<fill>.*?<\/fill>/gs)!;
+    const fillOf = async (n: number) => fills[Number(/fillId="(\d+)"/.exec(xfs[Number(/r="A1"[^>]*s="(\d+)"/.exec(await part(r.bytes, `xl/worksheets/sheet${n}.xml`))![1])]!)![1])];
+    expect(await fillOf(2)).toBe(await fillOf(1));
+    expect(r.grid).toContain('2: Notebooks | 175000 | 0.551181');
+    await expect(edit(r.bytes, { addSheets: [{ name: 'planung', rows: [['a']] }] })).rejects.toThrow('gibt es schon');
+  });
+
+  it('setzt Diagramme unter die vorhandenen oder auf ein Blatt ohne', async () => {
+    const chart = { type: 'pie', title: 'Anteile', category: 'Produkt', values: ['Gesamt'] };
+    const r = await edit(await plan(), { addCharts: [chart] });
+    const rows = [...(await part(r.bytes, 'xl/drawings/drawing1.xml')).matchAll(/<xdr:row>(\d+)/g)].map((m) => Number(m[1]));
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toBeGreaterThan(rows[0]! + 10);
+    const bare = await edit(await plan([]), { addCharts: [chart], insertRows: [{ values: ['Drucker', 1, 2] }] });
+    expect(refs(await part(bare.bytes, 'xl/charts/chart1.xml')).at(-1)).toBe("'Planung'!$D$2:$D$6");
+    expect(await part(bare.bytes, 'xl/worksheets/sheet1.xml')).toMatch(/<drawing [^>]*r:id="rId1"/);
+    const view = await docs.viewOffice!(bare.bytes, 'xlsx');
+    expect(view.type).toBe('xlsx');
+  });
+});
+
+describe('Sortieren', () => {
+  const LIST = [['Kunde', 'Region', 'Umsatz', 'Rang'], ['Müller', 'Nord', 48000, f('C2/1000')], ['Förde', 'Nord', 125500, f('C3/1000')], ['Alpen', 'Süd', 87300, f('C4/1000')], ['Elbtal', 'Ost', 23400, f('C5/1000')], ['Isar', 'Süd', 98700, f('C6/1000')], ['Gesamt', null, f('SUM(C2:C6)'), null]];
+  const list = () => docs.create({ format: 'xlsx', sheets: [{ name: 'Kunden', rows: LIST }] } as never);
+  const names = (b: Uint8Array) => [2, 3, 4, 5, 6, 7].map((r) => sheet(b, 'Kunden')[`A${r}`]?.v);
+
+  it('ordnet Datenzeilen samt Formeln, Kopf und Summe bleiben', async () => {
+    const r = await edit(await list(), { sort: [{ by: 'Umsatz', descending: true }] });
+    expect(names(r.bytes)).toEqual(['Förde', 'Isar', 'Alpen', 'Müller', 'Elbtal', 'Gesamt']);
+    const ws = sheet(r.bytes, 'Kunden');
+    expect([ws.D2.f, ws.D2.v, ws.D6.f, ws.C7.f, ws.C7.v]).toEqual(['C2/1000', 125.5, 'C6/1000', 'SUM(C2:C6)', 382900]);
+    expect(names((await edit(r.bytes, { sort: [{ by: 'Region' }, { by: 'Kunde' }] })).bytes)).toEqual(['Förde', 'Müller', 'Elbtal', 'Alpen', 'Isar', 'Gesamt']);
+    // Streifen bleiben an ihrem Platz
+    const style = async (b: Uint8Array) => [...(await part(b, 'xl/worksheets/sheet1.xml')).matchAll(/<c r="A\d"[^>]*s="(\d+)"/g)].map((m) => m[1]);
+    expect(await style(r.bytes)).toEqual(await style(await list()));
+  });
+
+  it('löscht zuerst und sortiert dann', async () => {
+    const r = await edit(await list(), { remove: [{ row: 'Elbtal' }], sort: [{ by: 'C', descending: true }] });
+    expect(names(r.bytes).slice(0, 5)).toEqual(['Förde', 'Isar', 'Alpen', 'Müller', 'Gesamt']);
+    expect(sheet(r.bytes, 'Kunden').C6.f).toBe('SUM(C2:C5)');
+  });
+
+  it('Zellen für eine gelöschte Zeile beschreiben den Stand danach', async () => {
+    const cells = [['A5', 'Neu'], ['C5', 1000]].map(([cell, value]) => ({ cell, value }));
+    for (const row of [5, 'Elbtal']) {
+      const r = await edit(await list(), { remove: [{ row }], cells });
+      expect(names(r.bytes).slice(0, 5)).toEqual(['Müller', 'Förde', 'Alpen', 'Neu', 'Gesamt']);
+    }
+  });
+});

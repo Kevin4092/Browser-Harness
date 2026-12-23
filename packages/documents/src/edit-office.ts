@@ -11,10 +11,11 @@
  * Excel: Zellwerte und Formeln setzen; das Zellformat (Stil) bleibt. Formeln werden beim nächsten Öffnen
  * in Excel neu berechnet.
  */
-import type { OfficeEditResult, OfficeEditSpec } from '@bh/agent-core';
+import { type OfficeEditResult, type OfficeEditSpec, wordHunks } from '@bh/agent-core';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 import { editXlsxGrid } from './grid-xlsx.js';
+import { addSheets } from './sheets-xlsx.js';
 import { editWordTable } from './table-word.js';
 import { addComments } from './word-comments.js';
 
@@ -145,10 +146,11 @@ class WordEditor {
     }
   }
 
-  /** Ersetzt [a, b) im Absatz als Änderungsverfolgung */
+  /** Ersetzt [a, b) im Absatz als Änderungsverfolgung; a === b fügt nur ein */
   replaceTracked(p: El, a: number, b: number, replace: string): void {
     const doc = this.doc;
-    const hit = segments(p).filter((s) => s.start + s.len > a && s.start < b);
+    const all = segments(p);
+    const hit = a === b ? all.filter((s) => s.start <= a && s.start + s.len >= a).slice(0, 1) : all.filter((s) => s.start + s.len > a && s.start < b);
     if (!hit.length) return;
     let firstRPr: El | undefined;
     let last: El | undefined;
@@ -187,6 +189,7 @@ class WordEditor {
       ins.appendChild(r);
       last.parentNode!.insertBefore(ins, last.nextSibling);
     }
+    if (a === b) last?.parentNode?.removeChild(last);
   }
 
   /**
@@ -338,7 +341,8 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
           const at = text.indexOf(find, cursor);
           if (at < 0) break;
           if (!original.has(p)) original.set(p, text);
-          if (spec.trackChanges) part.ed.replaceTracked(p, at, at + find.length, replace);
+          // Von hinten, damit die Stellen davor ihre Position behalten
+          if (spec.trackChanges) for (const h of wordHunks(find, replace).reverse()) part.ed.replaceTracked(p, at + h.from, at + h.to, h.text);
           else part.ed.replaceDirect(p, at, at + find.length, replace);
           cursor = at + replace.length;
         }
@@ -403,10 +407,31 @@ function cellDisplay(c: El | undefined, shared: string[]): string {
   return v;
 }
 
+/** Überschreiben die Zellen den Text, an dem eine zu löschende Zeile erkannt wird? Dann beschreiben sie den Stand danach */
+async function findsGone(bytes: Uint8Array, spec: OfficeEditSpec): Promise<boolean> {
+  const byText = (spec.remove ?? []).filter((d) => d.row !== undefined && !/^\d+$/.test(String(d.row).trim()));
+  if (!byText.length) return false;
+  const alone = (b: Uint8Array) => editXlsxGrid(b, { remove: byText }).then(() => true, () => false);
+  return (await alone(bytes)) && !(await alone((await editXlsx(bytes, { cells: spec.cells })).bytes));
+}
+
 export async function editXlsx(bytes: Uint8Array, spec: OfficeEditSpec): Promise<OfficeEditResult> {
   const cells = spec.cells ?? [];
-  if (spec.insertRows?.length || spec.insertColumns?.length || spec.remove?.length) {
-    // Erst die Zellen, denn ihre Adressen gelten für die Datei, wie sie gelesen wurde
+  if (spec.addSheets?.length || spec.addCharts?.length) {
+    const rest = { ...spec, addSheets: undefined, addCharts: undefined };
+    const first = cells.length || rest.insertRows?.length || rest.insertColumns?.length || rest.remove?.length || rest.sort?.length ? await editXlsx(bytes, rest) : undefined;
+    const r = await addSheets(first?.bytes ?? bytes, spec);
+    return { ...r, changes: [...(first?.changes ?? []), ...r.changes], warnings: [...(first?.warnings ?? []), ...r.warnings], grid: r.grid ?? first?.grid };
+  }
+  if (spec.insertRows?.length || spec.insertColumns?.length || spec.remove?.length || spec.sort?.length) {
+    // Werte für eine Zeile, die im selben Zug wegfällt: Die Adressen meinen den Stand danach
+    const after = cells.length && (spec.remove ?? []).some((d) => /^\d+$/.test(String(d.row ?? '').trim()) && cells.some((c) => (c.sheet ?? d.sheet) === (d.sheet ?? c.sheet) && /\d+$/.exec(c.cell)?.[0] === String(d.row).trim()));
+    if (after || (cells.length && (await findsGone(bytes, spec)))) {
+      const grid = await editXlsxGrid(bytes, spec);
+      const last = await editXlsx(grid.bytes, { cells });
+      return { ...last, changes: [...grid.changes, ...last.changes], warnings: [...grid.warnings, ...last.warnings] };
+    }
+    // Sonst erst die Zellen, denn ihre Adressen gelten für die Datei, wie sie gelesen wurde
     const first = cells.length ? await editXlsx(bytes, { cells }) : undefined;
     const r = await editXlsxGrid(first?.bytes ?? bytes, spec);
     return { ...r, changes: [...(first?.changes ?? []), ...r.changes], warnings: r.warnings };
