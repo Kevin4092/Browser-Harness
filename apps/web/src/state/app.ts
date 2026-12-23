@@ -595,7 +595,8 @@ export class AppController {
   setSide(patch: Partial<AppState['side']>): void {
     const side = { ...this.state.side, ...patch };
     // Wer den Bereich während der Arbeit schließt oder umschaltet, will ihn in diesem Zug nicht wieder aufspringen sehen
-    if (this.state.live.running && (patch.open === false || (patch.tab && patch.tab !== 'preview' && patch.tab !== 'browser'))) this.liveMuted = true;
+    if (this.state.live.running && patch.open === false) this.liveMuted = 'closed';
+    else if (this.state.live.running && patch.tab && patch.tab !== 'preview' && patch.tab !== 'browser') this.liveMuted ||= 'tab';
     this.set({ side });
     if (patch.open !== undefined && patch.open !== this.state.settings.sidePanelOpen) void this.updateSettings({ sidePanelOpen: patch.open });
   }
@@ -890,12 +891,16 @@ export class AppController {
     }, 400);
   }
 
-  private liveMuted = false;
+  /** 'tab': nur neue Dateien dürfen den Reiter noch wechseln */
+  private liveMuted: false | 'tab' | 'closed' = false;
   private liveFollowed = false;
   private liveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Gerade geschriebene Dokumente; true = neu */
+  private liveWritten = new Map<string, boolean>();
 
-  private follow(path: unknown): void {
-    if (typeof path !== 'string' || !isLiveDocument(path) || this.liveMuted || !this.state.settings.liveView) return;
+  private follow(path: unknown, fresh = false): void {
+    if (typeof path !== 'string' || !isLiveDocument(path) || !this.state.settings.liveView) return;
+    if (this.liveMuted === 'closed' || (this.liveMuted && !fresh)) return;
     // Schmal liegt der Seitenbereich über dem Chat und würde ihn verdecken
     if (this.state.view !== 'work' || !matchMedia('(min-width: 981px)').matches) return;
     this.liveFollowed = true;
@@ -918,14 +923,29 @@ export class AppController {
     }
   }
 
-  /** Dateien, die Python oder eine Sammelauswertung schreibt; bei vielen hintereinander zählt die letzte */
+  /** Neue Dokumente immer zeigen, geänderte nur bei Werkzeugen, deren Eingabe die Datei nicht nennt; bei vielen hintereinander zählt das letzte */
   private followWrites(paths: string[]): void {
-    const path = paths.filter(isLiveDocument).pop();
-    if (!path || !this.state.live.running) return;
-    const running = Object.values(this.state.session.tools).some((t) => !t.result && t.call && ['Python', 'InvoiceExport', 'Batch'].includes(t.call.name));
-    if (!running) return;
+    if (!this.state.live.running) return;
+    const running = Object.values(this.state.session.tools).some((t) => !t.result && t.call && ['Python', 'Shell', 'InvoiceExport', 'Batch'].includes(t.call.name));
+    for (const p of paths.filter(isLiveDocument)) {
+      const fresh = this.liveWritten.get(p) || !this.state.fileIndex.includes(p);
+      if (!fresh && !running) continue;
+      this.liveWritten.delete(p);
+      this.liveWritten.set(p, fresh);
+    }
+    if (!this.liveWritten.size) return;
     clearTimeout(this.liveTimer);
-    this.liveTimer = setTimeout(() => this.follow(path), 300);
+    this.liveTimer = setTimeout(() => void this.showWritten(), 300);
+  }
+
+  private async showWritten(): Promise<void> {
+    const written = [...this.liveWritten];
+    this.liveWritten.clear();
+    // Zwischendateien sind oft schon wieder gelöscht
+    const { paths } = await this.call('listFiles', { limit: 20_000 }).catch(() => ({ paths: [] as string[] }));
+    const there = written.filter(([p]) => paths.includes(p));
+    const next = there.filter(([, fresh]) => fresh).pop() ?? there.pop();
+    if (next) this.follow(...next);
   }
 
   openPreview(path: string, target: { line?: number; page?: number } | null = null): void {

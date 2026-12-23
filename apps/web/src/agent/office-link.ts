@@ -19,6 +19,8 @@ interface Doc {
   base: Uint8Array;
   /** Fassung des Editors, die wegen eines Konflikts nicht geschrieben wurde */
   pending?: Uint8Array;
+  /** Neuer Inhalt der Datei, der schon gemeldet ist (null = gelöscht); Werkzeuge melden dieselbe Änderung mehrfach */
+  told?: Uint8Array | null;
   /** Zugriffe auf dieselbe Datei nacheinander */
   queue: Promise<unknown>;
 }
@@ -30,6 +32,8 @@ const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every(
 
 export class OfficeLink implements LiveOfficeService {
   private docs = new Map<string, Doc>();
+  private opened = new Map<string, number>();
+  private seq = 0;
   constructor(private o: { gateway: GatewayClient; host: OfficeHost; workspace(): Workspace; changed(path: string): void }) {}
 
   private inTurn<T>(doc: Doc, fn: () => Promise<T>): Promise<T> {
@@ -41,9 +45,16 @@ export class OfficeLink implements LiveOfficeService {
   async open(path: string, dark: boolean): Promise<OfficeSession> {
     const kind = liveKind(path);
     if (!kind) throw new Error('Diese Datei öffnet der Office-Editor nicht.');
+    const turn = ++this.seq;
+    this.opened.set(path, turn);
     const base = await this.o.workspace().fs.readFile(path);
     const s = await this.o.gateway.officeOpen(base, path.split('/').pop()!, dark);
-    this.docs.set(path, { id: s.id, base, queue: Promise.resolve() });
+    // Antworten kommen nicht immer in der Reihenfolge der Anfragen; es zählt das zuletzt begonnene Öffnen
+    if (this.opened.get(path) === turn) {
+      this.docs.set(path, { id: s.id, base, queue: Promise.resolve() });
+      // Bis hierher war niemand da, dem eine Änderung der Datei aufgefallen wäre
+      void this.check([path]);
+    }
     return { ...s, selection: wrapScript(selectionScript(kind), kind, { readOnly: true }) };
   }
 
@@ -111,7 +122,10 @@ export class OfficeLink implements LiveOfficeService {
       if (!doc) continue;
       await this.inTurn(doc, async () => {
         const now = await this.o.workspace().fs.readFile(path).catch(() => null);
-        if (this.docs.get(path) === doc && (!now || !same(now, doc.base))) this.o.changed(path);
+        if (this.docs.get(path) !== doc || (now && same(now, doc.base))) return;
+        if (doc.told !== undefined && (now && doc.told ? same(now, doc.told) : now === doc.told)) return;
+        doc.told = now;
+        this.o.changed(path);
       });
     }
   }

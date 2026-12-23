@@ -98,6 +98,50 @@ describe('Mitlaufen', () => {
     expect(shown()).toBe('b.docx');
   });
 
+  describe('neue und geänderte Dateien', () => {
+    const files = (paths: string[]) => (app as unknown as { onWorkerEvent(e: WorkerEvent): void }).onWorkerEvent({ type: 'files_changed', paths });
+    let folder: string[];
+    beforeEach(() => {
+      vi.useFakeTimers();
+      folder = ['alt.xlsx', 'neu.xlsx'];
+      vi.spyOn(app as unknown as { call(m: string): Promise<unknown> }, 'call').mockImplementation(async (m) => (m === 'listFiles' ? { paths: folder } : []));
+      const s = app as unknown as { set(p: object): void };
+      s.set({ fileIndex: ['alt.xlsx'], live: { ...app.state.live, running: true } });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('öffnet eine neue Datei, egal welches Werkzeug sie schreibt und auch wenn man den Reiter gewechselt hat', async () => {
+      app.setSide({ tab: 'changes' });
+      start('Shell', 'x');
+      files(['neu.xlsx']);
+      files(['neu.xlsx']);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(shown()).toBe('neu.xlsx');
+      expect(app.state.side.tab).toBe('preview');
+    });
+
+    it('holt bei einer vorhandenen Datei niemanden vom gewählten Reiter weg', async () => {
+      app.setSide({ tab: 'changes' });
+      start('Python', 'x');
+      files(['alt.xlsx']);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(app.state.side.tab).toBe('changes');
+    });
+
+    it('lässt einen geschlossenen Bereich zu und zeigt keine Zwischendatei, die schon wieder weg ist', async () => {
+      folder = ['alt.xlsx'];
+      start('Python', 'x');
+      files(['neu.xlsx']);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(shown()).toBeNull();
+      folder = ['alt.xlsx', 'neu.xlsx'];
+      app.setSide({ open: false });
+      files(['neu.xlsx']);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(app.state.side.open).toBe(false);
+    });
+  });
+
   it('springt auf schmalen Bildschirmen nicht auf', () => {
     wide = false;
     start('OfficeEdit', 'a.docx');

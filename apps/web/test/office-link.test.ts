@@ -13,12 +13,14 @@ async function setup() {
   const log: unknown[][] = [];
   const changed: string[] = [];
   /** Was der Editor beim nächsten Sichern liefert bzw. tut */
-  const editor = { late: 0, changed: false, next: null as Uint8Array | null, result: 'ok' as unknown, nutzbar: true, flushFails: false };
+  const editor = { opening: [] as (() => Promise<void>)[], late: 0, changed: false, next: null as Uint8Array | null, result: 'ok' as unknown, nutzbar: true, flushFails: false };
   let n = 0;
   const gateway = {
     officeOpen: async (data: Uint8Array, name: string, dark: boolean) => {
       log.push(['open', name, new TextDecoder().decode(data), dark]);
-      return { id: `s${++n}`, script: 'api.js', config: {} };
+      const id = `s${++n}`;
+      await editor.opening.shift()?.();
+      return { id, script: 'api.js', config: {} };
     },
     officeSave: async (id: string) => {
       log.push(['save', id]);
@@ -187,6 +189,42 @@ describe('OfficeLink: Abgleich und Schließen', () => {
     await m.fs.remove('b.xlsx');
     await m.link.check();
     expect(m.changed).toEqual([A, 'b.xlsx']);
+  });
+
+  it('behält die neuere Sitzung, wenn die Antwort auf das ältere Öffnen später kommt', async () => {
+    const m = await setup();
+    let answer!: () => void;
+    m.editor.opening = [() => new Promise<void>((r) => (answer = r))];
+    const old = m.link.open(A, false);
+    await expect.poll(() => m.log.length).toBe(1);
+    await m.link.open(A, false);
+    answer();
+    // Die Oberfläche räumt die überholte Sitzung weg
+    await m.link.close(A, (await old).id);
+    expect(m.log.at(-1)).toEqual(['close', 's1']);
+    m.editor.next = bytes('getippt');
+    expect(await m.link.save(A)).toMatchObject({ result: 'saved' });
+    await m.fs.writeFile(A, 'vom Agenten');
+    await m.link.check([A]);
+    expect(m.changed).toEqual([A]);
+  });
+
+  it('bemerkt eine Änderung, während das Dokument noch öffnet', async () => {
+    const m = await setup();
+    m.editor.opening = [() => m.fs.writeFile(A, 'neuer').then(() => m.link.check([A]))];
+    await m.link.open(A, false);
+    await expect.poll(() => m.changed).toEqual([A]);
+  });
+
+  it('meldet denselben neuen Inhalt nur einmal, einen weiteren wieder', async () => {
+    const m = await setup();
+    await m.link.open(A, false);
+    await m.fs.writeFile(A, 'neu');
+    await Promise.all([m.link.check([A]), m.link.check([A])]);
+    expect(m.changed).toEqual([A]);
+    await m.fs.writeFile(A, 'noch neuer');
+    await m.link.check([A]);
+    expect(m.changed).toEqual([A, A]);
   });
 
   it('schließt die Sitzung und vergisst die Datei', async () => {
