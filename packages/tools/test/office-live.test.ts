@@ -442,4 +442,14 @@ describe('Platz auf Folien', () => {
   it('lässt Kästen neben, unter oder mitten im Text in Ruhe', () => {
     for (const f of [{ x: 33, y: 15, w: 1, h: 1 }, { x: 20, y: 17, w: 12, h: 1 }, { x: 20, y: 6, w: 12, h: 2 }]) expect(room(body(LONG, 32, 12.5), f)).toMatchObject({ h: 12.5, ps: [{ size: 32 }, {}, {}, {}] });
   });
+
+  it('schiebt Text unter eine Fläche, aus der er herausragt, auch zur Seite; ganz darin bleibt er', () => {
+    const card = { GetFill: () => ({ ToJSON: () => ({ type: 'solid' }) }), GetPosX: () => 5 * CM, GetPosY: () => 5 * CM, GetWidth: () => 8 * CM, GetHeight: () => 10 * CM };
+    const y = (f: object) => JSON.parse(evaluate(wrapScript(`return bh._clear({ GetAllDrawings: function () { return [Api.card]; } }, ${JSON.stringify(f)}, 19);`, 'pptx', { helpers: true }), { card })).ok;
+    const text = 'Mira Voss, Telefon 0431';
+    expect(y({ x: 1, y: 12, w: 12, h: 1, pt: 14, text })).toBeCloseTo(15.2, 1);
+    expect(y({ x: 5.5, y: 14.5, w: 7, h: 1.2, pt: 14, text })).toBeCloseTo(15.2, 1);
+    expect(y({ x: 5.5, y: 12, w: 7, h: 1, pt: 14, text })).toBe(12);
+    expect(y({ x: 14, y: 12, w: 7, h: 1, pt: 14, text })).toBe(12);
+  });
 });
