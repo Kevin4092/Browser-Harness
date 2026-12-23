@@ -272,7 +272,12 @@ async function planOpen(browser: ServerBrowser, session: Session, req: BrowserOp
 }
 
 async function locate(tab: Tab, ref: string): Promise<{ x: number; y: number; info: ElementInfo; hit: ElementInfo | null }> {
-  const r = await tab.call('locate', ref);
+  let r = await tab.call('locate', ref);
+  // Aufklappende Listen und Menüs sind während der Animation noch abgeschnitten: kurz abwarten
+  for (let i = 0; i < 4 && r.error === 'covered'; i++) {
+    await sleep(200);
+    r = await tab.call('locate', ref);
+  }
   if (r.error === 'stale') throw new BrowserError(STALE(ref));
   if (r.error === 'covered') throw new BrowserError(`${ref} ist verdeckt. Schließe zuerst, was davor liegt, oder scrolle, und lies die Seite neu. Davor liegt:\n${foreign(clean(r.by, 80))}`);
   if (r.error) throw new BrowserError(`${ref} ist nicht sichtbar. Lies die Seite neu; vielleicht muss erst ein Menü oder Reiter geöffnet werden.`);
@@ -836,6 +841,8 @@ export async function collect(browser: ServerBrowser, session: Session, req: Bro
   });
 }
 
+const GONE = /\bFehler 404\b|\b404 (?:Not Found|[-–|])|Seite (?:wurde )?nicht gefunden|Page not found/i;
+
 export async function open(browser: ServerBrowser, session: Session, req: BrowserOpenRequest & { ticket?: string }): Promise<BrowserReply> {
   const plan = await planOpen(browser, session, req);
   consume(session, plan, req.ticket);
@@ -869,7 +876,9 @@ export async function open(browser: ServerBrowser, session: Session, req: Browse
     if (target.blocked) return { content: `Die Seite hat nach ${clean(target.blocked, 100)} weitergeleitet; diese Adresse ist nicht freigegeben. Sag das dem Nutzer (bei Firmen-Anmeldung muss auch deren Adresse in die Freigabeliste).`, isError: true };
     if (target.dialog) return { content: `Geöffnet in Tab ${target.id}. Die Seite zeigt einen Dialog, den der Nutzer beantworten muss.` };
     if (await target.needsLogin()) return { content: `Geöffnet in Tab ${target.id}. ${LOGIN}` };
-    return { content: `Geöffnet. ${(await read(session, { tab: target.id })).content}` };
+    const page = (await read(session, { tab: target.id })).content;
+    const gone = GONE.test(target.title) || GONE.test(page.slice(0, 2500));
+    return { content: `${gone ? `Diese Adresse gibt es auf ${clean(url.host, 100)} offenbar nicht. Öffne die Startseite ${clean(url.origin, 100)} und such von dort aus.` : 'Geöffnet.'} ${page}` };
   });
 }
 

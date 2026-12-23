@@ -32,11 +32,11 @@ export const BrowserOpenTool: Tool<{ url: string; new_tab?: boolean }> = {
   name: 'BrowserOpen',
   label: 'Seite im Browser öffnen',
   kind: 'read',
-  description: `Öffnet eine Webseite im Browser neben dem Chat, den der Nutzer live sieht (dort ist er angemeldet, anders als bei WebFetch). Nimm das für Webanwendungen wie Wiki, Ticketsystem, Intranet oder Verwaltungsmasken. Das Ergebnis enthält schon Text und bedienbare Elemente der Seite; danach geht es gleich mit BrowserAct, BrowserFill, BrowserTable oder BrowserWrite weiter. Ist die gewünschte Seite schon vorn, nimm BrowserRead. Mit new_tab=true bleibt die bisherige Seite offen (z. B. um aus einer Seite zu lesen und in eine andere einzutragen). Anmelden kann sich nur der Nutzer selbst. ${DATA_NOTE}`,
+  description: `Öffnet eine Webseite im Browser neben dem Chat, den der Nutzer live sieht (dort ist er angemeldet, anders als bei WebFetch). Nimm das, um auf einer Website selbst nachzuschauen: wenn dort etwas einzugeben oder auszuwählen ist (Fahrplan, Preisvergleich, Verfügbarkeit, Programm, Öffnungszeiten), wenn WebSearch oder WebFetch die Angabe nicht liefern, und für Webanwendungen wie Wiki, Ticketsystem oder Intranet. Das Ergebnis enthält schon Text und bedienbare Elemente der Seite; danach geht es gleich mit BrowserAct, BrowserFill, BrowserTable oder BrowserWrite weiter. Ist die gewünschte Seite schon vorn, nimm BrowserRead. Mit new_tab=true bleibt die bisherige Seite offen (z. B. um aus einer Seite zu lesen und in eine andere einzutragen). Anmelden kann sich nur der Nutzer selbst. ${DATA_NOTE}`,
   parameters: {
     type: 'object',
     properties: {
-      url: { type: 'string', description: 'Adresse, z. B. "https://intern.firma.de/tickets"' },
+      url: { type: 'string', description: 'Adresse, z. B. "https://www.bahn.de" oder "https://intern.firma.de/tickets"' },
       new_tab: { type: 'boolean', description: 'In neuem Tab öffnen' },
     },
     required: ['url'],

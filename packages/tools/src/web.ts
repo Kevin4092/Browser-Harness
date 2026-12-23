@@ -1,4 +1,4 @@
-import { errorResult, type Tool, urlsIn } from '@bh/agent-core';
+import { errorResult, type Tool, type ToolContext, urlsIn } from '@bh/agent-core';
 
 function hostOf(url: string): string {
   try {
@@ -9,6 +9,22 @@ function hostOf(url: string): string {
 }
 const MAX_QUERY = 400;
 const inDomain = (host: string, d: string) => host === d.toLowerCase() || host.endsWith('.' + d.toLowerCase());
+
+/** Unteragenten dürfen den Browser nicht steuern */
+const canBrowse = (ctx: ToolContext) => !!ctx.services.browser && !ctx.isSubagent;
+
+/** Wenn Suche oder Abruf nicht weiterhelfen: der nächste Schritt, statt aufzugeben */
+const orBrowser = (ctx: ToolContext, url?: string) =>
+  canBrowse(ctx)
+    ? url
+      ? `\n\nNächster Schritt: Öffne die Seite mit BrowserOpen ("${url}"). Der Browser zeigt auch Seiten, die sich erst beim Laden aufbauen oder den einfachen Abruf ablehnen.`
+      : '\n\nNächster Schritt: Öffne mit BrowserOpen direkt die Website, auf der die Angabe stehen muss (Anbieter, Hersteller, Behörde, Fachportal), und such dort weiter.'
+    : '';
+
+/** Antwort des kleinen Modells, wenn die Seite die Frage nicht beantwortet */
+const NOT_THERE = 'NICHT AUF DER SEITE';
+/** So wenig Text hat kaum eine echte Seite; meist baut sie sich erst im Browser auf */
+const THIN = 300;
 
 export const WebSearchTool: Tool<{ query: string; limit?: number; allowed_domains?: string[]; blocked_domains?: string[] }> = {
   name: 'WebSearch',
@@ -36,8 +52,12 @@ export const WebSearchTool: Tool<{ query: string; limit?: number; allowed_domain
     const blocked = i.blocked_domains ?? [];
     // Domänen als site:-Hinweis an die Suchmaschine, danach streng filtern
     const q = allowed.length === 1 ? `${i.query} site:${allowed[0]}` : i.query;
-    let { results } = await gw.webSearch(q, allowed.length || blocked.length ? Math.min(limit * 3, 30) : limit, ctx.signal);
-    results = results
+    const found = await gw.webSearch(q, allowed.length || blocked.length ? Math.min(limit * 3, 30) : limit, ctx.signal).catch((e: Error) => {
+      if (ctx.signal.aborted) throw e;
+      return e;
+    });
+    if (found instanceof Error) return errorResult(`Die Websuche ging nicht: ${found.message}${orBrowser(ctx)}`);
+    const results = found.results
       .filter((r) => {
         const h = hostOf(r.url);
         if (allowed.length && !allowed.some((d) => inDomain(h, d))) return false;
@@ -45,9 +65,11 @@ export const WebSearchTool: Tool<{ query: string; limit?: number; allowed_domain
       })
       .slice(0, limit);
     ctx.urls?.add(results.flatMap((r) => [r.url, ...urlsIn(r.snippet)]));
-    if (!results.length) return { content: `Keine Ergebnisse für "${i.query}".` };
+    if (!results.length) return { content: `Keine Ergebnisse für "${i.query}".${orBrowser(ctx)}` };
     return {
-      content: results.map((r, n) => `${n + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join('\n\n'),
+      content:
+        results.map((r, n) => `${n + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join('\n\n') +
+        (canBrowse(ctx) ? '\n\nDie Ausschnitte können veraltet sein. Preise, Zeiten, Verfügbarkeit und Ähnliches liest du auf der Seite selbst: WebFetch oder, wenn dort etwas auszuwählen oder einzugeben ist, BrowserOpen.' : ''),
       display: { type: 'search', results },
     };
   },
@@ -84,13 +106,18 @@ export const WebFetchTool: Tool<{ url: string; prompt?: string; max_chars?: numb
     }
   },
   async run(i, ctx) {
-    const r = await ctx.services.gateway!.webFetch(i.url, Math.min(i.max_chars ?? 40_000, 100_000), ctx.signal);
+    const r = await ctx.services.gateway!.webFetch(i.url, Math.min(i.max_chars ?? 40_000, 100_000), ctx.signal).catch((e: Error) => {
+      if (ctx.signal.aborted) throw e;
+      return e;
+    });
+    if (r instanceof Error) return errorResult(`${r.message}${orBrowser(ctx, i.url)}`);
     ctx.urls?.add([r.url, ...urlsIn(r.markdown)]);
-    if (!r.markdown.trim()) return errorResult(`Kein lesbarer Inhalt unter ${r.url} (${r.contentType}).`);
+    if (!r.markdown.trim()) return errorResult(`Kein lesbarer Inhalt unter ${r.url} (${r.contentType}).${orBrowser(ctx, r.url)}`);
+    const thin = r.markdown.trim().length < THIN && r.contentType.includes('html') ? orBrowser(ctx, r.url) : '';
     if (i.prompt && ctx.askModel) {
-      const answer = await ctx.askModel(`Beantworte anhand dieser Webseite (${r.url}): ${i.prompt}\nZitiere wichtige Stellen wörtlich. Steht die Antwort nicht auf der Seite, sag das.`, r.markdown);
-      return { content: `Quelle: ${r.url} (${r.title})\n\n${answer}` };
+      const answer = await ctx.askModel(`Beantworte anhand dieser Webseite (${r.url}): ${i.prompt}\nZitiere wichtige Stellen wörtlich. Steht die Antwort nicht auf der Seite, beginne mit "${NOT_THERE}" und sag kurz, was stattdessen dort steht.`, r.markdown);
+      return { content: `Quelle: ${r.url} (${r.title})\n\n${answer}${answer.includes(NOT_THERE) ? orBrowser(ctx, r.url) : thin}` };
     }
-    return { content: `# ${r.title || r.url}\nQuelle: ${r.url}\n\n${r.markdown}${r.truncated ? '\n\n…(gekürzt)' : ''}` };
+    return { content: `# ${r.title || r.url}\nQuelle: ${r.url}\n\n${r.markdown}${r.truncated ? '\n\n…(gekürzt)' : ''}${thin}` };
   },
 };

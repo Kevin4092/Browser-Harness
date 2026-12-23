@@ -120,6 +120,12 @@ const PAGES: Record<string, (other: string) => string> = {
       <div contenteditable="true" aria-label="Notiz">x</div>
       <p id="hinweis"></p><button>Weiter</button></form>
       <script>ort.onclick = () => setTimeout(() => orte.hidden = false, 200); for (const o of orte.children) o.onclick = () => { ort.textContent = o.textContent; orte.hidden = true; };</script>`),
+  '/weg': () => page('<h1>Fehler 404 - Seite nicht gefunden</h1><p>Hier ist nichts.</p>'),
+  // Vorschläge sind schon zu sehen, aber erst nach dem Aufklappen anklickbar (wie auf bahn.de)
+  '/fahrplan': () =>
+    page(`<h1>Fahrplan</h1><div style="position:relative;height:200px"><label>Start <input id="s" role="combobox" aria-controls="v" aria-expanded="false" autocomplete="off"></label>
+      <ul id="v" role="listbox" style="pointer-events:none"></ul></div><p id="wahl">nichts gewählt</p>
+      <script>s.oninput = () => { v.innerHTML = '<li role="option">Kiel Süd</li><li role="option">Plön</li><li role="option">Kiel Hbf</li>'; s.setAttribute('aria-expanded', 'true'); setTimeout(() => { v.style.pointerEvents = 'auto'; }, 500); for (const o of v.children) o.onclick = () => { wahl.textContent = 'gewählt: ' + o.textContent; v.innerHTML = ''; }; };</script>`),
   '/liste': () =>
     page(`<h1>Aufträge</h1><table id="t"></table><nav><button type="button" id="z">Zurück</button><button type="button" id="w">Weiter</button></nav>
       <table><tr><th>Klein</th><th>Tabelle</th></tr><tr><td>a</td><td>b</td></tr></table>
@@ -481,6 +487,15 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
     expect(await read({ what: 'text' })).not.toMatch(/Standort.*Alle löschen/);
     const unknown = await agent('fill', { fields: [{ ref: ref(await read(), /"Kategorie"/), value: 'Gibtsnicht' }] });
     expect(unknown.content).toContain('Drucker');
+  });
+
+  it('wartet auf langsam aufklappende Vorschläge und sagt, wenn es eine Adresse nicht gibt', async () => {
+    await openPage('/fahrplan');
+    const out = await agent('fill', { fields: [{ ref: ref(await read(), /"Start"/), value: 'Kiel Hbf' }] });
+    expect(out.content).toContain('1 von 1 Feldern ausgefüllt');
+    expect(await read({ what: 'text' })).toContain('gewählt: Kiel Hbf');
+    const gone = { content: await openPage('/weg') };
+    expect(gone.content).toMatch(/^Diese Adresse gibt es auf .* offenbar nicht\. Öffne die Startseite/);
   });
 
   it('holt eine Tabelle über alle Seiten, auch bei „Mehr laden“, und klickt dabei nichts Kritisches', async () => {
