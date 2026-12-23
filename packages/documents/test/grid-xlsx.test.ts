@@ -175,3 +175,23 @@ describe('Sortieren', () => {
     }
   });
 });
+
+describe('Spalten nach Buchstabe', () => {
+  const heads = (b: Uint8Array) => 'ABCDEFG'.split('').map((c) => sheet(b)[`${c}1`]?.v);
+  it('ein Buchstabe meint die Spalte, nie einen Teil einer Überschrift', async () => {
+    const rows = [['Quartal', 'Monitore', 'Zubehör', 'Gesamt'], ['Q1', 1, 2, f('SUM(B2:C2)')], ['Q2', 3, 4, f('SUM(B3:C3)')]];
+    const b = await docs.create({ format: 'xlsx', sheets: [{ name: 'Planung', rows }] } as never);
+    // H ist leer: „Zubehör“ darf nicht verschwinden
+    const h = await edit(b, { remove: [{ column: 'H' }] }).then((r) => heads(r.bytes), () => heads(b));
+    expect(h.slice(0, 4)).toEqual(['Quartal', 'Monitore', 'Zubehör', 'Gesamt']);
+    expect(heads((await edit(b, { remove: [{ column: 'B' }] })).bytes).slice(0, 3)).toEqual(['Quartal', 'Zubehör', 'Gesamt']);
+    const s = await edit(b, { sort: [{ by: 'B', descending: true }] });
+    expect(sheet(s.bytes).A2.v).toBe('Q2');
+    await expect(edit(b, { remove: [{ row: 'Q' }] })).rejects.toThrow('gibt es nicht');
+  });
+
+  it('legt eine doppelt angegebene Spalte nur einmal an', async () => {
+    const r = await edit(await plan(), { cells: [{ cell: 'E1', value: 'Anteil' }, { cell: 'E2', value: '=D2/$D$6' }], insertColumns: [{ after: 'Gesamt', title: 'Anteil', formula: '=D2/$D$6' }] });
+    expect(heads(r.bytes)).toEqual(['Produkt', 'Q1', 'Q2', 'Gesamt', 'Anteil', undefined, undefined]);
+  });
+});

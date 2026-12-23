@@ -426,7 +426,9 @@ async function findsGone(bytes: Uint8Array, spec: OfficeEditSpec): Promise<boole
 }
 
 export async function editXlsx(bytes: Uint8Array, spec: OfficeEditSpec): Promise<OfficeEditResult> {
-  const cells = spec.cells ?? [];
+  // Dieselbe neue Spalte in insert_columns und noch einmal in cells: einmal genügt
+  const twice = (spec.cells ?? []).filter((c) => typeof c.value === 'string' && spec.insertColumns?.some((i) => i.title && i.title.trim() === String(c.value).trim())).map((c) => `${c.sheet ?? ''}!${c.cell.replace(/[\d$]/g, '').toUpperCase()}`);
+  const cells = (spec.cells ?? []).filter((c) => !twice.includes(`${c.sheet ?? ''}!${c.cell.replace(/[\d$]/g, '').toUpperCase()}`));
   if (spec.addSheets?.length || spec.addCharts?.length) {
     const rest = { ...spec, addSheets: undefined, addCharts: undefined };
     const first = cells.length || rest.insertRows?.length || rest.insertColumns?.length || rest.remove?.length || rest.sort?.length ? await editXlsx(bytes, rest) : undefined;

@@ -629,7 +629,7 @@ export async function editXlsxGrid(bytes: Uint8Array, spec: OfficeEditSpec): Pro
       return { sheet, row: moved(sheet, 'row', Number(key) - 1) };
     }
     const q = key.trim().toLowerCase();
-    for (const test of [(v: string) => v === q, (v: string) => v.startsWith(q), (v: string) => v.includes(q)]) {
+    for (const test of [(v: string) => v === q, ...(q.length > 1 ? [(v: string) => v.startsWith(q)] : []), ...(q.length > 2 ? [(v: string) => v.includes(q)] : [])]) {
       const hits = list.flatMap((sheet) => childEls(sheet.data).flatMap((r) => { const i = childEls(r).findIndex((c) => c.localName === 'c' && test(norm(book.text(c)))); return i < 0 ? [] : [{ sheet, row: Number(r.getAttribute('r')) - 1, col: i }]; }));
       if (!hits.length) continue;
       const left = Math.min(...hits.map((h) => h.col));
@@ -654,7 +654,9 @@ export async function editXlsxGrid(bytes: Uint8Array, spec: OfficeEditSpec): Pro
       return out;
     });
     const letter = key && /^[A-Z]{1,2}$/.test(key.trim()) ? colNumber(key.trim()) : -1;
-    if (q) for (const test of [(v: string) => v === q, (v: string) => v.startsWith(q), (v: string) => v.includes(q)]) {
+    // „H“ meint die Spalte H, nicht eine Überschrift, in der ein h vorkommt; kurze Angaben müssen am Anfang stehen
+    const tests = q ? [(v: string) => v === q, ...(letter >= 0 ? [] : [(v: string) => v.startsWith(q), ...(q.length > 2 ? [(v: string) => v.includes(q)] : [])])] : [];
+    for (const test of tests) {
       const hits = tables.flatMap((t) => t.headers().flatMap((h, i) => (test(h.trim().toLowerCase()) ? [{ t, col: t.from + i }] : [])));
       if (hits.length === 1) return hits[0]!;
       if (hits.length > 1) throw new Error(`Die Spalte „${key}“ gibt es mehrfach (${hits.map((h) => `${h.t.sheet.name} ${colLetter(h.col)}${h.t.head + 1}`).join(', ')}). Nimm den Spaltenbuchstaben${new Set(hits.map((h) => h.t.sheet)).size > 1 ? ' und sheet' : ''}.`);
