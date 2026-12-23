@@ -298,4 +298,16 @@ describe('Folien prüfen', () => {
     const xml = await zip.file(Object.keys(zip.files).find((f) => /charts\/chart[^/]*\.xml$/.test(f))!)!.async('string');
     expect(xml.match(/Cent\/kWh/g)).toHaveLength(1);
   });
+
+  it('hinterlegt Fußzeile, Foliennummer und Quelle auf Vorlagen mit Bildhintergrund', async () => {
+    const zip = await JSZip.loadAsync(await docs.create({ format: 'pptx', slides: SLIDES.slice(0, 2) }));
+    const master = await zip.file('ppt/slideMasters/slideMaster1.xml')!.async('string');
+    zip.file('ppt/slideMasters/slideMaster1.xml', master.replace(/<p:bg>.*?<\/p:bg>/s, '<p:bg><p:bgPr><a:gradFill><a:gsLst/></a:gradFill><a:effectLst/></p:bgPr></p:bg>'));
+    const template = await zip.generateAsync({ type: 'uint8array' });
+    const out = await docs.create({ format: 'pptx', template, footer: 'Vertraulich', slides: [{ title: 'Titel' }, { title: 'Fakten', bullets: ['Punkt A'], source: 'Statistik 2026' }] });
+    const slideXml = await (await JSZip.loadAsync(out)).file('ppt/slides/slide2.xml')!.async('string');
+    expect(slideXml).toContain('Vertraulich');
+    expect(slideXml).toContain('Quelle: Statistik 2026');
+    expect((slideXml.match(/alpha val="82000"/g) ?? []).length).toBeGreaterThanOrEqual(3);
+  });
 });

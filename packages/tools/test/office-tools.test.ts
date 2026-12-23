@@ -5,7 +5,7 @@ import { profileFor, ScriptedModel } from '@bh/model-client';
 import { describe, expect, it } from 'vitest';
 import { compareTexts, createDefaultTools, withoutPageFurniture } from '../src/index.js';
 import { CreateDocumentTool, OfficeEditTool } from '../src/documents.js';
-import { claimsToCheck, textsIn, unreadSources } from '../src/office-look.js';
+import { claimsToCheck, editCheck, textsIn, unreadSources } from '../src/office-look.js';
 import { unknownField } from '../src/util.js';
 
 const documents = createDocumentService();
@@ -245,5 +245,20 @@ describe('Aussagen zum Nachschlagen', () => {
     expect(await claimsToCheck(ctx({}, async () => { asked++; return 'x'; }), 'Der Umsatz stieg um 4 %.')).toBe('');
     expect(asked).toBe(0);
     expect(await claimsToCheck(ctx(), 'Es gibt kein Programm für Produkt B.')).toBe('');
+  });
+
+  it('prüft auch bei späteren Änderungen nur neu hinzugekommene Aussagen und Quellen', async () => {
+    const urls = new UrlBook();
+    urls.read(['https://gelesen.example/ok']);
+    const before = '## Lage\n\nAltbestand ohne Verlängerung.\n\n## Quellen\n\n- https://alt.example/vorher';
+    const sameOnly = before + '\n\nUmsatz stieg um 5 %.';
+    const checkCtx = { services: { gateway: {} }, urls, signal: new AbortController().signal } as never;
+    expect(await editCheck(checkCtx, before, sameOnly)).toEqual([]);
+    const withNew = before + '\n\nFür Produkt D gibt es kein Programm.\n- https://neu.example/ungelesen';
+    const hints = await editCheck(checkCtx, before, withNew);
+    expect(hints.join('\n')).toContain('https://neu.example/ungelesen');
+    expect(hints.join('\n')).not.toContain('https://alt.example/vorher');
+    expect(hints.join('\n')).toContain('Produkt D');
+    expect(hints.join('\n')).not.toContain('Altbestand');
   });
 });

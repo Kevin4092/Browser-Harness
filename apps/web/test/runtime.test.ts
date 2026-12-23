@@ -1,4 +1,5 @@
 import { type AgentEvent, InMemoryMemoryStore, MemoryCheckpointStore, type PermissionRequest } from '@bh/agent-core';
+import { createDocumentService } from '@bh/documents';
 import { type GatewayClient, type GatewayConfig, profileFor, ScriptedModel, type ScriptStep } from '@bh/model-client';
 import { describe, expect, it } from 'vitest';
 import type { WorkerEvent } from '../src/agent/protocol';
@@ -113,6 +114,57 @@ describe('AgentRuntime', () => {
 
     await rt.deleteSession(id);
     expect(await rt.listSessions()).toEqual([]);
+  });
+
+  it('zeigt Textänderungen von Office-Dateien im Änderungsreiter und lädt weitere PDF-Seiten', async () => {
+    const docs = createDocumentService();
+    const rendered: number[][] = [];
+    const customDocs = {
+      ...docs,
+      renderPdfPages: async (_bytes: Uint8Array, pages: number[]) => {
+        rendered.push(pages);
+        return pages.map((page) => ({ page, dataUrl: `data:image/png;base64,${page}` }));
+      },
+    };
+    const docx1 = await docs.create({ format: 'docx', markdown: 'Preis alt: 100 €' });
+    const docx2 = await docs.create({ format: 'docx', markdown: 'Preis neu: 120 €' });
+    const pdf = await docs.create({ format: 'pdf', markdown: 'Seite 1' });
+    const events: WorkerEvent[] = [];
+    const stores = new Map<string, MemoryCheckpointStore>();
+    const rt = new AgentRuntime({
+      gateway: { track: async () => undefined } as unknown as GatewayClient,
+      sessions: new SessionStore(new MemoryKV()),
+      textCacheKV: new MemoryKV(),
+      vectorsKV: new MemoryKV(),
+      checkpoints: (id) => stores.get(id) ?? stores.set(id, new MemoryCheckpointStore()).get(id)!,
+      memory: new InMemoryMemoryStore(),
+      documents: customDocs,
+      modelFactory: () => new ScriptedModel([]),
+      host: { requestPermission: async () => ({ decision: 'allow' }), askUser: async () => [], approvePlan: async () => ({ approved: true }) },
+      emit: (e) => events.push(e),
+    });
+    await rt.init({ config, settings: { defaultMode: 'auto', outputStyle: 'standard', modelId: '', personalInstructions: '', personalSkills: [], personalCommands: [], personalAgents: [], personalStyles: [], userRules: {}, thinking: 'auto', planModelId: '', knowledgeBases: [], assistants: [] }, pyodideURL: '', pdfWorkerSrc: '' });
+    await rt.mountFolder({
+      id: 'f1',
+      name: 'Büro',
+      kind: 'upload',
+      files: [
+        { path: 'angebot.docx', data: docx1.slice().buffer as ArrayBuffer, mtime: 0 },
+        { path: 'bericht.pdf', data: pdf.slice().buffer as ArrayBuffer, mtime: 0 },
+      ],
+    });
+    await rt.current.workspace.write('angebot.docx', docx2);
+    const changes = await rt.sessionChanges(true);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ path: 'angebot.docx', change: 'modified', binary: false });
+    expect(changes[0]!.before).toContain('Preis alt: 100 €');
+    expect(changes[0]!.after).toContain('Preis neu: 120 €');
+
+    const more = await rt.previewPdfPages('bericht.pdf', 6, 20);
+    expect(rendered).toEqual([[6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]);
+    expect(more).toHaveLength(10);
+    expect(more[0]!.page).toBe(6);
+    expect(more.at(-1)!.page).toBe(15);
   });
 });
 

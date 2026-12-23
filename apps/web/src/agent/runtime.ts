@@ -1003,13 +1003,15 @@ export class AgentRuntime {
   }
 
   /** Änderungen dieser Sitzung: Ursprungszustand (aus den Sicherungen) gegen den aktuellen Stand */
-  async sessionChanges(): Promise<FileChange[]> {
+  async sessionChanges(full = true): Promise<FileChange[]> {
     const ws = this.agent.workspace;
     const entries = (await ws.changesSince(0)).sort((a, b) => a.time - b.time);
     const first = new Map<string, Extract<CheckpointEntry, { kind: 'content' }>>();
     const out: FileChange[] = [];
     const trash = ws.trashDir;
     const isTrash = (p: string) => p === trash || p.startsWith(`${trash}/`) || p.includes(`/${trash}/`);
+    const officeExt = new Set(['docx', 'docm', 'xlsx', 'xlsm', 'pptx', 'pptm']);
+    const docs = this.deps.documents;
     for (const e of entries) {
       if (e.kind === 'content') {
         if (!first.has(e.path)) first.set(e.path, e);
@@ -1035,6 +1037,20 @@ export class AgentRuntime {
         if (orig && cur && sameBytes(orig, cur)) continue;
         const change: FileChange['change'] = !orig ? 'created' : !cur ? 'deleted' : 'modified';
         const binary = [orig, cur].some((b) => b && (looksBinary(b) || b.length > TEXT_PREVIEW_MAX));
+        if (binary && full && docs && officeExt.has(extname(path).toLowerCase()) && (!orig || orig.length <= LIVE_VIEW_MAX) && (!cur || cur.length <= LIVE_VIEW_MAX)) {
+          try {
+            const before = orig ? (await docs.extract(orig, path, { maxChars: 150_000 })).text : undefined;
+            const after = cur ? (await docs.extract(cur, path, { maxChars: 150_000 })).text : undefined;
+            if (orig && cur && before === after) {
+              out.push({ path, change, binary: true, formatOnly: true });
+            } else {
+              out.push({ path, change, binary: false, before, after });
+            }
+            continue;
+          } catch {
+            /* fällt auf binäre Anzeige zurück */
+          }
+        }
         out.push({
           path,
           change,
@@ -1108,6 +1124,27 @@ export class AgentRuntime {
     }
     const doc = await docs.extract(bytes, path, { maxChars: 300_000 });
     return { kind: 'document', path, size, format: kind, markdown: doc.text, sheets: doc.sheets, warnings: doc.warnings };
+  }
+
+  /** Weitere Seiten eines PDFs für die Vorschau rendern (höchstens 10 pro Aufruf) */
+  async previewPdfPages(path: string, from: number, to: number): Promise<{ page: number; dataUrl: string }[]> {
+    const docs = this.deps.documents;
+    if (!this.pdfOk || !docs?.renderPdfPages) return [];
+    const st = await this.mount.stat(path).catch(() => null);
+    if (!st || st.kind !== 'file') return [];
+    const start = Math.max(1, Math.floor(from));
+    const end = Math.max(start, Math.min(start + 9, Math.floor(to)));
+    const bytes = await this.mount.readFile(path);
+    try {
+      return await docs.renderPdfPages(
+        bytes,
+        Array.from({ length: end - start + 1 }, (_, i) => start + i),
+        1.4,
+      );
+    } catch {
+      this.pdfOk = false;
+      return [];
+    }
   }
 
   async extractText(path: string): Promise<{ text: string; kind: string }> {

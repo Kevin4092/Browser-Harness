@@ -110,8 +110,9 @@ peer.handle({
   rewindPreview: (a) => rt().rewindPreview(a.turn),
   rewind: (a) => rt().rewind(a.turn, a.files, a.conversation),
   compact: (a) => rt().compact(a.instructions),
-  sessionChanges: () => rt().sessionChanges(),
+  sessionChanges: (a) => rt().sessionChanges(a?.full ?? true),
   preview: (a) => rt().preview(a.path),
+  previewPdfPages: (a) => rt().previewPdfPages(a.path, a.from, a.to),
   extractText: (a) => rt().extractText(a.path),
   async readFile(a, ctx) {
     const bytes = await rt().readFile(a.path);

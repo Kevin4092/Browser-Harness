@@ -786,7 +786,7 @@ export class AppController {
 
   /** Geänderte Dateien aus einem hochgeladenen Ordner herunterladen */
   async downloadChanges(): Promise<void> {
-    const changes = await this.call('sessionChanges', {});
+    const changes = await this.call('sessionChanges', { full: false });
     const files = changes.filter((c) => c.change !== 'deleted' && c.change !== 'moved');
     if (!files.length) {
       this.toast('In dieser Sitzung wurden keine Dateien geändert.');
@@ -1017,7 +1017,7 @@ export class AppController {
   }
 
   private async refreshChanged(): Promise<void> {
-    const changes = await this.call('sessionChanges', {}).catch(() => []);
+    const changes = await this.call('sessionChanges', { full: false }).catch(() => []);
     this.set({ changed: Object.fromEntries(changes.map((c) => [c.path, true as const])), filesVersion: this.state.filesVersion + 1 });
     void this.reloadTree();
   }
@@ -1128,8 +1128,12 @@ export class AppController {
     return this.call('preview', { path });
   }
 
+  previewPdfPages(path: string, from: number, to: number) {
+    return this.call('previewPdfPages', { path, from, to });
+  }
+
   sessionChanges() {
-    return this.call('sessionChanges', {});
+    return this.call('sessionChanges', { full: true });
   }
 
   extractText(path: string) {
@@ -1207,7 +1211,7 @@ export class AppController {
         const { BrowserFs } = await import('@bh/fs/browser');
         if (await BrowserFs.ensurePermission(recent.handle, 'readwrite', false).catch(() => false)) await this.mountNative(recent);
       }
-      const changes = await this.call('sessionChanges', {}).catch(() => []);
+      const changes = await this.call('sessionChanges', { full: false }).catch(() => []);
       this.markChanged(changes.map((c) => c.path));
     } catch (e) {
       this.toast((e as Error).message, 'error');
@@ -1648,7 +1652,7 @@ export class AppController {
       const reattach = reattachMessage(lostAttachments);
       const lines = [...r.warnings, ...(reattach ? [reattach] : [])];
       this.notice(`Zurückgespult: ${parts.join(', ')}.${lines.length ? `\n${lines.join('\n')}` : ''}`, lines.length ? 'warning' : 'info');
-      const changes = await this.call('sessionChanges', {}).catch(() => []);
+      const changes = await this.call('sessionChanges', { full: false }).catch(() => []);
       this.set({ changed: Object.fromEntries(changes.map((c) => [c.path, true as const])), filesVersion: this.state.filesVersion + 1 });
       void this.reloadTree();
       return null;

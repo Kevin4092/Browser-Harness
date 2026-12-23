@@ -163,7 +163,11 @@ export class SlidePainter {
 
     let area = { ...look.body };
     if (s.source) {
-      this.c.shape({ x: area.x, y: area.y + area.h - 0.65, w: area.w, h: 0.65 }, { name: 'Quelle', text: [{ text: /^quelle/i.test(s.source) ? s.source : `Quelle: ${s.source}`, size: 10, color: look.muted }], anchor: 'b' });
+      const film = look.flat ? undefined : `${look.paper}+alpha:82000`;
+      this.c.shape(
+        { x: area.x, y: area.y + area.h - 0.65, w: area.w, h: 0.65 },
+        { name: 'Quelle', ...(film ? { fill: film, radius: 0.12, inset: [0.16, 0.04, 0.16, 0.04] } : {}), text: [{ text: /^quelle/i.test(s.source) ? s.source : `Quelle: ${s.source}`, size: 10, color: film ? look.text : look.muted }], anchor: film ? 'ctr' : 'b' },
+      );
       area.h -= 1;
     }
     const visual = s.layout === 'chart' || s.layout === 'table' || s.layout === 'image' ? s.layout : undefined;
@@ -232,8 +236,11 @@ export class SlidePainter {
 
   private finish(kind: LayoutKind): Drawn {
     if (kind !== 'title') {
-      if (this.footer && this.look.foot.has('ftr')) this.c.placeholder('type="ftr" sz="quarter" idx="11"', 'Fußzeile', [{ text: this.footer }]);
-      if (this.look.foot.has('sldNum')) this.c.slideNumber('type="sldNum" sz="quarter" idx="12"');
+      // Auf Vorlagen mit Bildhintergrund bekommt die Fußzeile eine dezente Hinterlegung, damit sie lesbar bleibt
+      const film = this.look.flat ? undefined : `${this.look.paper}+alpha:82000`;
+      const color = film ? this.look.text : undefined;
+      if (this.footer && this.look.foot.has('ftr')) this.c.placeholder('type="ftr" sz="quarter" idx="11"', 'Fußzeile', [{ text: this.footer, ...(color ? { color } : {}) }], undefined, film);
+      if (this.look.foot.has('sldNum')) this.c.slideNumber('type="sldNum" sz="quarter" idx="12"', film ? { fill: film, color } : undefined);
     }
     return { kind, shapes: this.c.out.join(''), warnings: this.warnings };
   }

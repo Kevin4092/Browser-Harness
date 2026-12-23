@@ -2,7 +2,7 @@ import { type CreateDocumentSpec, type DesignChoice, errorResult, type LetterSpe
 import type { JsonSchema } from '@bh/model-client';
 import { editScript, readScriptResult, wrapScript } from './office-live.js';
 import { basename, extname, normalizePath } from '@bh/fs';
-import { claimsToCheck, lookAt, REVIEW, textsIn, unreadSources } from './office-look.js';
+import { claimsToCheck, editCheck, lookAt, REVIEW, textsIn, unreadSources } from './office-look.js';
 import { typedColumn } from './browser-table.js';
 import { otherTemplates, deckReport, DESIGN_SCHEMA, findTemplate, loadImages, slideImages, SLIDE_HELP, SLIDE_PROPERTIES } from './slides.js';
 import { formatSize, unknownField } from './util.js';
@@ -392,6 +392,7 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
   async run(i, ctx) {
     const p = normalizePath(i.path);
     const kind = officeKind(p)!;
+    const original = kind !== 'xlsx' ? await ctx.fs.readFile(p) : null;
     let r: OfficeEditResult;
     try {
       r = await dryRun(i, ctx);
@@ -402,22 +403,31 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
     const whole = !!i.table?.length || gridOps(i);
     const script = ctx.services.liveOffice && !p.endsWith('m') && !whole ? editScript(kind, { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells }) : null;
     const live = script ? await ctx.services.liveOffice!.run(p, wrapScript(script, kind), { open: !ctx.isSubagent }) : null;
-    if (!live?.bytes || readScriptResult(live.result).error) await ctx.workspace.write(p, r.bytes);
+    const usedLive = !!(live?.bytes && !readScriptResult(live.result).error);
+    if (!usedLive) await ctx.workspace.write(p, r.bytes);
+    const finalBytes = usedLive ? live!.bytes! : r.bytes;
     const slide = kind === 'pptx' && /^Folie (\d+)/.exec(r.changes[0]?.where ?? '')?.[1];
     if (slide) ctx.services.liveOffice?.showSlide?.(p, Number(slide));
+    const check = original && r.changes.length
+      ? await editCheck(
+          ctx,
+          (await ctx.services.documents!.extract(original, p, { maxChars: 400_000 }).catch(() => ({ text: '' }))).text,
+          (await ctx.services.documents!.extract(finalBytes, p, { maxChars: 400_000 }).catch(() => ({ text: '' }))).text,
+        )
+      : [];
     if (whole) return {
-      content: [`${p} geändert und gespeichert:`, ...r.changes.slice(0, 20).map((c) => `- ${c.where}${c.before && c.after ? `: ${c.before} → ${c.after}` : c.after ? `: ${c.after}` : ''}`), ...r.warnings.map((w) => (w.startsWith('Rechenprobe') ? `Achtung, ${w}` : w)), ...(r.grid ? [`So steht die Tabelle jetzt da${kind === 'xlsx' ? ' (Zeilennummer: Werte, Formeln sind ausgerechnet)' : ''}:`, r.grid.slice(0, 6000)] : [])].join('\n'),
+      content: [`${p} geändert und gespeichert:`, ...r.changes.slice(0, 20).map((c) => `- ${c.where}${c.before && c.after ? `: ${c.before} → ${c.after}` : c.after ? `: ${c.after}` : ''}`), ...r.warnings.map((w) => (w.startsWith('Rechenprobe') ? `Achtung, ${w}` : w)), ...(r.grid ? [`So steht die Tabelle jetzt da${kind === 'xlsx' ? ' (Zeilennummer: Werte, Formeln sind ausgerechnet)' : ''}:`, r.grid.slice(0, 6000)] : []), ...check].join('\n'),
       display: { type: 'diff', path: p, ...changeText(r, kind) },
     };
     const what = kind === 'xlsx' ? `${r.changes.length} Zelle${r.changes.length === 1 ? '' : 'n'}` : r.changes.length === 1 ? '1 Stelle' : `${r.changes.length} Stellen`;
     const lines = r.changes.slice(0, 20).map((c) => `- ${c.where}: ${kind === 'xlsx' ? `${c.before || '(leer)'} → ${c.after || '(leer)'}` : paragraphs(c.after)}`);
     // Auf Folien ist der Platz knapp: die geänderten gleich mitzeigen, das erspart dem Modell einen Umweg
     const shown = kind === 'pptx' ? [...new Set(r.changes.map((c) => Number(/^Folie (\d+)/.exec(c.where)?.[1])).filter(Boolean))].slice(0, 4) : [];
-    const look = shown.length ? await lookAt(ctx, p, live?.bytes && !readScriptResult(live.result).error ? live.bytes : r.bytes, { pages: shown }) : undefined;
+    const look = shown.length ? await lookAt(ctx, p, finalBytes, { pages: shown }) : undefined;
     const warnings = look?.images ? [...r.warnings.filter((w) => !w.startsWith('Deutlich längerer Text')), `${look.text}\nPasst der Text überall, bist du fertig.`] : r.warnings;
     return {
       ...(look?.images ? { images: look.images } : {}),
-      content: [`${p} geändert (${what}).`, ...lines, ...(r.changes.length > 20 ? [`… und ${r.changes.length - 20} weitere`] : []), ...warnings].join('\n'),
+      content: [`${p} geändert (${what}).`, ...lines, ...(r.changes.length > 20 ? [`… und ${r.changes.length - 20} weitere`] : []), ...warnings, ...check].join('\n'),
       display: { type: 'diff', path: p, ...changeText(r, kind) },
     };
   },

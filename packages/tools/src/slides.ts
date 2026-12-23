@@ -2,7 +2,7 @@
 import { type DeckChanges, type DesignChoice, errorResult, type SlideSpec, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
 import { basename, extname, normalizePath } from '@bh/fs';
 import { unknownField } from './util.js';
-import { deckProblems, lookAt, rangeText, REVIEW } from './office-look.js';
+import { deckProblems, editCheck, lookAt, rangeText, REVIEW } from './office-look.js';
 
 export const DESIGNS = ['nacht', 'klar', 'wald', 'koralle', 'graphit', 'sachlich'];
 const LAYOUTS = ['title', 'section', 'bullets', 'cards', 'steps', 'stats', 'compare', 'chart', 'table', 'quote', 'image', 'closing', 'free'];
@@ -216,12 +216,20 @@ ${SLIDE_HELP}`,
     const p = normalizePath(i.path);
     try {
       const { changes, template } = await changesOf(i, ctx);
-      const r = await ctx.services.documents!.changeDeck!(await ctx.fs.readFile(p), changes);
+      const original = await ctx.fs.readFile(p);
+      const r = await ctx.services.documents!.changeDeck!(original, changes);
       await ctx.workspace.write(p, r.bytes);
       if (r.changed.length) ctx.services.liveOffice?.showSlide?.(p, r.changed[0]!);
       const report = r.changed.length ? await deckReport(ctx, p, r.bytes, r.warnings, r.changed) : undefined;
+      const check = i.replace?.length || i.insert?.length
+        ? await editCheck(
+            ctx,
+            (await ctx.services.documents!.extract(original, p, { maxChars: 400_000 }).catch(() => ({ text: '' }))).text,
+            (await ctx.services.documents!.extract(r.bytes, p, { maxChars: 400_000 }).catch(() => ({ text: '' }))).text,
+          )
+        : [];
       return {
-        content: [`${p} geändert${template ? ` (Vorlage „${template}“)` : ''}.${r.changed.length ? ` Neu oder geändert: Folie ${rangeText(r.changed)} (neue Nummern).` : ''}`, report?.content ?? ''].filter(Boolean).join('\n'),
+        content: [`${p} geändert${template ? ` (Vorlage „${template}“)` : ''}.${r.changed.length ? ` Neu oder geändert: Folie ${rangeText(r.changed)} (neue Nummern).` : ''}`, report?.content ?? '', ...check].filter(Boolean).join('\n'),
         images: report?.images,
         display: { type: 'document', path: p, format: 'pptx' },
       };

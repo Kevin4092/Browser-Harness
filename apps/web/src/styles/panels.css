@@ -120,6 +120,14 @@
   background: #fff;
 }
 
+.preview-pdf-more {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding-top: 0.25rem;
+}
+
 .preview-plain {
   white-space: pre-wrap;
   font-size: var(--fs-14);

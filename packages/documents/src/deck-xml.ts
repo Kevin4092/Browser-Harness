@@ -93,14 +93,14 @@ export class Canvas {
   }
 
   /** Text in einem Platzhalter der Vorlage: Gestaltung kommt aus Layout und Master */
-  placeholder(ph: string, name: string, paras: Para[], b?: Box): void {
+  placeholder(ph: string, name: string, paras: Para[], b?: Box, fill?: Color): void {
     const id = this.next();
-    this.out.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name} ${id}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr>${b ? xfrm(b) : ''}</p:spPr><p:txBody><a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/>${paras.map(paraXml).join('')}</p:txBody></p:sp>`);
+    this.out.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name} ${id}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr>${b ? xfrm(b) : ''}${fill ? fillXml(fill) : ''}</p:spPr><p:txBody><a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/>${paras.map(paraXml).join('')}</p:txBody></p:sp>`);
   }
 
-  slideNumber(ph: string): void {
+  slideNumber(ph: string, o?: { fill?: Color; color?: Color }): void {
     const id = this.next();
-    this.out.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Foliennummer ${id}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="de-DE"/><a:t>‹Nr.›</a:t></a:fld><a:endParaRPr lang="de-DE"/></a:p></p:txBody></p:sp>`);
+    this.out.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Foliennummer ${id}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr>${o?.fill ? fillXml(o.fill) : ''}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="de-DE">${o?.color ? fillXml(o.color) : ''}</a:rPr><a:t>‹Nr.›</a:t></a:fld><a:endParaRPr lang="de-DE"/></a:p></p:txBody></p:sp>`);
   }
 
   /** crop = Anteile links, oben, rechts, unten */

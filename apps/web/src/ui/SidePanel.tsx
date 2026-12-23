@@ -240,10 +240,6 @@ function officeStatusText(doc: OfficeDocState | undefined, working: boolean): st
 function PreviewBody({ data }: { data: PreviewData }) {
   const [source, setSource] = useState(false);
   const target = useApp((s) => s.previewTarget);
-  const pdfRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (data.kind === 'pdf' && target?.page) pdfRef.current?.querySelector(`[data-page="${target.page}"]`)?.scrollIntoView({ block: 'start' });
-  }, [data, target]);
   switch (data.kind) {
     case 'missing':
       return <p className="quiet">Die Datei gibt es nicht (mehr).</p>;
@@ -272,23 +268,7 @@ function PreviewBody({ data }: { data: PreviewData }) {
         </>
       );
     case 'pdf':
-      return (
-        <div className="preview-pdf" ref={pdfRef}>
-          {data.pages.length ? (
-            <>
-              {data.pages.map((p) => (
-                <figure key={p.page} data-page={p.page} className={target?.page === p.page ? 'is-target' : undefined}>
-                  <img src={p.dataUrl} alt={`Seite ${p.page}`} />
-                  <figcaption className="quiet small">Seite {p.page}</figcaption>
-                </figure>
-              ))}
-              {data.pageCount > data.pages.length && <p className="quiet small">Gezeigt werden die ersten {data.pages.length} von {data.pageCount} Seiten.</p>}
-            </>
-          ) : (
-            <p className="preview-plain">{data.text || 'Kein Text gefunden (vermutlich ein Scan).'}</p>
-          )}
-        </div>
-      );
+      return <PdfPreview data={data} targetPage={target?.page} />;
     case 'document':
       return (
         <>
@@ -302,6 +282,110 @@ function PreviewBody({ data }: { data: PreviewData }) {
         </>
       );
   }
+}
+
+const PDF_PAGE_STEP = 5;
+
+function PdfPreview({ data, targetPage }: { data: Extract<PreviewData, { kind: 'pdf' }>; targetPage?: number }) {
+  const [pages, setPages] = useState(data.pages);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const pdfRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setPages(data.pages);
+    setLoadingMore(false);
+    setMoreError(null);
+  }, [data]);
+
+  const loadedMax = pages.at(-1)?.page ?? 0;
+
+  // Zitat auf einer späteren Seite: fehlende Seiten automatisch nachladen
+  useEffect(() => {
+    if (!targetPage || !pages.length || targetPage > data.pageCount) return;
+    if (targetPage <= loadedMax) {
+      pdfRef.current?.querySelector(`[data-page="${targetPage}"]`)?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    let alive = true;
+    setLoadingMore(true);
+    setMoreError(null);
+    (async () => {
+      const added: { page: number; dataUrl: string }[] = [];
+      for (let from = loadedMax + 1; from <= targetPage; from += 10) {
+        const chunk = await app.previewPdfPages(data.path, from, Math.min(targetPage, from + 9));
+        if (!alive) return;
+        added.push(...chunk);
+        if (!chunk.length) break;
+      }
+      if (!alive) return;
+      if (added.length) {
+        setPages((prev) => {
+          const seen = new Set(prev.map((p) => p.page));
+          return [...prev, ...added.filter((p) => !seen.has(p.page))].sort((a, b) => a.page - b.page);
+        });
+      }
+      setLoadingMore(false);
+    })().catch((e) => {
+      if (!alive) return;
+      setMoreError((e as Error).message);
+      setLoadingMore(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [data.path, data.pageCount, loadedMax, pages.length, targetPage]);
+
+  const loadMore = async () => {
+    if (loadingMore || loadedMax >= data.pageCount) return;
+    const from = loadedMax + 1;
+    const to = Math.min(data.pageCount, from + PDF_PAGE_STEP - 1);
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const next = await app.previewPdfPages(data.path, from, to);
+      setPages((prev) => {
+        const seen = new Set(prev.map((p) => p.page));
+        return [...prev, ...next.filter((p) => !seen.has(p.page))].sort((a, b) => a.page - b.page);
+      });
+    } catch (e) {
+      setMoreError((e as Error).message);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const nextFrom = loadedMax + 1;
+  const nextTo = Math.min(data.pageCount, nextFrom + PDF_PAGE_STEP - 1);
+
+  return (
+    <div className="preview-pdf" ref={pdfRef}>
+      {pages.length ? (
+        <>
+          {pages.map((p) => (
+            <figure key={p.page} data-page={p.page} className={targetPage === p.page ? 'is-target' : undefined}>
+              <img src={p.dataUrl} alt={`Seite ${p.page}`} />
+              <figcaption className="quiet small">Seite {p.page} von {data.pageCount}</figcaption>
+            </figure>
+          ))}
+          {loadedMax < data.pageCount && (
+            <div className="preview-pdf-more">
+              <button type="button" className="btn" disabled={loadingMore} onClick={() => void loadMore()}>
+                {loadingMore
+                  ? 'Weitere Seiten werden geladen …'
+                  : nextFrom === nextTo
+                    ? `Seite ${nextFrom} laden (von ${data.pageCount})`
+                    : `Weitere Seiten laden (${nextFrom}–${nextTo} von ${data.pageCount})`}
+              </button>
+              {moreError && <p className="error-text small">{moreError}</p>}
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="preview-plain">{data.text || 'Kein Text gefunden (vermutlich ein Scan).'}</p>
+      )}
+    </div>
+  );
 }
 
 function LineNumbered({ text, code, prose, highlight }: { text: string; code?: boolean; prose?: boolean; highlight?: number }) {
@@ -351,7 +435,15 @@ function Changes() {
             </button>
             {c.change === 'moved' && <p className="quiet small">nach {c.to}</p>}
             {c.change === 'deleted' && c.to && <p className="quiet small">liegt im Papierkorb: {c.to}</p>}
-            {c.binary && c.change === 'modified' && <p className="quiet small">{c.noBackup ? 'Zu groß für eine Sicherung.' : 'Kein Text – Vorschau öffnen, um die Datei anzusehen.'}</p>}
+            {c.binary && c.change === 'modified' && (
+              <p className="quiet small">
+                {c.noBackup
+                  ? 'Zu groß für eine Sicherung.'
+                  : c.formatOnly
+                    ? 'Nur Gestaltung oder Objekte geändert – Vorschau öffnen, um die Datei anzusehen.'
+                    : 'Kein Text – Vorschau öffnen, um die Datei anzusehen.'}
+              </p>
+            )}
             {open === key && expandable && (
               <div className="change-diff">
                 <TrackChanges before={c.before ?? ''} after={c.after ?? ''} maxHeight={480} />

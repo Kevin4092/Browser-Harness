@@ -4,7 +4,7 @@
 import { errorResult, type OfficeEditSpec, type Tool, type ToolContext, wordHunks } from '@bh/agent-core';
 import { basename, extname, normalizePath } from '@bh/fs';
 import { diffLines } from 'diff';
-import { deckProblems, lookAt, rangeText } from './office-look.js';
+import { deckProblems, editCheck, lookAt, rangeText } from './office-look.js';
 import { loadImages } from './slides.js';
 import { bytesToBase64 } from './util.js';
 
@@ -76,14 +76,43 @@ const STRICT = `var cellApp = !!Api.GetSheets, slideApp = !!Api.GetPresentation;
     var r = o.apply(self, a); if (r === false) { var has = ''; try { has = ' Dieses Diagramm (' + self.GetChartType() + ') hat ' + self.GetAllSeries().length + ' Reihe(n).'; } catch (e) {} throw new Error(n + ' hat nicht geklappt: ' + (n === 'SetSeriesFill' ? 'SetSeriesFill("#RRGGBB", reihe ab 0).' + has : n === 'SetDataPointFill' ? 'SetDataPointFill("#RRGGBB", reihe ab 0, punkt ab 0).' + has : 'Farbe als "#RRGGBB".')); } return r; }; });
   /* Beschriftungen an Säulen und Kreissegmenten haben ein eigenes Format, das die API nicht erreicht. Zeigen sie Anteile, gehört zu einem Format ohne % der Wert */
   var relabel = function (l, f) { if (l && l.numFmt && l.numFmt.setFormatCode) { l.numFmt.setFormatCode(f); l.numFmt.setSourceLinked(false); if (l.setShowVal && (l.showPercent || l.showVal)) { var part = /%/.test(f) && l.showPercent; l.setShowPercent(!!part); l.setShowVal(!part); } return true; } return false; };
+  /* Nach größeren Werten oder längerem Format (z. B. T€ → €) Schrift der Säulenbeschriftungen nachregeln, sonst laufen sie ineinander */
+  var fitLabels = function (self) {
+    var c = self.Chart; if (!c || !c.getAllSeries) return;
+    var ct = self.GetChartType ? String(self.GetChartType()) : ''; if (ct && ct !== 'bar' && ct !== 'barStacked' && ct !== 'barPerc') return;
+    var w = self.GetWidth ? self.GetWidth() / 360000 : 0; if (!(w > 1)) return;
+    var ss = c.getAllSeries(), cats = 0, longest = 0, cur = 0;
+    ss.forEach(function (s) {
+      var l = s.dLbls; if (!l || !l.showVal) return;
+      var pts = s.getNumPts ? s.getNumPts() : []; if (pts.length > cats) cats = pts.length;
+      var f = (l.numFmt && l.numFmt.formatCode) || '#,##0', dec = (/\\.(0+)/.exec(f) || ['', ''])[1].length;
+      var unit = f.replace(/\\[[^\\]]*\\]/g, '').replace(/[0#.,;\\\\-]/g, '').replace(/"/g, '').trim();
+      pts.forEach(function (x) { var v = x && x.val !== undefined ? +x.val : +x; if (!isFinite(v)) return; var n = String(Math.abs(Math.round(v))).replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.').length + (v < 0 ? 1 : 0) + (dec ? dec + 1 : 0) + (unit ? unit.length + 1 : 0); if (n > longest) longest = n; });
+      var ps = l.txPr && l.txPr.content && l.txPr.content.Content;
+      if (ps) ps.forEach(function (p) { var sz = p.Pr && p.Pr.DefaultRunPr && p.Pr.DefaultRunPr.FontSize; if (sz > cur) cur = sz; });
+    });
+    if (!cats || !longest) return;
+    var room = ((w / 2.54) * 72 * 0.85) / (cats * (ss.length + 0.65));
+    var best = Math.floor((room / (longest * 0.64)) * 2) / 2;
+    if (cur && best >= cur) return;
+    if (best >= 7.5) {
+      ss.forEach(function (s) { var ps = s.dLbls && s.dLbls.txPr && s.dLbls.txPr.content && s.dLbls.txPr.content.Content; if (ps) ps.forEach(function (p) { var dr = p.Pr && p.Pr.DefaultRunPr; if (dr) { if (dr.SetFontSize) dr.SetFontSize(best); else dr.FontSize = best; } }); });
+    } else {
+      ss.forEach(function (s) { if (s.dLbls && s.dLbls.setShowVal) s.dLbls.setShowVal(false); });
+      var va = c.chart && c.chart.plotArea && c.chart.plotArea.valAx; if (va && va.bDelete) va.bDelete = false;
+    }
+  };
   var kilo = /T€|T\\$|TEUR|Tsd|Tausend|Mio|Mrd|Million|Milliard/i;
-  each(['SetSeriaValues'], function () { return function (o, self, a) { var r = o.apply(self, a); if (r !== false && self.Chart) self.Chart.bhValues = true; return r; }; });
-  each(['SetSeriaNumFormat', 'SetDataPointNumFormat'], function (n) { return function (o, self, a) { var c = self.Chart;
+  each(['SetTitle'], function () { return function (o, self, a) { if (typeof a[0] === 'string' && a[1] === undefined) a = [a[0], 14]; return o.apply(self, a); }; });
+  each(['SetSeriaName'], function () { return function (o, self, a) { if (typeof a[0] === 'number' && typeof a[1] === 'string') a = [a[1], a[0]]; var r = o.apply(self, a); if (self.Chart && self.Chart.handleUpdateInternalChart) self.Chart.handleUpdateInternalChart(); return r; }; });
+  each(['SetSeriaValues'], function () { return function (o, self, a) { if (typeof a[0] === 'number' && Array.isArray(a[1])) a = [a[1], a[0]]; var r = o.apply(self, a); if (r !== false && self.Chart) { self.Chart.bhValues = true; fitLabels(self); if (self.Chart.handleUpdateInternalChart) self.Chart.handleUpdateInternalChart(); } return r; }; });
+  each(['SetSeriaNumFormat', 'SetDataPointNumFormat'], function (n) { return function (o, self, a) { if (n === 'SetSeriaNumFormat' && typeof a[0] === 'number' && typeof a[1] === 'string') a = [a[1], a[0]]; var c = self.Chart;
     /* Aus 420 T€ dürfen nicht 420 € werden */
     if (c && c.getAllSeries && typeof a[0] === 'string' && !kilo.test(a[0]) && !/%/.test(a[0]) && !c.bhValues) c.getAllSeries().forEach(function (s) { var f = s.dLbls && s.dLbls.numFmt && s.dLbls.numFmt.formatCode, u = f && kilo.exec(f); if (u) throw new Error('Die Werte stehen in ' + u[0] + ' und wären mit diesem Format falsch. Rechne sie zuerst für jede Reihe um, z. B. diagramm.SetSeriaValues([420000, 480000], 0), dann das Format setzen und Texte wie „in ' + u[0] + '“ auf der Folie anpassen. Oder behalte die Einheit im Format.'); });
     var r = o.apply(self, a); if (!c || !c.getAllSeries || typeof a[0] !== 'string') return r;
     var point = n === 'SetDataPointNumFormat';
     c.getAllSeries().forEach(function (s) { var l = s.dLbls; if (!l || (a[1] !== undefined && s.idx !== a[1])) return; if (!point && relabel(l, a[0])) r = true; (l.dLbl || []).forEach(function (x) { if ((!point || x.idx === a[2]) && relabel(x, a[0])) r = true; }); });
+    fitLabels(self);
     if (c.handleUpdateInternalChart) c.handleUpdateInternalChart(); return r; }; });
   /* Ein Wert allein heißt an oder aus. Der Editor ändert dabei nicht, was an den Reihen selbst eingestellt ist */
   each(['SetShowDataLabels'], function () { return function (o, self, a) { var c = self.Chart, r = a.length > 1 ? o.apply(self, a) : true; if (!c || !c.getAllSeries) return o.apply(self, a);
@@ -282,7 +311,9 @@ const COLORS = `(function(){
 })();`;
 
 /** Für alle Arten: Methoden nachschlagen, Optionen prüfen, Bild aus dem Ordner */
-const COMMON = `_opts: function (f, ok, what) { if (!f || typeof f !== 'object') throw new Error(what + ' braucht Optionen wie {' + ok[0] + ': …}.'); var near = { size: 'pt', fontsize: 'pt', fontcolor: 'color', textcolor: 'color', background: 'fill', bg: 'fill', backgroundcolor: 'fill', fillcolor: 'fill', fontfamily: 'font', fontname: 'font', alignment: 'align', textalign: 'align', center: 'align', spacing: 'gap', spaceafter: 'gap', heading: 'style', numberformat: 'number', format: 'number', verticalalign: 'valign', border: 'line', width: 'w', height: 'h' }; for (var k in f) if (ok.indexOf(k) < 0) { var n = near[k.toLowerCase()]; throw new Error(what + ' kennt „' + k + '“ nicht' + (ok.indexOf(n) >= 0 ? ', nimm „' + n + '“' : '') + '. Möglich: ' + ok.join(', ') + '.'); } },
+const COMMON = `_opts: function (f, ok, what) { if (!f || typeof f !== 'object') throw new Error(what + ' braucht Optionen wie {' + ok[0] + ': …}.'); var near = { size: 'pt', fontsize: 'pt', fontcolor: 'color', textcolor: 'color', background: 'fill', bg: 'fill', backgroundcolor: 'fill', fillcolor: 'fill', colors: 'fill', palette: 'fill', fontfamily: 'font', fontname: 'font', alignment: 'align', textalign: 'align', center: 'align', spacing: 'gap', spaceafter: 'gap', heading: 'style', numberformat: 'number', numformat: 'number', format: 'number', verticalalign: 'valign', border: 'line', width: 'w', height: 'h', legendpos: 'legend', datalabels: 'labels' }; for (var k in f) if (ok.indexOf(k) < 0) { var n = near[k.toLowerCase()]; throw new Error(what + ' kennt „' + k + '“ nicht' + (ok.indexOf(n) >= 0 ? ', nimm „' + n + '“' : '') + '. Möglich: ' + ok.join(', ') + '.'); } },
+    _chartInfo: function (c) { var ch = c && c.Chart; if (!ch || !ch.getAllSeries) return undefined; var pt = function (x) { return x && typeof x === 'object' ? (x.val !== undefined ? x.val : x.v) : x; }; var cats, ss = ch.getAllSeries().map(function (s) { var tx = s.tx && ((s.tx.strRef && s.tx.strRef.strCache && s.tx.strRef.strCache.pts && pt(s.tx.strRef.strCache.pts[0])) || s.tx.val); if (!cats) { var cp = s.cat && s.cat.strRef && s.cat.strRef.strCache && s.cat.strRef.strCache.pts; if (cp) cats = cp.map(pt); } var vals = s.getNumPts ? s.getNumPts().map(pt) : undefined; var fmt = s.dLbls && s.dLbls.numFmt && s.dLbls.numFmt.formatCode; return { name: tx, values: vals, format: fmt }; }); return { type: c.GetChartType ? c.GetChartType() : undefined, categories: cats, series: ss }; },
+    _chartFormat: function (o, f) { this._opts(f, ['fill', 'title', 'legend', 'labels', 'number'], 'bh.format (Diagramm)'); if (f.fill) { if (Array.isArray(f.fill)) { var n = o.GetAllSeries ? o.GetAllSeries().length : 0; if (n === 1 && f.fill.length > 1) f.fill.forEach(function (c, i) { o.SetDataPointFill(c, 0, i); }); else f.fill.forEach(function (c, i) { o.SetSeriesFill(c, i); }); } else o.SetSeriesFill(f.fill); } if (f.title !== undefined) o.SetTitle(f.title ? String(f.title) : '', 14); if (f.legend !== undefined) o.SetLegendPos(f.legend === false ? 'none' : f.legend || 'none'); if (f.labels !== undefined) o.SetShowDataLabels(!!f.labels); if (f.number !== undefined) this.numbers(o, f.number); return o; },
     methods: function (o) { var r = []; for (var k in o) if (/^[A-Z]/.test(k) && typeof o[k] === 'function') r.push(k); r.toJSON = function () { return this.join(' '); }; r.toString = r.toJSON; return r; },
     _near: function (name) { var seen = {}, words = function (n) { return n.replace(/([A-Z])/g, ' $1').toLowerCase().trim().split(' ').map(function (w) { return w.replace(/s$/, ''); }); }, want = words(name), add = function (o, from) { for (var k in o) if (/^[A-Z]/.test(k) && typeof o[k] === 'function' && (!seen[k] || !seen[k].from)) seen[k] = { from: from }; }; add(Api, 'Api'); if (typeof AscBuilder !== 'undefined') for (var b in AscBuilder) if (AscBuilder[b] && AscBuilder[b].prototype) add(AscBuilder[b].prototype); [['Api.GetPresentation()', function () { return Api.GetPresentation(); }], ['einer Folie, z. B. Api.GetPresentation().GetSlideByIndex(0)', function () { return Api.GetPresentation().GetSlideByIndex(0); }], ['Api.GetActiveSheet()', function () { return Api.GetActiveSheet(); }], ['einem Bereich, z. B. Api.GetActiveSheet().GetRange("A1")', function () { return Api.GetActiveSheet().GetRange('A1'); }], ['Api.GetDocument()', function () { return Api.GetDocument(); }], ['einem Absatz', function () { return Api.GetDocument().GetElement(0); }]].forEach(function (f) { try { add(f[1](), f[0]); } catch (e) {} }); return Object.keys(seen).map(function (k) { var w = words(k), hit = want.filter(function (x) { return w.indexOf(x) >= 0; }); if (k === name) return seen[k].from ? [99, k + ' (an ' + seen[k].from + ')'] : [0, k]; return [hit.filter(function (x) { return !/^(get|set|add|all|by)$/.test(x); }).length * 3 + hit.length - w.length * 0.5, k]; }).filter(function (x) { return x[0] >= 2; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, 6).map(function (x) { return x[1]; }); },
     _type: function (t) { var all = { column: 'bar', bar: 'horizontalBar', line: 'lineNormal', area: 'area', pie: 'pie', doughnut: 'doughnut', scatter: 'scatter' }; if (t && !all[t]) throw new Error('Diagrammtyp „' + t + '“ gibt es nicht. Möglich: ' + Object.keys(all).join(', ') + '.'); return all[t || 'column']; },
@@ -296,9 +327,11 @@ const FORMAT = `_cells: function (t) { var o = [], w; for (var r = 0; (w = t.Get
       if (typeof o === 'number' && !Api.GetPresentation) { var at = o; o = Api.GetDocument().GetElement(at); if (!o) throw new Error('An Position ' + at + ' steht nichts. bh.outline() zeigt die Positionen.'); }
       var t = o && o.GetClassType ? o.GetClassType() : '';
       if (Array.isArray(o)) { o.forEach(function (x) { self.format(x, f); }); return o; }
-      if (!t) throw new Error('bh.format braucht einen Absatz, eine Form, eine Tabelle oder eine Liste davon.');
+      if (!t) throw new Error('bh.format braucht einen Absatz, eine Form, eine Tabelle, ein Diagramm oder eine Liste davon.');
+      if (t === 'chart') return this._chartFormat(o, f);
       this._opts(f, ['pt', 'color', 'bold', 'italic', 'underline', 'font', 'align', 'gap', 'style', 'bullet', 'fill', 'line', 'lineWidth', 'valign'], 'bh.format');
       if (f.pt !== undefined && !(+f.pt > 0)) throw new Error('pt ist eine Zahl wie 14, nicht „' + f.pt + '“.');
+      if (!Api.GetPresentation && !Api.GetSheets && f.pt !== undefined && +f.pt < 9) throw new Error('Schrift unter 9 pt ist in Word kaum lesbar (gewünscht: ' + f.pt + ' pt). Kürze lieber Text oder verringere Abstände mit {gap: 2}.');
       if (/^table/.test(t)) {
         var slides = !!Api.GetPresentation, cells = t === 'tableCell' ? [o] : [], rest = {}, wide = f.lineWidth || 1, none = f.line === 'keine';
         if (t === 'table') cells = this._cells(o); else if (t === 'tableRow') for (var n = 0; n < o.GetCellsCount(); n++) cells.push(o.GetCell(n));
@@ -312,7 +345,6 @@ const FORMAT = `_cells: function (t) { var o = [], w; for (var r = 0; (w = t.Get
         });
         return o;
       }
-      if (t === 'chart') { if (f.fill) o.SetSeriesFill(f.fill); for (var k in f) if (k !== 'fill') throw new Error('An Diagrammen färbt bh.format mit fill die Balken. Alles andere direkt: diagramm.SetLegendPos("bottom"), SetTitle("Titel", 14), SetLegendFontSize(12); bh.numbers für Zahlenformate.'); return o; }
       if (t === 'documentContent') { self.format(o.GetAllParagraphs(), f); return o; }
       if (o.GetDocContent) { if (f.valign) o.SetVerticalTextAlign(f.valign); if (f.fill) o.SetFill(f.fill === 'keine' ? Api.CreateNoFill() : f.fill); if (f.line) o.SetLine(f.line === 'keine' ? Api.CreateStroke(0, Api.CreateNoFill()) : Api.CreateStroke((f.lineWidth || 1) * 12700, f.line)); var c = o.GetDocContent(), text = {}; for (var k in f) if (!/^(fill|line|lineWidth|valign)$/.test(k)) text[k] = f[k]; if (c) self.format(c.GetAllParagraphs(), text); return o; }
       if (f.fill || f.line || f.valign) throw new Error('fill, line und valign gelten für Formen, Tabellen, Zeilen und Zellen. Absatzhintergrund: absatz.SetShd("clear", "#RRGGBB").');
@@ -353,7 +385,7 @@ const HELPERS: Record<LiveKind, string> = {
   xlsx: `{
     ${COMMON}
     _range: function (a) { var m = a.lastIndexOf('!'), all = Api.GetSheets(), names = all.map(function (s) { return s.GetName(); }); if (m < 0 && all.length > 1 && Api.__bhSheet) return Api.__bhSheet.GetRange(a); if (m < 0) { if (all.length > 1) throw new Error('Die Mappe hat mehrere Blätter. Schreib das Blatt dazu, z. B. "' + names[0] + '!' + a + '". Vorhanden: ' + names.join(', ')); return Api.GetActiveSheet().GetRange(a); } var n = a.slice(0, m).replace(/^'|'$/g, '').replace(/''/g, "'"), i = names.indexOf(n); if (i < 0) throw new Error('Das Blatt „' + n + '“ gibt es nicht. Vorhanden: ' + names.join(', ')); return all[i].GetRange(a.slice(m + 1)); },
-    format: function (r, f) { if (typeof r === 'string') r = this._range(r); this._opts(f, ['fill', 'color', 'bold', 'italic', 'underline', 'pt', 'font', 'align', 'valign', 'number', 'wrap'], 'bh.format'); if (f.fill) r.SetFillColor(f.fill === 'keine' ? 'No Fill' : f.fill); if (f.color) r.SetFontColor(f.color); if (f.bold !== undefined) r.SetBold(f.bold); if (f.italic !== undefined) r.SetItalic(f.italic); if (f.underline !== undefined) r.SetUnderline(f.underline ? 'single' : 'none'); if (f.wrap !== undefined) r.SetWrap(f.wrap); if (f.valign) r.SetAlignVertical(f.valign); if (f.pt) r.SetFontSize(f.pt); if (f.font) r.SetFontName(f.font); if (f.align) r.SetAlignHorizontal(f.align); if (f.number) r.SetNumberFormat(f.number); return r; },
+    format: function (r, f) { if (typeof r === 'string') r = this._range(r); if (r && r.GetClassType && r.GetClassType() === 'chart') return this._chartFormat(r, f); this._opts(f, ['fill', 'color', 'bold', 'italic', 'underline', 'pt', 'font', 'align', 'valign', 'number', 'wrap'], 'bh.format'); if (f.fill) r.SetFillColor(f.fill === 'keine' ? 'No Fill' : f.fill); if (f.color) r.SetFontColor(f.color); if (f.bold !== undefined) r.SetBold(f.bold); if (f.italic !== undefined) r.SetItalic(f.italic); if (f.underline !== undefined) r.SetUnderline(f.underline ? 'single' : 'none'); if (f.wrap !== undefined) r.SetWrap(f.wrap); if (f.valign) r.SetAlignVertical(f.valign); if (f.pt) r.SetFontSize(f.pt); if (f.font) r.SetFontName(f.font); if (f.align) r.SetAlignHorizontal(f.align); if (f.number) r.SetNumberFormat(f.number); return r; },
     where: function (a, test, f) { var self = this, r = this._range(a), v = r.GetValue2 ? r.GetValue2() : r.GetValue(), n = 0, m = /^(.*!)?\\$?([A-Z]+)\\$?(\\d+):\\$?([A-Z]+)/.exec(a); if (!m || !Array.isArray(v)) throw new Error('bh.where braucht einen Bereich mit mehreren Zeilen wie "A2:F9".'); v.forEach(function (row, i) { if (!test(row.map(function (x) { return x !== '' && x !== null && !isNaN(x) ? +x : x; }), i)) return; n++; self.format((m[1] || '') + m[2] + (+m[3] + i) + ':' + m[4] + (+m[3] + i), f); }); return n + ' Zeilen'; },
     outline: function () { return Api.GetSheets().map(function (s) { var u = s.GetUsedRange(), c = (s.GetAllCharts ? s.GetAllCharts() : []).map(function (c, i) { var x = c.Chart, t = '', r = []; try { t = x.chart.title.tx.rich.content.GetText().trim(); } catch (e) {} try { r = x.getAllSeries().map(function (y) { return y.val.numRef.f; }); } catch (e) {} return '\\n  Diagramm ' + i + (t ? ' „' + t + '“' : '') + (r.length ? ': ' + r.join(', ') : ''); }); return 'Blatt „' + s.GetName() + '“, ' + u.GetAddress(false, false) + c.join(''); }).join('\\n'); },
     image: function (path, col, row, w, h) { var i = this._img(path, w, h); Api.GetActiveSheet().AddImage(i[0], i[1], i[2], col || 0, 0, row || 0, 0); },
@@ -365,7 +397,7 @@ const HELPERS: Record<LiveKind, string> = {
     ${FORMAT}
     slide: function (n) { if (n && n.GetClassType) return n; var p = Api.GetPresentation(), s = typeof n === 'number' && n > 0 ? p.GetSlideByIndex(n - 1) : null; if (!s) throw new Error('Folie ' + n + ' gibt es nicht (vorhanden: 1 bis ' + p.GetSlidesCount() + ').'); return s; },
     shape: function (slide, k) { if (k === undefined) throw new Error('bh.shape(folie, form): Welche Form? Nummer ab 0 oder Text daraus, bh.outline() zeigt alle.'); var l = this.slide(slide).GetAllDrawings(), s = typeof k === 'number' ? l[k] : l.filter(function (d) { var c = d.GetDocContent && d.GetDocContent(); return d.GetName() === k || (c && c.GetText().indexOf(k) >= 0); })[0]; if (!s) throw new Error('Form „' + k + '“ gibt es auf dieser Folie nicht. bh.outline() zeigt alle.'); return s; },
-    outline: function () { var p = Api.GetPresentation(), o = [], cm = function (v) { return Math.round(v / 36000) / 10; }; for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).GetAllDrawings().forEach(function (s, k) { var c = s.GetDocContent && s.GetDocContent(); o.push({ slide: i + 1, shape: k, type: s.GetClassType(), x: cm(s.GetPosX()), y: cm(s.GetPosY()), w: cm(s.GetWidth()), h: cm(s.GetHeight()), text: c ? c.GetText().trim() : undefined }); }); return { width: cm(p.GetWidth()), height: cm(p.GetHeight()), shapes: o }; },
+    outline: function () { var self = this, p = Api.GetPresentation(), o = [], cm = function (v) { return Math.round(v / 36000) / 10; }; for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).GetAllDrawings().forEach(function (s, k) { var c = s.GetDocContent && s.GetDocContent(), t = s.GetClassType(); o.push({ slide: i + 1, shape: k, type: t, x: cm(s.GetPosX()), y: cm(s.GetPosY()), w: cm(s.GetWidth()), h: cm(s.GetHeight()), text: c ? c.GetText().trim() : undefined, chart: t === 'chart' ? self._chartInfo(s) : undefined }); }); return { width: cm(p.GetWidth()), height: cm(p.GetHeight()), shapes: o }; },
     background: function (n, color) { var p = Api.GetPresentation(); if (n === 'alle' || n === 'all') for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).SetBackground(color); else this.slide(n).SetBackground(color); },
     notes: function (n, text) { var s = this.slide(n), g = s.GetNotesPage && s.GetNotesPage(), b = g && g.GetBodyShape && g.GetBodyShape(); if (b) this.text(b, String(text).split('\\n')); else s.AddNotesText(String(text)); },
     font: function (name) { var self = this, p = Api.GetPresentation(); for (var i = 0; i < p.GetSlidesCount(); i++) { p.GetSlideByIndex(i).GetAllShapes().forEach(function (s) { var c = s.GetDocContent(); if (c) c.GetAllParagraphs().forEach(function (q) { q.SetFontFamily(name); }); }); p.GetSlideByIndex(i).GetAllTables().forEach(function (t) { self._cells(t).forEach(function (c) { c.GetContent().GetAllParagraphs().forEach(function (q) { q.SetFontFamily(name); }); }); }); } },
@@ -534,7 +566,7 @@ export const OfficeScriptTool: Tool<OfficeScriptInput> = {
   description: `Arbeitet live im Office-Editor neben dem Chat an einer .docx-, .xlsx- oder .pptx-Datei: JavaScript mit der Document-Builder-API (globales Objekt Api). Der Nutzer sieht die Änderung sofort und kann sie mit Strg+Z zurücknehmen; gespeichert wird von selbst. Nutze es für gezielte Änderungen, die OfficeEdit nicht kann: Formatierung, neue Absätze, Tabellen, Diagramme, einzelne Formen. Text oder Zellwerte ersetzen, Zeilen und Spalten in Tabellen einfügen oder streichen (Word und Excel): OfficeEdit, dort gehen Summen, Formeln und Diagramme mit. Ganze Folien neu gestalten, einfügen, umsortieren: SlidesEdit. Lies die Datei vorher mit Read; nimm für bestehende Office-Dateien nicht Python.
 Der Code ist ein Funktionsrumpf, synchron, ohne import und ohne Netz. return gibt Werte zurück, z. B. um erst etwas nachzusehen. Farben immer als "#RRGGBB".
 Nimm zuerst die Helfer bh.… (Maße in cm, Schrift in pt). Direkt in der API gelten EMU (1 cm = 360000; SetPosition und SetSize auf Folien nehmen auch cm), in Word und PowerPoint halbe Punkt (SetFontSize(24) = 12 pt) und Nummern ab 0 (nur Api.GetSlide(1) ist wie bei bh die erste Folie). return bh.methods(objekt) nennt alle Methoden eines Objekts; rate keine Namen.
-bh.format(ziel, {pt, color, bold, italic, font, align, gap, style, bullet}) gestaltet Text (gap: Abstand nach dem Absatz in pt; style: Name einer Word-Formatvorlage; bullet: true macht einen Aufzählungspunkt daraus, false wieder einen gewöhnlichen Absatz); ziel in Word: Position aus bh.outline(), Absatz, Fundstelle, Tabelle, Zeile, Zelle oder eine Liste davon, in PowerPoint: Form, Tabelle, Zeile oder Zelle (Tabellen und Formen auch fill, line, lineWidth), in Excel: Bereich "A1:C1", bei mehreren Blättern "Blatt!A1:C1" (auch fill, number). bh.numbers(diagramm, "#,##0.00 €") setzt das Zahlenformat eines Diagramms; Formate immer englisch schreiben, angezeigt wird 1.240,50 €. Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
+bh.format(ziel, {pt, color, bold, italic, font, align, gap, style, bullet}) gestaltet Text (gap: Abstand nach dem Absatz in pt; style: Name einer Word-Formatvorlage; bullet: true macht einen Aufzählungspunkt daraus, false wieder einen gewöhnlichen Absatz); ziel in Word: Position aus bh.outline(), Absatz, Fundstelle, Tabelle, Zeile, Zelle oder eine Liste davon, in PowerPoint: Form, Tabelle, Zeile oder Zelle (Tabellen und Formen auch fill, line, lineWidth), in Excel: Bereich "A1:C1", bei mehreren Blättern "Blatt!A1:C1" (auch fill, number). Vorhandene Diagramme in einem Zug: bh.format(diagramm, {fill, title, legend, labels, number}) (fill als "#RRGGBB" oder Liste je Reihe/Segment, legend: "bottom"|"right"|"none", labels: true|false, number: '#,##0 "€"'); Formate immer englisch schreiben, angezeigt wird 1.240,50 €. Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
 Word:
   return bh.outline() // Übersicht mit Positionen und Formatvorlagen
   bh.paragraph("§ 4 Schluss", "Heading 2"); bh.paragraph("Text"); bh.table([["Artikel","Preis"],["Schraube","0,45 €"]]); bh.image("bilder/plan.png", 16); // ans Ende, mit Position als letztem Wert dort; bh.font("Montserrat") für das ganze Dokument
@@ -555,12 +587,12 @@ Excel:
   var s = Api.GetActiveSheet(); /* oder Api.GetSheet("Name"), Api.AddSheet("Neu") */ s.GetRange("B2").SetValue(12.5); s.GetRange("B9").SetValue("=SUM(B2:B8)"); s.GetRange("A1:C2").SetValue([["a","b",1],["c","d",2]]);
   s.SetColumnWidth(0, 20) /* die Breiten passen nach dem Erstellen schon */; s.GetUsedRange().GetValue()
 PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein Bild der geänderten Folien):
-  return bh.outline() // alle Formen mit Text, Lage und Größe
+  return bh.outline() // alle Formen mit Text, Lage, Größe und Diagrammdaten (Kategorien, Reihen, Werte, Format)
   bh.format(bh.shape(2, 0), {pt: 32, color: "#FFFFFF", fill: "#123456"}); // Form 0 auf Folie 2; statt der Nummer geht auch ein Stück Text der Form
   bh.background(2, "#0B1220"); /* oder "alle" */ bh.text(bh.shape(2, 1), ["Zeile 1", "Zeile 2"]); /* Text ersetzen, Gestaltung bleibt */ bh.notes(2, "Notiz");
   bh.box(2, {x: 2, y: 5, w: 8, h: 3, fill: "#E30613", color: "#FFFFFF", text: "Kasten", pt: 18, round: true}); // ohne fill: freier Text; ohne x und y sucht sich der Kasten Platz unter dem Inhalt
   bh.image(2, "bilder/schloss.png", 20, 4, 10); /* x, y, Breite */ bh.chart(2, "column", ["Q1","Q2"], {"Umsatz": [120, 140]}, 2, 4.5, 21, 12); /* x, y, Breite, Höhe */ bh.table(2, [["Artikel","Preis"],["Schraube","0,45 €"]], 2, 5, 20); bh.font("Montserrat");
-  var c = bh.slide(2).GetAllCharts()[0]; c.SetSeriesFill("#1E5631", 0); /* Reihe ab 0 */ c.SetDataPointFill("#ED7D31", 0, 3); /* Reihe, Punkt oder Kreissegment ab 0 */ c.SetLegendPos("bottom"); bh.numbers(c, '#,##0 "€"'); // vorhandene Diagramme
+  var c = bh.slide(2).GetAllCharts()[0]; bh.format(c, {fill: ["#1E5631", "#ED7D31"], title: "Umsatz", legend: "bottom", labels: true, number: '#,##0 "€"'}); /* einzelner Punkt: c.SetDataPointFill("#ED7D31", 0, 3) */
   var f = bh.slide(1); f.Duplicate(); f.Delete(); var s = bh.shape(1, 0); s.SetPosition(x, y); s.SetSize(b, h); s.Delete(); // auch hier cm`,
   parameters: {
     type: 'object',
@@ -568,21 +600,22 @@ PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein 
       path: { type: 'string', description: 'Die .docx-, .xlsx- oder .pptx-Datei; sie wird bei Bedarf geöffnet' },
       code: { type: 'string', description: 'JavaScript mit der Document-Builder-API' },
       images: { type: 'array', items: { type: 'string' }, description: 'Pfade der Bilder, die das Skript mit bh.image einfügt' },
-      description: { type: 'string', description: 'Was sich ändert, in wenigen Worten auf Deutsch' },
+      description: { type: 'string', description: 'Was sich ändert, in wenigen Worten auf Deutsch (erscheint in der Rückfrage an den Nutzer)' },
     },
-    required: ['path', 'code'],
+    required: ['path', 'code', 'description'],
   },
   isEnabled: ({ services, isSubagent }) => !!services.liveOffice && !isSubagent,
   paths: (i) => [i.path, ...(i.images ?? [])],
-  title: (i) => i.description || basename(i.path),
+  title: (i) => i.description?.trim() || summarizeScript(i.code, i.path),
   async validate(i, ctx) {
     const p = normalizePath(i.path);
     if (!liveKind(p)) return 'OfficeScript arbeitet nur mit .docx-, .xlsx- und .pptx-Dateien.';
+    if (!i.description?.trim()) return 'description fehlt: Beschreibe in wenigen Worten auf Deutsch, was das Skript ändert.';
     if (!(await ctx.fs.stat(p))) return `${p} gibt es nicht. Neue Dokumente erstellt CreateDocument.`;
     if (!ctx.workspace.wasRead(p)) return `Lies ${p} zuerst mit Read, bevor du die Datei änderst.`;
     return ctx.workspace.staleReason(p);
   },
-  preview: async (i) => ({ type: 'code', language: 'javascript', code: i.code, description: i.description }),
+  preview: async (i) => ({ type: 'code', language: 'javascript', code: i.code, description: i.description?.trim() || summarizeScript(i.code, i.path) }),
   async run(i, ctx) {
     const p = normalizePath(i.path);
     const kind = liveKind(p)!;
@@ -622,10 +655,24 @@ PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein 
           look = seen.images;
         }
       } else if (!changed) out.push('Wie es aussieht, zeigt dir DocumentView.');
+      if (changed && kind !== 'xlsx') out.push(...(await editCheck(ctx, before, after)));
     }
     return { content: out.join('\n'), images: look, isError: !!error || undefined, ...(r.bytes || r.unsaved ? {} : { unchanged: true }), ...(changed ? { display: { type: 'diff' as const, path: p, before, after } } : {}) };
   },
 };
+
+/** Kurze deutsche Zusammenfassung, falls das Modell keine Beschreibung liefert */
+export function summarizeScript(code: string, path: string): string {
+  const parts: string[] = [];
+  if (/\bbh\.outline\s*\(/.test(code) && !/\b(bh\.(format|row|cell|table|paragraph|box|chart|image|background|text|notes|font|numbers)|Set[A-Z]|Add[A-Z]|Remove|Delete)\b/.test(code)) return `Aufbau von ${basename(path)} auslesen`;
+  if (/\b(bh\.chart|GetAllCharts|SetSeriesFill|SetDataPointFill|SetLegendPos|bh\.numbers)\b/.test(code)) parts.push('Diagramm anpassen');
+  if (/\b(bh\.(table|row|cell)|CreateTable)\b/.test(code)) parts.push('Tabelle bearbeiten');
+  if (/\b(bh\.format|bh\.font|SetFont|SetColor|SetFill|SetBold|SetShd)\b/.test(code)) parts.push('Gestaltung anpassen');
+  if (/\b(bh\.(paragraph|text|box|addSlide)|AddText|SearchAndReplace)\b/.test(code)) parts.push('Inhalt bearbeiten');
+  if (/\b(bh\.image|CreateImage)\b/.test(code)) parts.push('Bild einfügen');
+  if (/\b(bh\.background|SetBackground)\b/.test(code)) parts.push('Hintergrund ändern');
+  return parts.length ? parts.slice(0, 2).join(' und ') : `${basename(path)} bearbeiten`;
+}
 
 /** Was kleineren Modellen nach den häufigsten Fehlern weiterhilft */
 function hint(error: string, near?: string[], table = false): string {

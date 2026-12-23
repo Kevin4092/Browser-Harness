@@ -30,7 +30,15 @@ export function permissionHeading(req: PermissionRequest): { node: ReactNode; da
     case 'binary':
       return { node: p.exists ? <>Darf ich {b(base(p.path))} überschreiben?</> : <>Darf ich {b(base(p.path))} anlegen?</>, danger: danger || p.exists };
     case 'code':
-      return { node: p.language === 'python' ? <>Darf ich dieses Python-Programm ausführen?</> : p.language === 'javascript' ? <>Darf ich das im Dokument ändern{p.description ? <>: {b(p.description)}</> : null}?</> : <>Darf ich diesen Befehl ausführen?</>, danger };
+      return {
+        node:
+          p.language === 'python'
+            ? <>Darf ich dieses Python-Programm ausführen?</>
+            : p.language === 'javascript'
+              ? <>Darf ich {req.paths[0] ? b(base(req.paths[0])) : 'das Dokument'} ändern{p.description ? <>: {b(p.description)}</> : null}?</>
+              : <>Darf ich diesen Befehl ausführen?</>,
+        danger,
+      };
     case 'text':
       if (req.toolName === 'BrowserAct') return { node: <>Darf ich das im Browser tun: {b(req.title)}?</>, danger: danger || !!req.always };
       if (req.toolName === 'BrowserFill') return { node: <>Darf ich diese Felder im Browser ausfüllen?</>, danger };

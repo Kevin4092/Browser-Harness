@@ -1,6 +1,7 @@
 /** Office-Dateien ansehen: Seiten als Bild für Modelle, die sehen können, dazu eine Prüfung der Folien für alle. */
 import { errorResult, type Tool, type ToolContext, type ToolResult, urlsIn } from '@bh/agent-core';
 import { basename, extname, normalizePath } from '@bh/fs';
+import { diffLines } from 'diff';
 import { parsePageList } from './util.js';
 
 const KINDS = new Set(['docx', 'xlsx', 'pptx']);
@@ -37,10 +38,23 @@ export async function claimsToCheck(ctx: ToolContext, text: string): Promise<str
 }
 
 /** Quellen, die das Modell nur aus der Trefferliste oder aus dem Gedächtnis kennt */
-export function unreadSources(ctx: ToolContext, text: string): string {
+export function unreadSources(ctx: ToolContext, text: string, ignore?: Set<string>): string {
   const at = text.search(/^.{0,20}\b(Quellen?|Quellenangaben|Quellenverzeichnis|Literatur|Nachweise)\b/im);
-  const open = at < 0 ? [] : [...new Set(ctx.urls?.unread(urlsIn(text.slice(at))) ?? [])].slice(0, 8);
+  const inline = [...text.matchAll(/^.{0,20}\bQuelle(?:n)?\s*:\s*.+$/gim)].map((m) => m[0]).join('\n');
+  const raw = [...(at < 0 ? [] : urlsIn(text.slice(at))), ...urlsIn(inline)];
+  const fresh = ignore?.size ? raw.filter((u) => !ignore.has(u)) : raw;
+  const open = [...new Set(ctx.urls?.unread(fresh) ?? [])].slice(0, 8);
   return open.length ? `Diese Quellen nennst du, hast sie aber nicht geöffnet. Lies sie jetzt (WebFetch) und vergleiche, oder nimm sie aus dem Dokument:\n${open.map((u) => `- ${u}`).join('\n')}` : '';
+}
+
+/** Prüfliste auch nach späteren Änderungen: nur für neu hinzugekommene Texte und Quellen */
+export async function editCheck(ctx: ToolContext, before: string, after: string): Promise<string[]> {
+  const added = diffLines(before, after).filter((c) => c.added).map((c) => c.value).join('');
+  if (!added.trim()) return [];
+  const beforeUrls = new Set(urlsIn(before));
+  const unread = unreadSources(ctx, after, beforeUrls);
+  const claims = added.trim().length > 15 ? await claimsToCheck(ctx, added) : '';
+  return [unread, claims].filter(Boolean);
 }
 
 /** Alle Texte aus einer verschachtelten Angabe, z. B. den Folien */

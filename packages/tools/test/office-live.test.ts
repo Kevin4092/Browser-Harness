@@ -3,7 +3,7 @@ import { Agent, autoHost, MemoryTextCache, type LiveOfficeService, type Tool } f
 import { createDocumentService } from '@bh/documents';
 import { MemoryFs } from '@bh/fs';
 import { profileFor, ScriptedModel } from '@bh/model-client';
-import { createDefaultTools, editScript, liveKind, type LiveKind, OfficeScriptTool, readScriptResult, selectionScript, wrapScript } from '../src/index.js';
+import { createDefaultTools, editScript, liveKind, type LiveKind, OfficeScriptTool, readScriptResult, selectionScript, summarizeScript, wrapScript } from '../src/index.js';
 
 const KINDS: LiveKind[] = ['docx', 'xlsx', 'pptx'];
 
@@ -310,12 +310,49 @@ describe('readScriptResult', () => {
 
     it('färbt Diagramme: ohne Nummer alle Reihen, auch mit vertauschten Angaben', () => {
       const seen: unknown[] = [];
-      class Chart { GetClassType() { return 'chart'; } SetSeriesFill(_f: unknown, n: number) { if (n > 1) return false; seen.push(n); return true; } SetLegendPos(v: string) { seen.push(v); return true; } }
+      class Chart {
+        GetClassType() { return 'chart'; }
+        GetAllSeries() { return [0, 1]; }
+        SetSeriesFill(_f: unknown, n: number) { if (n > 1) return false; seen.push(['reihe', n]); return true; }
+        SetDataPointFill(_f: unknown, s: number, p: number) { seen.push(['punkt', s, p]); return true; }
+        SetLegendPos(v: string) { seen.push(['legende', v]); return true; }
+        SetTitle(t: string, sz: number) { seen.push(['titel', t, sz]); }
+        SetShowDataLabels(v: boolean) { seen.push(['werte', v]); return true; }
+        SetAxieNumFormat(f: string, a: string) { if (a === 'left') seen.push(['format', f]); }
+        SetSeriaNumFormat() { return true; }
+      }
       vi.stubGlobal('AscBuilder', { ApiChart: Chart });
       const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }));
       expect(run('bh.format(Api.c, {fill: "#ED7D31"}); Api.c.SetSeriesFill(1, "#ED7D31"); Api.c.SetLegendPos("b");')).toEqual({ ok: null });
-      expect(seen).toEqual([0, 1, 1, 'bottom']);
-      expect(run('bh.format(Api.c, {pt: 12});').error).toContain('SetLegendPos');
+      expect(seen).toEqual([['reihe', 0], ['reihe', 1], ['reihe', 1], ['legende', 'bottom']]);
+      seen.length = 0;
+      expect(run('bh.format(Api.c, {fill: ["#1E5631", "#ED7D31"], title: "Umsatz", legend: "right", labels: false, number: "#,##0 €"});')).toEqual({ ok: null });
+      expect(seen).toEqual([['reihe', 0], ['reihe', 1], ['titel', 'Umsatz', 14], ['legende', 'right'], ['werte', false], ['format', '#,##0 €']]);
+      expect(run('bh.format(Api.c, {pt: 12});').error).toContain('bh.format (Diagramm)');
+      expect(run('bh.format(Api.c, {colors: ["#111111"]});').error).toContain('nimm „fill“');
+    });
+
+    it('färbt bei einreihigen Diagrammen per Liste einzelne Punkte und schützt Word vor winziger Schrift', () => {
+      const seen: unknown[] = [];
+      class Chart {
+        GetClassType() { return 'chart'; }
+        GetAllSeries() { return [0]; }
+        SetDataPointFill(_f: unknown, s: number, p: number) { seen.push([s, p]); return true; }
+        SetSeriesFill() { return true; }
+      }
+      class Paragraph {
+        GetClassType() { return 'paragraph'; }
+        SetFontSize(n: number) { seen.push(['pt', n]); }
+      }
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart, ApiParagraph: Paragraph });
+      const runSlide = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }));
+      expect(runSlide('bh.format(Api.c, {fill: ["#112233", "#445566"]});')).toEqual({ ok: null });
+      expect(seen).toEqual([[0, 0], [0, 1]]);
+      seen.length = 0;
+      const runWord = (code: string) => JSON.parse(evaluate(wrapScript(code, 'docx', { helpers: true }), { ...colors, GetDocument: () => ({}), p: new Paragraph() }));
+      expect(runWord('bh.format(Api.p, {pt: 7});').error).toContain('unter 9 pt');
+      expect(runWord('bh.format(Api.p, {pt: 9});')).toEqual({ ok: null });
+      expect(seen).toEqual([['pt', 18]]);
     });
 
     it('zeichnet Diagramme nach dem Färben neu und nennt bei falscher Reihe die vorhandenen', () => {
@@ -383,6 +420,69 @@ describe('readScriptResult', () => {
       expect(run("bh.numbers(Api.c, '#,##0.0 \"T€\"');")).toEqual({ ok: null });
       expect(run("Api.c.SetSeriaValues([420000], 0); bh.numbers(Api.c, '#,##0 €');")).toEqual({ ok: null });
       expect(numFmt.formatCode).toBe('#,##0 €');
+    });
+
+    it('verkleinert Säulenbeschriftungen nach Umrechnung oder blendet sie bei Platzmangel zugunsten der Achse aus', () => {
+      const makeSeries = (pts: number[], size: number) => {
+        const dr = { FontSize: size, SetFontSize(v: number) { this.FontSize = v; } };
+        const dLbls = {
+          showVal: true,
+          numFmt: { formatCode: '#,##0 "T€"', setFormatCode(v: string) { this.formatCode = v; }, setSourceLinked() {} },
+          txPr: { content: { Content: [{ Pr: { DefaultRunPr: dr } }] } },
+          setShowVal(v: boolean) { this.showVal = v; },
+          setShowPercent() {},
+        };
+        return { idx: 0, pts, dr, dLbls, getNumPts() { return this.pts; } };
+      };
+      const s1 = makeSeries([420, 480, 510, 590], 16);
+      const s2 = makeSeries([460, 530, 580, 640], 16);
+      const valAx = { bDelete: true };
+      class Chart {
+        width = 30.67 * 360000;
+        Chart = { getAllSeries: () => [s1, s2], chart: { plotArea: { valAx } }, handleUpdateInternalChart() {} };
+        GetChartType() { return 'bar'; }
+        GetWidth() { return this.width; }
+        GetAllSeries() { return [s1, s2]; }
+        SetSeriaValues(v: number[], i: number) { ([s1, s2][i]!).pts = v; return true; }
+        SetSeriaNumFormat() { return true; }
+        SetAxieNumFormat() { return true; }
+      }
+      const chart = new Chart();
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: chart }));
+      expect(run('Api.c.SetSeriaValues([420000, 480000, 510000, 590000], 0); Api.c.SetSeriaValues([460000, 530000, 580000, 640000], 1); bh.numbers(Api.c, "#,##0 €");')).toEqual({ ok: null });
+      expect(s1.dr.FontSize).toBeLessThan(16);
+      expect(s1.dr.FontSize).toBeGreaterThanOrEqual(7.5);
+      expect(s1.dLbls.showVal).toBe(true);
+      // Auf sehr schmaler Fläche weicht die Beschriftung der Wertachse
+      chart.width = 8 * 360000;
+      expect(run('bh.numbers(Api.c, "#,##0.00 €");')).toEqual({ ok: null });
+      expect(s1.dLbls.showVal).toBe(false);
+      expect(valAx.bDelete).toBe(false);
+    });
+
+    it('zeigt Diagrammwerte, Kategorien und Format direkt in bh.outline()', () => {
+      const series = { tx: { strRef: { strCache: { pts: [{ val: '2026' }] } } }, cat: { strRef: { strCache: { pts: [{ val: 'Q1' }, { val: 'Q2' }] } } }, getNumPts: () => [{ val: 420 }, { val: 480 }], dLbls: { numFmt: { formatCode: '#,##0 "T€"' } } };
+      const chart = { GetClassType: () => 'chart', GetChartType: () => 'bar', GetPosX: () => 0, GetPosY: () => 0, GetWidth: () => 3600000, GetHeight: () => 3600000, Chart: { getAllSeries: () => [series] } };
+      const slide = { GetAllDrawings: () => [chart] };
+      const pres = { GetWidth: () => 12192000, GetHeight: () => 6858000, GetSlidesCount: () => 1, GetSlideByIndex: () => slide };
+      const res = JSON.parse(evaluate(wrapScript('return bh.outline();', 'pptx', { helpers: true }), { ...colors, GetPresentation: () => pres }));
+      expect(res.ok.shapes[0].chart).toEqual({ type: 'bar', categories: ['Q1', 'Q2'], series: [{ name: '2026', values: [420, 480], format: '#,##0 "T€"' }] });
+    });
+
+    it('nimmt bei SetSeriaValues, SetSeriaNumFormat, SetSeriaName vertauschte Angaben und bei SetTitle Standardgröße', () => {
+      const seen: unknown[] = [];
+      class Chart {
+        Chart = { getAllSeries: () => [], handleUpdateInternalChart() {} };
+        SetSeriaValues(v: unknown, i: unknown) { seen.push(['val', v, i]); return true; }
+        SetSeriaNumFormat(f: unknown, i: unknown) { seen.push(['fmt', f, i]); return true; }
+        SetSeriaName(n: unknown, i: unknown) { seen.push(['name', n, i]); return true; }
+        SetTitle(t: unknown, sz: unknown) { seen.push(['title', t, sz]); return true; }
+      }
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }));
+      expect(run('Api.c.SetSeriaValues(0, [100, 200]); Api.c.SetSeriaNumFormat(0, "#,##0 €"); Api.c.SetSeriaName(1, "2026"); Api.c.SetTitle("Umsatz");')).toEqual({ ok: null });
+      expect(seen).toEqual([['val', [100, 200], 0], ['fmt', '#,##0 €', 0], ['name', '2026', 1], ['title', 'Umsatz', 14]]);
     });
 
     it('GetSlide zählt wie bh.outline ab 1', () => {
@@ -652,7 +752,14 @@ describe('OfficeEdit bei geöffnetem Dokument', () => {
 });
 
 describe('OfficeScript', () => {
-  const script = (code = 'return 1') => ({ name: 'OfficeScript', arguments: { path: 'a.docx', code } });
+  const script = (code = 'return 1', description = 'Teständerung') => ({ name: 'OfficeScript', arguments: { path: 'a.docx', code, description } });
+
+  it('verlangt eine deutsche Beschreibung und fasst Skripte zur Not selbst zusammen', async () => {
+    const out = await agentRun(await folder(), { name: 'OfficeScript', arguments: { path: 'a.docx', code: 'return 1' } }, live(async () => ({ result: '{"ok":1}' })).service);
+    expect(out).toMatch(/description/i);
+    expect(summarizeScript('return bh.outline()', 'Angebot.docx')).toContain('Aufbau von Angebot.docx');
+    expect(summarizeScript('bh.format(c, {fill: "#111111"}); bh.numbers(c, "0 €")', 'Bericht.pptx')).toContain('Diagramm anpassen');
+  });
 
   it('meldet Rückgabe und Textänderungen', async () => {
     const bytes = await word('Stand neu');

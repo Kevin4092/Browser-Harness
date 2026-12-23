@@ -176,6 +176,8 @@ export interface FileChange {
   before?: string;
   after?: string;
   binary?: boolean;
+  /** Office-Datei, deren Text gleich blieb (nur Gestaltung oder Objekte geändert) */
+  formatOnly?: boolean;
   /** keine Sicherung (zu groß) */
   noBackup?: boolean;
 }
@@ -251,8 +253,9 @@ export interface WorkerApi {
   rewindPreview(arg: { turn: number }): Promise<{ paths: string[]; conversationExact: boolean }>;
   rewind(arg: { turn: number; files: boolean; conversation: boolean }): Promise<{ restored: string[]; warnings: string[]; session: SessionSnapshot }>;
   compact(arg: { instructions?: string }): Promise<SessionSnapshot>;
-  sessionChanges(arg: Record<string, never>): Promise<FileChange[]>;
+  sessionChanges(arg: { full?: boolean }): Promise<FileChange[]>;
   preview(arg: { path: string }): Promise<PreviewData>;
+  previewPdfPages(arg: { path: string; from: number; to: number }): Promise<{ page: number; dataUrl: string }[]>;
   extractText(arg: { path: string }): Promise<{ text: string; kind: string }>;
   readFile(arg: { path: string }): Promise<ArrayBuffer>;
   exportPdf(arg: { path: string }): Promise<ArrayBuffer>;

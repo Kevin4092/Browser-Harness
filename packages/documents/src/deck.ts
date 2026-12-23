@@ -204,10 +204,17 @@ class Deck {
     // Bei Hintergrundbildern sagt das Farbschema wenig; die Schriftfarbe des Masters verrät, ob es hell oder dunkel ist
     const styled = path(master, 'txStyles/bodyStyle/lvl1pPr/defRPr/solidFill');
     const ink = drawingColor(styled, colors, map);
-    const picture = !!path(back, 'bgPr/blipFill') || !!path(back, 'bgPr/gradFill') || (kid(back, 'bgRef') && Number(kid(back, 'bgRef')!.getAttribute('idx')) > 1001);
-    const dark = picture && ink ? luminance(ink) > 0.4 : luminance(background) < 0.25;
     const size = kid(await this.root('ppt/presentation.xml'), 'sldSz');
     const slide = { w: Number(size?.getAttribute('cx') ?? 12_192_000) / 360_000, h: Number(size?.getAttribute('cy') ?? 6_858_000) / 360_000 };
+    const bgPic = [master, layout.root].some((r) =>
+      childEls(path(r, 'cSld/spTree') ?? r).some((e) => {
+        if (e.localName !== 'pic') return false;
+        const ext = path(e, 'spPr/xfrm/ext');
+        return !!ext && (Number(ext.getAttribute('cx')) / 360_000) * (Number(ext.getAttribute('cy')) / 360_000) >= slide.w * slide.h * 0.7;
+      }),
+    );
+    const picture = bgPic || !!path(back, 'bgPr/blipFill') || !!path(back, 'bgPr/gradFill') || (kid(back, 'bgRef') && Number(kid(back, 'bgRef')!.getAttribute('idx')) > 1001);
+    const dark = picture && ink ? luminance(ink) > 0.4 : luminance(background) < 0.25;
     const boxOf = (root: El, types: string[]): Box | undefined => {
       for (const p of Deck.placeholders(root)) {
         const x = types.includes(p.type) ? path(p.sp, 'spPr/xfrm') : undefined;
