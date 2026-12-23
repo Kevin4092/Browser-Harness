@@ -55,6 +55,8 @@ interface Doc {
   /** Inhalt des alten Stands, um die Änderungen des neuen zu zeigen */
   before?: Promise<unknown>;
   slide?: number;
+  /** Bis dahin nimmt sich der Editor den Fokus nur selbst, geklickt hat niemand */
+  startsUntil: number;
   /** Zeiger und Rahmen des Agenten */
   pointer?: { stop(): void };
   /** Verlauf beim letzten geprüften Stand (MARK) */
@@ -85,6 +87,10 @@ const XLSX_SETTLE_MS = 2500;
 const TRANSFER_MS = 6000;
 /** Neuer Stand liegt fertig unter dem alten: kurz Zeit zum Zeichnen */
 const SWAP_MS = 250;
+/** So lange nach dem Öffnen greift der Editor noch von selbst nach dem Fokus */
+const START_FOCUS_MS = 1500;
+/** Großzügig: Beim Start des Editors stockt die Seite, und zwischen Verlust und Meldung vergeht Zeit */
+const LOST_MS = 3000;
 const OPEN_TIMEOUT_MS = 45_000;
 const RUN_TIMEOUT_MS = 60_000;
 
@@ -118,12 +124,15 @@ export class OfficeEditors {
   private slot?: { path: string; el: HTMLElement };
 
   private wasFocused = false;
+  private lost?: { el: HTMLElement; at: number };
 
   constructor(private deps: Deps) {
     // Ohne Browserfenster (z. B. in Tests) gibt es nichts zu beobachten
     if (typeof window === 'undefined') return;
     setInterval(() => this.watchSelection(), 700);
     addEventListener('message', (e) => this.onMessage(e));
+    addEventListener('focusout', (e) => (this.lost = { el: e.target as HTMLElement, at: Date.now() }));
+    addEventListener('blur', () => setTimeout(() => this.keepFocus()));
     addEventListener('beforeunload', (e) => {
       if (![...this.docs.values()].some((d) => d.unsaved || d.busy)) return;
       void this.flush();
@@ -156,6 +165,7 @@ export class OfficeEditors {
       busy: false,
       transfers: 0,
       changedAt: 0,
+      startsUntil: Infinity,
       unsaved: false,
       running: 0,
       previous,
@@ -163,6 +173,7 @@ export class OfficeEditors {
       settle: (good, error) => {
         if (doc.state.status !== 'loading') return;
         this.update(doc, { status: good ? 'ready' : 'failed', error });
+        doc.startsUntil = Date.now() + START_FOCUS_MS;
         if (good) {
           void this.applyTheme(doc);
           void this.ask(doc, MARK, false).then((m) => (doc.mark ??= m));
@@ -267,7 +278,10 @@ export class OfficeEditors {
     doc.previous = undefined;
     const focused = this.hasFocus(old);
     this.teardown(old);
-    if (focused) (doc.el.querySelector('iframe') as HTMLElement | null)?.focus?.();
+    if (focused) {
+      doc.startsUntil = 0;
+      (doc.el.querySelector('iframe') as HTMLElement | null)?.focus?.();
+    }
     this.place();
     this.publish();
   }
@@ -523,9 +537,13 @@ export class OfficeEditors {
         const raw = await this.ask(doc, boxesScript(go), false);
         return typeof raw === 'string' ? (JSON.parse(raw) as Box[]) : [];
       };
-      await places(!this.hasFocus(doc));
-      await wait(120);
-      const boxes = mergeBoxes(await places(false));
+      let boxes: Box[] = [];
+      // Word springt kurz nach dem Skript noch einmal zur Schreibmarke zurück
+      for (let i = 0; i < 4 && !boxes.length; i++) {
+        await places(!this.hasFocus(doc));
+        await wait(120);
+        boxes = mergeBoxes(await places(false));
+      }
       if (!boxes.length || this.slot?.path !== doc.path || this.docs.get(doc.path) !== doc) return;
       doc.pointer?.stop();
       const shown = showBoxes(doc.el, boxes);
@@ -599,6 +617,15 @@ export class OfficeEditors {
     if (!changed) return;
     await wait(300);
     if (this.docs.get(doc.path) === doc) await this.ask(doc, REPAINT, false);
+  }
+
+  /** Beim Öffnen reißt der Editor den Fokus an sich; wer gerade im Chat tippt, schriebe sonst ins Dokument */
+  private keepFocus(): void {
+    const frame = document.activeElement;
+    const doc = [...this.docs.values()].find((d) => frame && d.el.contains(frame));
+    if (!doc || Date.now() > doc.startsUntil || (doc.state.status === 'ready' && frame!.matches(':hover'))) return;
+    if (this.lost && this.lost.el.isConnected && Date.now() - this.lost.at < LOST_MS) this.lost.el.focus({ preventScroll: true });
+    else (frame as HTMLElement).blur();
   }
 
   private hasFocus(doc: Doc): boolean {
