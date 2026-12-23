@@ -98,6 +98,8 @@ const HELPERS: Record<LiveKind, string> = {
     ${COMMON}
     _range: function (a) { var m = a.lastIndexOf('!'), all = Api.GetSheets(), names = all.map(function (s) { return s.GetName(); }); if (m < 0) { if (all.length > 1) throw new Error('Die Mappe hat mehrere Blätter. Schreib das Blatt dazu, z. B. "' + names[0] + '!' + a + '". Vorhanden: ' + names.join(', ')); return Api.GetActiveSheet().GetRange(a); } var n = a.slice(0, m).replace(/^'|'$/g, '').replace(/''/g, "'"), i = names.indexOf(n); if (i < 0) throw new Error('Das Blatt „' + n + '“ gibt es nicht. Vorhanden: ' + names.join(', ')); return all[i].GetRange(a.slice(m + 1)); },
     format: function (r, f) { if (typeof r === 'string') r = this._range(r); if (f.fill) r.SetFillColor(f.fill); if (f.color) r.SetFontColor(f.color); if (f.bold !== undefined) r.SetBold(f.bold); if (f.pt) r.SetFontSize(f.pt); if (f.font) r.SetFontName(f.font); if (f.align) r.SetAlignHorizontal(f.align); if (f.number) r.SetNumberFormat(f.number); return r; },
+    where: function (a, test, f) { var self = this, r = this._range(a), v = r.GetValue2 ? r.GetValue2() : r.GetValue(), n = 0, m = /^(.*!)?\\$?([A-Z]+)\\$?(\\d+):\\$?([A-Z]+)/.exec(a); if (!m || !Array.isArray(v)) throw new Error('bh.where braucht einen Bereich mit mehreren Zeilen wie "A2:F9".'); v.forEach(function (row, i) { if (!test(row.map(function (x) { return x !== '' && x !== null && !isNaN(x) ? +x : x; }), i)) return; n++; self.format((m[1] || '') + m[2] + (+m[3] + i) + ':' + m[4] + (+m[3] + i), f); }); return n + ' Zeilen'; },
+    outline: function () { return Api.GetSheets().map(function (s) { var u = s.GetUsedRange(), c = (s.GetAllCharts ? s.GetAllCharts() : []).map(function (c, i) { var x = c.Chart, t = '', r = []; try { t = x.chart.title.tx.rich.content.GetText().trim(); } catch (e) {} try { r = x.getAllSeries().map(function (y) { return y.val.numRef.f; }); } catch (e) {} return '\\n  Diagramm ' + i + (t ? ' „' + t + '“' : '') + (r.length ? ': ' + r.join(', ') : ''); }); return 'Blatt „' + s.GetName() + '“, ' + u.GetAddress(false, false) + c.join(''); }).join('\\n'); },
     image: function (path, col, row, w, h) { var i = this._img(path, w, h); Api.GetActiveSheet().AddImage(i[0], i[1], i[2], col || 0, 0, row || 0, 0); },
     font: function (name) { Api.GetSheets().forEach(function (s) { s.GetUsedRange().SetFontName(name); }); },
     chart: function (range, type, title, col, row, w, h) { var s = Api.GetActiveSheet(); if (range.indexOf('!') < 0) range = "'" + s.GetName().replace(/'/g, "''") + "'!" + range; var m = range.lastIndexOf('!'); range = range.slice(0, m + 1) + range.slice(m + 1).replace(/\\$/g, '').replace(/([A-Z]+)([0-9]+)/g, '$$$1$$$2'); var c = s.AddChart(range, false, this._type(type), 2, (w || 14) * 360000, (h || 8) * 360000, col === undefined ? 5 : col, 0, row === undefined ? 1 : row, 0); if (!c) throw new Error('Diagramm nicht möglich, Bereich prüfen'); if (title) c.SetTitle(title, 13); return c; }
@@ -228,7 +230,7 @@ return true;`;
 export function editScript(kind: LiveKind, spec: OfficeEditSpec): string | null {
   // ^ und Umbrüche haben in der Suche des Editors eine eigene Bedeutung
   const texts = [...(spec.replacements ?? []).flatMap((r) => [r.find, r.replace]), ...(spec.comments ?? []).map((c) => c.find)];
-  if (texts.some((t) => /[\n\r\t^]/.test(t)) || (kind === 'docx' && texts.some((t) => t.length > 250))) return null;
+  if (texts.some((t) => /[\n\r\t^]/.test(t)) || (kind === 'docx' && spec.replacements?.some((r) => /^#{1,6}\s/.test(r.replace))) || (kind === 'docx' && texts.some((t) => t.length > 250))) return null;
   const data = { replacements: spec.replacements, comments: spec.comments, track: spec.trackChanges, cells: spec.cells?.map((c) => ({ ...c, value: c.formula ? `=${c.formula.replace(/^=/, '')}` : c.value })), author: spec.author || 'Browser Harness' };
   return `var S = ${JSON.stringify(data)};${kind === 'docx' ? WORD_EDIT : kind === 'xlsx' ? CELL_EDIT : SLIDE_EDIT}`;
 }
@@ -254,7 +256,7 @@ export const OfficeScriptTool: Tool<OfficeScriptInput> = {
   name: 'OfficeScript',
   label: 'Im Dokument arbeiten',
   kind: 'write',
-  description: `Arbeitet live im Office-Editor neben dem Chat an einer .docx-, .xlsx- oder .pptx-Datei: JavaScript mit der Document-Builder-API (globales Objekt Api). Der Nutzer sieht die Änderung sofort und kann sie mit Strg+Z zurücknehmen; gespeichert wird von selbst. Nutze es für gezielte Änderungen, die OfficeEdit nicht kann: Formatierung, neue Absätze, Tabellen, Diagramme, einzelne Formen. Text oder Zellwerte ersetzen: OfficeEdit. Ganze Folien neu gestalten, einfügen, umsortieren: SlidesEdit. Lies die Datei vorher mit Read; nimm für bestehende Office-Dateien nicht Python.
+  description: `Arbeitet live im Office-Editor neben dem Chat an einer .docx-, .xlsx- oder .pptx-Datei: JavaScript mit der Document-Builder-API (globales Objekt Api). Der Nutzer sieht die Änderung sofort und kann sie mit Strg+Z zurücknehmen; gespeichert wird von selbst. Nutze es für gezielte Änderungen, die OfficeEdit nicht kann: Formatierung, neue Absätze, Tabellen, Diagramme, einzelne Formen. Text oder Zellwerte ersetzen, Zeilen und Spalten in Tabellen einfügen oder streichen (Word und Excel): OfficeEdit, dort gehen Summen, Formeln und Diagramme mit. Ganze Folien neu gestalten, einfügen, umsortieren: SlidesEdit. Lies die Datei vorher mit Read; nimm für bestehende Office-Dateien nicht Python.
 Der Code ist ein Funktionsrumpf, synchron, ohne import und ohne Netz. return gibt Werte zurück, z. B. um erst etwas nachzusehen. Farben immer als "#RRGGBB".
 Nimm zuerst die Helfer bh.… (Maße in cm, Schrift in pt). Direkt in der API gelten EMU (1 cm = 360000), in Word und PowerPoint halbe Punkt (SetFontSize(24) = 12 pt) und Nummern ab 0. return bh.methods(objekt) nennt alle Methoden eines Objekts; rate keine Namen.
 bh.format(ziel, {pt, color, bold, italic, font, align}) gestaltet Text; ziel in Word: Absatz, Fundstelle oder Tabelle, in PowerPoint: Form oder Tabelle (dort auch fill, line), in Excel: Bereich "A1:C1", bei mehreren Blättern "Blatt!A1:C1" (auch fill, number). bh.numbers(diagramm, "#,##0.00 €") setzt das Zahlenformat eines Diagramms; Formate immer englisch schreiben, angezeigt wird 1.240,50 €. Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
@@ -269,10 +271,12 @@ Word:
   d.Search("Text", true)[0].SetBold(true); // auch SetColor("#C00000"), SetHighlight("yellow"), AddComment(text, autor), Delete
   d.SetTrackRevisions(true) schaltet die Änderungsverfolgung ein (am Ende wieder aus).
 Excel:
+  return bh.outline() // Blätter, benutzte Bereiche und Diagramme
+  bh.where("A2:F9", function (zeile) { return zeile[5] < 100000; }, {color: "#C00000"}); // gestaltet nur die Zeilen, für die die Bedingung stimmt (Werte der Zeile ab 0)
   bh.format("A1:C1", {fill: "#1F4E79", color: "#FFFFFF", bold: true}); bh.format("B2:B9", {number: "#,##0.00 €"});
   bh.chart("A1:B5", "column", "Umsatz", 4, 1); /* Bereich, Typ column|bar (waagerecht)|line|pie|doughnut|area|scatter, Titel, Spalte und Zeile der Ecke ab 0 */ bh.image("bilder/logo.png", 6, 0, 4); /* Spalte, Zeile, Breite */ bh.font("Montserrat");
   var s = Api.GetActiveSheet(); /* oder Api.GetSheet("Name"), Api.AddSheet("Neu") */ s.GetRange("B2").SetValue(12.5); s.GetRange("B9").SetValue("=SUM(B2:B8)"); s.GetRange("A1:C2").SetValue([["a","b",1],["c","d",2]]);
-  s.GetRange("A5:C5").Insert("down"); .Delete("up"); s.SetColumnWidth(0, 20) /* die Breiten passen nach dem Erstellen schon */; s.GetUsedRange().GetValue()
+  s.SetColumnWidth(0, 20) /* die Breiten passen nach dem Erstellen schon */; s.GetUsedRange().GetValue()
 PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein Bild der geänderten Folien):
   return bh.outline() // alle Formen mit Text, Lage und Größe
   bh.format(bh.shape(2, 0), {pt: 32, color: "#FFFFFF", fill: "#123456"}); // Form 0 auf Folie 2; statt der Nummer geht auch ein Stück Text der Form

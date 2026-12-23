@@ -293,6 +293,13 @@ describe('Verschachtelte Eingaben, die als Text ankommen', () => {
     expect(looseJson('Hallo')).toBeUndefined();
   });
 
+  it('trennt Felder, die in den Text des vorigen gerutscht sind', () => {
+    const input = { slides: '[{"title":"A \\"x\\" ]"}]", "design": {"name": "klar"}, "code": "Fuß"}', tags: ['a'] };
+    expect(check(input)).toEqual({ error: null, input: { slides: [{ title: 'A "x" ]' }], design: { name: 'klar' }, code: 'Fuß', tags: ['a'] } });
+    // Unbekannte Felder: lieber nachfragen als raten
+    expect(check({ slides: '[{"title":"A"}]", "pfad": "/etc"}' }).input).not.toHaveProperty('pfad');
+  });
+
   it('sagt, was falsch ist, statt später abzustürzen', () => {
     expect(check({ slides: 'drei Folien bitte' }).error).toContain('Übergib eine echte Liste');
     expect(check({ tags: 'eins' })).toEqual({ error: null, input: { tags: ['eins'] } });

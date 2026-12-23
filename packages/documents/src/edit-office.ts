@@ -14,6 +14,8 @@
 import type { OfficeEditResult, OfficeEditSpec } from '@bh/agent-core';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
+import { editXlsxGrid } from './grid-xlsx.js';
+import { editWordTable } from './table-word.js';
 import { addComments } from './word-comments.js';
 
 export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -100,6 +102,18 @@ export function stripMarkdown(s: string): string {
     .replace(/^\s*[-*]\s+/gm, '');
 }
 
+interface ParagraphStyles {
+  /** Kennungen der Überschriften Ebene 1 bis 6 */
+  headings: string[];
+  bullet?: string;
+}
+
+async function paragraphStyles(zip: JSZip): Promise<ParagraphStyles> {
+  const xml = await zip.file('word/styles.xml')?.async('string');
+  const byName = new Map(xml ? byTag(parse(xml), W, 'style').filter((s) => s.getAttributeNS(W, 'type') === 'paragraph').map((s) => [(firstChild(s, W, 'name')?.getAttributeNS(W, 'val') ?? '').toLowerCase(), s.getAttributeNS(W, 'styleId') ?? '']) : []);
+  return { headings: [1, 2, 3, 4, 5, 6].map((n) => byName.get(`heading ${n}`) ?? byName.get(`überschrift ${n}`) ?? ''), bullet: byName.get('list bullet') ?? byName.get('aufzählungszeichen') };
+}
+
 class WordEditor {
   private nextId: number;
   private readonly date = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
@@ -175,6 +189,82 @@ class WordEditor {
     }
   }
 
+  /**
+   * Zeilenumbrüche im neuen Text werden eigene Absätze mit demselben Format, „## “ davor macht eine Überschrift daraus,
+   * „- “ einen Aufzählungspunkt.
+   */
+  splitLines(p: El, styles: ParagraphStyles): void {
+    const doc = this.doc;
+    let current = p;
+    for (;;) {
+      const seg = segments(current).find((s) => s.t.textContent!.includes('\n'));
+      if (!seg) break;
+      const run = seg.t.parentNode as El;
+      const text = seg.t.textContent!;
+      const at = text.indexOf('\n');
+      const right = text.slice(at).replace(/^\n+/, '');
+      // In Links und Feldern bleibt es bei einem Absatz
+      if (run.parentNode !== current) {
+        setText(doc, seg.t, text.replace(/\n+/g, ' '));
+        continue;
+      }
+      const next = doc.createElementNS(W, 'w:p') as El;
+      const pPr = firstChild(current, W, 'pPr');
+      if (pPr) {
+        next.appendChild(pPr.cloneNode(true));
+        for (const s of byTag(pPr, W, 'sectPr')) pPr.removeChild(s);
+      }
+      const rest = run.cloneNode(false) as El;
+      const rPr = firstChild(run, W, 'rPr');
+      if (rPr) rest.appendChild(rPr.cloneNode(true));
+      if (right) rest.appendChild(textEl(doc, W, 'w:t', right));
+      while (seg.t.nextSibling) rest.appendChild(seg.t.nextSibling);
+      while (run.nextSibling) {
+        const n = run.nextSibling;
+        run.parentNode.removeChild(n);
+        next.appendChild(n);
+      }
+      next.insertBefore(rest, childEls(next).find((c) => c.localName !== 'pPr') ?? null);
+      setText(doc, seg.t, text.slice(0, at));
+      current.parentNode!.insertBefore(next, current.nextSibling);
+      this.applyMark(current, styles, current !== p);
+      if (!paragraphText(current).trim() && !byTag(current, W, 'drawing').length) current.parentNode!.removeChild(current);
+      current = next;
+    }
+    this.applyMark(current, styles, current !== p);
+    if (current !== p && !paragraphText(current).trim() && !byTag(current, W, 'drawing').length && !byTag(current, W, 'sectPr').length) current.parentNode!.removeChild(current);
+  }
+
+  private applyMark(p: El, styles: ParagraphStyles, added: boolean): void {
+    const m = /^\s*(?:(#{1,6})|[-*•])\s+/.exec(paragraphText(p));
+    let pPr = firstChild(p, W, 'pPr');
+    const own = pPr && firstChild(pPr, W, 'pStyle')?.getAttributeNS(W, 'val');
+    if (!m) {
+      // Fließtext nach einer Überschrift ist keine Überschrift mehr
+      if (added && own && styles.headings.includes(own)) {
+        p.removeChild(pPr!);
+        for (const r of byTag(p, W, 'r')) { const rPr = firstChild(r, W, 'rPr'); if (rPr) r.removeChild(rPr); }
+      }
+      return;
+    }
+    if (!added && !m[1]) return;
+    const style = m[1] ? styles.headings[m[1].length - 1] : styles.bullet;
+    if (!style) {
+      if (m[1]) this.replaceDirect(p, 0, m[0].length, '');
+      return;
+    }
+    this.replaceDirect(p, 0, m[0].length, '');
+    const sect = pPr && firstChild(pPr, W, 'sectPr');
+    if (pPr) p.removeChild(pPr);
+    pPr = this.doc.createElementNS(W, 'w:pPr') as El;
+    const s = this.doc.createElementNS(W, 'w:pStyle') as El;
+    s.setAttributeNS(W, 'w:val', style);
+    pPr.appendChild(s);
+    if (sect) pPr.appendChild(sect);
+    p.insertBefore(pPr, p.firstChild);
+    if (m[1]) for (const r of byTag(p, W, 'r')) { const rPr = firstChild(r, W, 'rPr'); if (rPr) r.removeChild(rPr); }
+  }
+
   private mark(name: 'w:del' | 'w:ins'): El {
     const el = this.doc.createElementNS(W, name) as El;
     el.setAttributeNS(W, 'w:id', String(this.nextId++));
@@ -197,7 +287,13 @@ function partLabel(name: string): string {
 export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise<OfficeEditResult> {
   const reps = spec.replacements ?? [];
   const notes = spec.comments ?? [];
-  if (!reps.length && !notes.length) throw new Error('Für Word-Dateien sind replacements oder comments nötig.');
+  if (spec.table) {
+    if (spec.trackChanges) throw new Error('Tabellen lassen sich nicht mit Änderungsverfolgung umbauen. Lass track_changes weg oder ändere einzelne Zellen mit replacements.');
+    const first = reps.length || notes.length ? await editDocx(bytes, { ...spec, table: undefined }) : undefined;
+    const r = await editWordTable(first?.bytes ?? bytes, spec.table.rows, spec.table.number);
+    return { ...r, changes: [...(first?.changes ?? []), ...r.changes], warnings: [...(first?.warnings ?? []), ...r.warnings] };
+  }
+  if (!reps.length && !notes.length) throw new Error('Für Word-Dateien sind replacements, comments oder table nötig.');
   const zip = await JSZip.loadAsync(bytes);
   const names = Object.keys(zip.files)
     .filter((n) => WORD_PARTS.test(n))
@@ -227,9 +323,10 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
         n = count(alt);
       }
     }
-    const replace = find === rep.find ? rep.replace : stripMarkdown(rep.replace);
+    const lines = rep.replace.replace(/\r/g, '').trim().split(/\n+/);
+    const replace = lines.length > 1 && spec.trackChanges ? lines.map(stripMarkdown).join(' ') : lines.length > 1 ? lines.map((l) => l.replace(/\*\*|__/g, '')).join('\n') : find === rep.find ? rep.replace : stripMarkdown(rep.replace);
     if (!n) {
-      const multi = find.includes('\n') ? ' Der Text darf nicht über mehrere Absätze gehen – ersetze jeden Absatz einzeln.' : '';
+      const multi = find.includes('\n') ? ' find darf nicht über mehrere Absätze gehen – ersetze jeden Absatz einzeln.' : '';
       throw new Error(`„${short(rep.find)}“ steht nicht im Dokument. Kopiere den Text genau so, wie Read ihn zeigt (ohne Markdown-Zeichen).${multi}`);
     }
     if (n > 1 && !rep.all) throw new Error(`„${short(rep.find)}“ kommt ${n}-mal vor. Gib mehr umgebenden Text an oder setze all: true.`);
@@ -250,6 +347,7 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
   }
 
   const changes: OfficeEditResult['changes'] = [];
+  const styles = await paragraphStyles(zip);
   for (const part of parts) {
     const paras = part.ed.paragraphs();
     let touched = false;
@@ -258,6 +356,7 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
       if (before === undefined) return;
       touched = true;
       changes.push({ where: `${partLabel(part.name)} ${i + 1}`, before, after: paragraphText(p) });
+      if (!spec.trackChanges && (/\n/.test(paragraphText(p)) || (/^#{1,6}\s/.test(paragraphText(p)) && !before.startsWith('#')))) part.ed.splitLines(p, styles);
     });
     if (touched) zip.file(part.name, serialize(part.doc));
   }
@@ -306,6 +405,12 @@ function cellDisplay(c: El | undefined, shared: string[]): string {
 
 export async function editXlsx(bytes: Uint8Array, spec: OfficeEditSpec): Promise<OfficeEditResult> {
   const cells = spec.cells ?? [];
+  if (spec.insertRows?.length || spec.insertColumns?.length || spec.remove?.length) {
+    // Erst die Zellen, denn ihre Adressen gelten für die Datei, wie sie gelesen wurde
+    const first = cells.length ? await editXlsx(bytes, { cells }) : undefined;
+    const r = await editXlsxGrid(first?.bytes ?? bytes, spec);
+    return { ...r, changes: [...(first?.changes ?? []), ...r.changes], warnings: r.warnings };
+  }
   if (!cells.length) throw new Error('Für Excel-Dateien sind cells nötig.');
   const zip = await JSZip.loadAsync(bytes);
   const wbXml = await zip.file('xl/workbook.xml')?.async('string');
@@ -405,6 +510,13 @@ export async function editXlsx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
 
   for (const [path, doc] of docs) zip.file(path, serialize(doc));
 
+  await recalcOnOpen(zip, wb, rels);
+  if (changes.some((ch) => ch.before.startsWith('=') || ch.after.startsWith('='))) warnings.push('Formeln berechnet Excel beim nächsten Öffnen neu.');
+  return { bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), changes, warnings: [...new Set(warnings)] };
+}
+
+/** Excel beim Öffnen neu rechnen lassen; schreibt workbook.xml */
+export async function recalcOnOpen(zip: JSZip, wb: Document, rels: Document): Promise<void> {
   // Excel rechnet beim Öffnen neu; die Berechnungskette baut es selbst wieder auf
   let calc = byTag(wb, S, 'calcPr')[0];
   if (!calc) {
@@ -422,6 +534,4 @@ export async function editXlsx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
     const ct = await zip.file('[Content_Types].xml')?.async('string');
     if (ct) zip.file('[Content_Types].xml', ct.replace(/<Override[^>]*PartName="\/xl\/calcChain\.xml"[^>]*\/>/, ''));
   }
-  if (changes.some((ch) => ch.before.startsWith('=') || ch.after.startsWith('='))) warnings.push('Formeln berechnet Excel beim nächsten Öffnen neu.');
-  return { bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), changes, warnings: [...new Set(warnings)] };
 }

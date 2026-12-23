@@ -225,6 +225,12 @@ export interface OfficeEditSpec {
   author?: string;
   /** Excel: Zellen setzen; value "=…" oder formula = Formel (englische Funktionsnamen) */
   cells?: { cell: string; sheet?: string; value?: string | number | boolean | null; formula?: string }[];
+  /** Word: eine Tabelle, wie sie danach aussehen soll (Markdown oder Zeilen, erste Zeile = Kopf); number = die wievielte, sonst nach Inhalt */
+  table?: { rows: string | string[][]; number?: number };
+  /** Excel: Zeilen und Spalten einfügen oder löschen; Bezüge, Summen und Diagramme gehen mit. Zeilen als Nummer oder Text darin, Spalten als Buchstabe oder Überschrift */
+  insertRows?: { sheet?: string; after?: string | number; before?: string | number; values: (string | number | boolean | null)[] }[];
+  insertColumns?: { sheet?: string; after?: string; before?: string; title?: string; formula?: string; values?: (string | number | boolean | null)[]; number?: string }[];
+  remove?: { sheet?: string; row?: string | number; column?: string }[];
 }
 
 export interface OfficeEditResult {
@@ -232,6 +238,8 @@ export interface OfficeEditResult {
   /** Je geänderter Absatz bzw. Zelle: Ort, Text vorher und nachher */
   changes: { where: string; before: string; after: string }[];
   warnings: string[];
+  /** Die geänderte Tabelle danach, als Text */
+  grid?: string;
 }
 
 /** Seiten aus PDFs und Bildern zu einem PDF zusammenstellen */

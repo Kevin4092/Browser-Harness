@@ -477,16 +477,18 @@ export class OfficeEditors {
       await this.save(doc);
       // Eigene Eingaben des Nutzers ließen sich nicht sichern: dann nichts darüber laufen lassen
       if (doc.state.status !== 'ready' || (doc.unsaved && doc.typed)) return null;
-      const [mark, transfers] = [await this.ask(doc, MARK, false), doc.transfers];
+      const [mark, transfers] = [await this.mark(doc), doc.transfers];
       const result = await this.ask(doc, code, true);
-      const after = await this.ask(doc, MARK, false);
+      const after = await this.mark(doc);
       doc.mark = after;
       if (this.docs.get(path) !== doc) return null;
       doc.changedAt = Date.now();
       const changed = mark !== after;
       // „Geändert“ und „übertragen“ meldet der Editor erst bis zu anderthalb Sekunden nach dem Skript; vorher gäbe es nichts zu sichern
-      if (changed) for (let i = 0; doc.transfers === transfers && i < TRANSFER_MS / 50; i++) await wait(50);
-      await this.settled(doc);
+      if (changed) {
+        for (let i = 0; doc.transfers === transfers && i < TRANSFER_MS / 50; i++) await wait(50);
+        await this.settled(doc);
+      } else doc.busy = false;
       if (this.docs.get(path) !== doc) return null;
       // Gleich danach sichert der Agent selbst und verbucht die Änderung in seinem Zug
       doc.unsaved = false;
@@ -494,6 +496,15 @@ export class OfficeEditors {
       return { result, changed };
     } finally {
       doc.running--;
+    }
+  }
+
+  /** Solange der Editor nach dem ersten Skript noch beschäftigt ist, antwortet er leer; das ist keine Änderung */
+  private async mark(doc: Doc): Promise<unknown> {
+    for (let i = 0; ; i++) {
+      const m = await this.ask(doc, MARK, false);
+      if (m !== undefined || i === 50) return m;
+      await wait(60);
     }
   }
 

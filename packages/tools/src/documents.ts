@@ -231,7 +231,14 @@ interface OfficeEditInput {
   comments?: { find: string; text: string }[];
   track_changes?: boolean;
   cells?: { cell: string; sheet?: string; value?: string | number | boolean | null }[];
+  table?: string | string[][];
+  table_number?: number;
+  insert_rows?: OfficeEditSpec['insertRows'];
+  insert_columns?: OfficeEditSpec['insertColumns'];
+  delete?: OfficeEditSpec['remove'];
 }
+
+const gridOps = (i: OfficeEditInput) => !!(i.insert_rows?.length || i.insert_columns?.length || i.delete?.length);
 
 type OfficeKind = 'docx' | 'xlsx' | 'pptx';
 
@@ -242,7 +249,7 @@ function officeKind(path: string): OfficeKind | null {
 
 async function dryRun(i: OfficeEditInput, ctx: ToolContext): Promise<OfficeEditResult> {
   const p = normalizePath(i.path);
-  const spec: OfficeEditSpec = { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells };
+  const spec: OfficeEditSpec = { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells, ...(i.table?.length ? { table: { rows: i.table, number: i.table_number } } : {}), insertRows: i.insert_rows, insertColumns: i.insert_columns, remove: i.delete };
   return ctx.services.documents!.editOffice!(await ctx.fs.readFile(p), officeKind(p)!, spec);
 }
 
@@ -262,12 +269,14 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
   label: 'Office-Datei ändern',
   kind: 'write',
   description: `Ändert eine bestehende Word- (.docx), Excel- (.xlsx) oder PowerPoint-Datei (.pptx) gezielt. Layout, Formatierung, Kopf-/Fußzeilen, Bilder und Formeln bleiben erhalten. Lies die Datei vorher mit Read.
-- Word: replacements = [{find, replace, all?}]. find ist Text aus einem einzigen Absatz, genau wie Read ihn zeigt (ohne Markdown-Zeichen wie ** oder #). Er muss eindeutig sein – sonst mehr umgebenden Text angeben oder all: true. Der neue Text übernimmt die Formatierung der Fundstelle.
+- Word: replacements = [{find, replace, all?}]. find ist Text aus einem einzigen Absatz, genau wie Read ihn zeigt (ohne Markdown-Zeichen wie ** oder #). Er muss eindeutig sein – sonst mehr umgebenden Text angeben oder all: true. Der neue Text übernimmt die Formatierung der Fundstelle. Neue Absätze und Überschriften gehen gleich mit: Zeilenumbruch in replace = eigener Absatz, „## “ davor = Überschrift, „- “ = Aufzählung, z. B. replace: "## Kurzfassung\\nDer Absatz selbst."
+- Word-Tabellen: Willst du Zeilen oder Spalten hinzufügen oder streichen oder mehrere Zellen ändern, gib in table die GANZE Tabelle als Markdown an, so wie sie danach aussehen soll. Die App gleicht ab, was neu ist, wegfällt oder sich ändert; Gestaltung und Breiten bleiben. Denk dabei an Nummern, Summen und Steuer.
 - Word-Kommentare: comments = [{find, text}] hängt eine Anmerkung an die Textstelle find, der Text selbst bleibt unverändert. Nutze das, wenn der Nutzer Hinweise, Rückfragen oder eine Durchsicht möchte. Lässt sich mit replacements kombinieren; find bezieht sich dann auf den neuen Text.
 - track_changes: true markiert die Änderungen als Änderungsverfolgung, die man in Word annehmen oder ablehnen kann. Nutze das bei Verträgen und fremden Dokumenten oder wenn der Nutzer Änderungen nachvollziehen will.
 - Excel: cells = [{cell: "B3", sheet?, value}]. value ist eine Zahl, Text, true/false oder null (leert die Zelle); eine Formel als Text mit "=" und englischen Funktionsnamen, z. B. "=SUM(B2:B9)". Ohne sheet gilt das erste Blatt. Das Zellformat bleibt.
+- Excel-Zeilen und -Spalten: insert_rows = [{after: "Monitore", values: ["Drucker", 12000, 11000]}] fügt nach der Zeile mit „Monitore“ ein (after/before: Text in der Zeile oder Zeilennummer; ohne beides vor der Summenzeile). insert_columns = [{after: "Gesamt", title: "Anteil", formula: "=F2/$F$7", number: "0.0%"}]: formula steht für die erste Datenzeile und wird nach unten ausgefüllt; oder values mit einem Wert je Datenzeile. delete = [{row: "Zubehör"}, {column: "Q1"}]. Alle Formeln, Summen, Farben und Diagramme passen sich von selbst an.
 - PowerPoint: replacements wie bei Word, auch in Tabellen und Notizen. slide begrenzt auf eine Folie, z. B. {find: "2025", replace: "2026", slide: 3}. Der neue Text sollte ähnlich lang sein, damit er ins Textfeld passt.
-- Folien neu, umbauen oder umgestalten: SlidesEdit. Neue Absätze, Tabellenzeilen oder Diagramme: OfficeScript, falls vorhanden, sonst Python (python-docx, openpyxl).`,
+- Folien neu, umbauen oder umgestalten: SlidesEdit. Neue Tabellen oder Diagramme, Schrift und Farben: OfficeScript, falls vorhanden, sonst Python (python-docx, openpyxl).`,
   parameters: {
     type: 'object',
     properties: {
@@ -288,6 +297,23 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
         description: 'Nur Excel: zu setzende Zellen',
         items: { type: 'object', properties: { cell: { type: 'string' }, sheet: { type: 'string' }, value: { type: ['string', 'number', 'boolean', 'null'] } }, required: ['cell'] },
       },
+      table: { type: 'string', description: 'Nur Word: die ganze Tabelle als Markdown, wie sie danach aussehen soll, mit Kopfzeile und allen Zeilen' },
+      table_number: { type: 'integer', description: 'Nur Word: die wievielte Tabelle (ab 1), falls mehrere ähnlich sind' },
+      insert_rows: {
+        type: 'array',
+        description: 'Nur Excel: neue Zeilen',
+        items: { type: 'object', properties: { sheet: { type: 'string' }, after: { type: ['string', 'number'], description: 'Text oder Nummer der Zeile davor' }, before: { type: ['string', 'number'] }, values: { type: 'array', items: { type: ['string', 'number', 'boolean', 'null'] }, description: 'Werte von links nach rechts; berechnete Spalten füllen sich selbst' } }, required: ['values'] },
+      },
+      insert_columns: {
+        type: 'array',
+        description: 'Nur Excel: neue Spalten',
+        items: { type: 'object', properties: { sheet: { type: 'string' }, after: { type: 'string', description: 'Überschrift oder Buchstabe der Spalte davor; ohne Angabe ganz rechts' }, before: { type: 'string' }, title: { type: 'string', description: 'Überschrift' }, formula: { type: 'string', description: 'Formel für die erste Datenzeile' }, values: { type: 'array', items: { type: ['string', 'number', 'boolean', 'null'] } }, number: { type: 'string', description: 'Zahlenformat, z. B. 0.0% oder #,##0 €' } }, required: ['title'] },
+      },
+      delete: {
+        type: 'array',
+        description: 'Nur Excel: Zeilen oder Spalten löschen',
+        items: { type: 'object', properties: { sheet: { type: 'string' }, row: { type: ['string', 'number'], description: 'Text oder Nummer der Zeile' }, column: { type: 'string', description: 'Überschrift oder Buchstabe' } } },
+      },
     },
     required: ['path'],
   },
@@ -298,10 +324,12 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
     const p = normalizePath(i.path);
     const kind = officeKind(p);
     if (!kind) return 'OfficeEdit kann nur .docx-, .xlsx- und .pptx-Dateien ändern. Für .doc/.xls/.ppt nutze Python, für Textdateien Edit.';
-    if (kind === 'docx' && !i.replacements?.length && !i.comments?.length) return 'Für Word-Dateien sind replacements oder comments nötig.';
+    if (kind === 'docx' && gridOps(i)) return 'insert_rows, insert_columns und delete gibt es nur bei Excel. Für eine Word-Tabelle gib in table die ganze Tabelle als Markdown an, so wie sie danach aussehen soll.';
+    if (kind !== 'docx' && i.table?.length) return kind === 'xlsx' ? 'table gibt es nur bei Word. Für Excel nimm cells, insert_rows, insert_columns oder delete.' : 'table gibt es nur bei Word. Tabellen auf Folien änderst du mit SlidesEdit.';
+    if (kind === 'docx' && !i.replacements?.length && !i.comments?.length && !i.table?.length) return 'Für Word-Dateien sind replacements, comments oder table nötig.';
     if (kind === 'pptx' && !i.replacements?.length) return 'Für PowerPoint-Dateien sind replacements nötig.';
     if (kind !== 'docx' && (i.comments?.length || i.track_changes)) return 'Kommentare und Änderungsverfolgung gibt es nur bei Word-Dateien.';
-    if (kind === 'xlsx' && !i.cells?.length) return 'Für Excel-Dateien sind cells nötig.';
+    if (kind === 'xlsx' && !i.cells?.length && !gridOps(i)) return 'Für Excel-Dateien sind cells, insert_rows, insert_columns oder delete nötig.';
     const st = await ctx.fs.stat(p);
     if (!st) return `${p} gibt es nicht. Neue Dokumente erstellt CreateDocument.`;
     if (!ctx.workspace.wasRead(p)) return `Lies ${p} zuerst mit Read, bevor du die Datei änderst.`;
@@ -329,11 +357,16 @@ export const OfficeEditTool: Tool<OfficeEditInput> = {
       return errorResult((e as Error).message);
     }
     // Ist die Datei im Editor offen (oder soll sie es sein), dort ändern: der Nutzer sieht es und kann es zurücknehmen
-    const script = ctx.services.liveOffice && !p.endsWith('m') ? editScript(kind, { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells }) : null;
+    const whole = !!i.table?.length || gridOps(i);
+    const script = ctx.services.liveOffice && !p.endsWith('m') && !whole ? editScript(kind, { replacements: i.replacements, comments: i.comments, trackChanges: !!i.track_changes, cells: i.cells }) : null;
     const live = script ? await ctx.services.liveOffice!.run(p, wrapScript(script, kind), { open: !ctx.isSubagent }) : null;
     if (!live?.bytes || readScriptResult(live.result).error) await ctx.workspace.write(p, r.bytes);
     const slide = kind === 'pptx' && /^Folie (\d+)/.exec(r.changes[0]?.where ?? '')?.[1];
     if (slide) ctx.services.liveOffice?.showSlide?.(p, Number(slide));
+    if (whole) return {
+      content: [`${p} geändert und gespeichert:`, ...r.changes.slice(0, 20).map((c) => `- ${c.where}${c.before && c.after ? `: ${c.before} → ${c.after}` : c.after ? `: ${c.after}` : ''}`), ...r.warnings.map((w) => (w.startsWith('Rechenprobe') ? `Achtung, ${w}` : w)), ...(r.grid ? [`So steht die Tabelle jetzt da${kind === 'xlsx' ? ' (Zeilennummer: Werte, Formeln sind ausgerechnet)' : ''}:`, r.grid.slice(0, 6000)] : [])].join('\n'),
+      display: { type: 'diff', path: p, ...changeText(r, kind) },
+    };
     const what = kind === 'xlsx' ? `${r.changes.length} Zelle${r.changes.length === 1 ? '' : 'n'}` : r.changes.length === 1 ? '1 Stelle' : `${r.changes.length} Stellen`;
     const lines = r.changes.slice(0, 20).map((c) => `- ${c.where}: ${kind === 'xlsx' ? `${c.before || '(leer)'} → ${c.after || '(leer)'}` : c.after.replace(/\n/g, ' ').slice(0, 300)}`);
     return {

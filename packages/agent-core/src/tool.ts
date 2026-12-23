@@ -205,6 +205,31 @@ export function looseJson(text: string): unknown {
   return attempt(out.replace(/,\s*$/, '') + open.reverse().join(''))?.v;
 }
 
+/**
+ * Ein falsch gesetztes Anführungszeichen, und die folgenden Felder stecken mit im Text des ersten:
+ * {"slides": "[…]\", \"footer\": \"x\"}"}. Trennt den Wert vom Rest.
+ */
+function spilled(text: string): { value: unknown; rest: Record<string, unknown> } | null {
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quoted) {
+      if (c === '\\') i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === '[' || c === '{') depth++;
+    else if ((c === ']' || c === '}') && --depth === 0) {
+      const tail = /^\s*"?\s*,\s*(?="\w+"\s*:)/.exec(text.slice(i + 1));
+      if (!tail) return null;
+      const value = looseJson(text.slice(0, i + 1));
+      const rest = looseJson(`{${text.slice(i + 1 + tail[0].length)}`);
+      return value && rest && typeof rest === 'object' ? { value, rest: rest as Record<string, unknown> } : null;
+    }
+  }
+  return null;
+}
+
 /** Listen und Objekte, die als Text kamen, auch innerhalb der Felder auspacken */
 function unpack(schema: JsonSchema, v: unknown): unknown {
   const types = Array.isArray(schema.type) ? schema.type : schema.type ? [schema.type] : [];
@@ -215,6 +240,14 @@ function unpack(schema: JsonSchema, v: unknown): unknown {
   if (Array.isArray(v)) return schema.items ? v.map((x) => unpack(schema.items!, x)) : v;
   if (v && typeof v === 'object' && schema.properties) {
     const o = v as Record<string, unknown>;
+    for (const [k, s] of Object.entries(schema.properties)) {
+      const text = o[k];
+      if (typeof text !== 'string' || !/^\s*[[{]/.test(text) || [s.type].flat().includes('string')) continue;
+      const parts = spilled(text);
+      if (!parts || !Object.keys(parts.rest).every((n) => n in schema.properties!)) continue;
+      o[k] = parts.value;
+      for (const [n, x] of Object.entries(parts.rest)) o[n] ??= x;
+    }
     for (const [k, s] of Object.entries(schema.properties)) if (k in o) o[k] = unpack(s, o[k]);
   }
   return v;

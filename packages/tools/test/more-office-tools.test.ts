@@ -241,6 +241,22 @@ describe('OfficeEdit erweitert', () => {
     expect(results[2]).toContain('nur bei Word');
     expect(results[5]).toMatch(/zu „drei Monate“: Üblich sind vier Wochen\./);
   });
+
+  it('baut Tabellen in Word und Excel um und zeigt sie danach', async () => {
+    const fs = new MemoryFs('P');
+    fs.writeSync('a.docx', await documents.create({ format: 'docx', markdown: '| Artikel | Betrag |\n|---|---|\n| Stift | 4,00 € |\n| Summe | 4,00 € |' }));
+    fs.writeSync('b.xlsx', await documents.create({ format: 'xlsx', sheets: [{ name: 'Plan', rows: [['Produkt', 'Umsatz'], ['A', 1], ['B', 2], ['Summe', { f: 'SUM(B2:B3)' }]] }] }));
+    const { results } = await run(fs, [
+      { name: 'Read', arguments: { path: 'a.docx' } },
+      { name: 'Read', arguments: { path: 'b.xlsx' } },
+      { name: 'OfficeEdit', arguments: { path: 'a.docx', table: '| Artikel | Betrag |\n|---|---|\n| Stift | 4,00 € |\n| Block | 3,00 € |\n| Summe | 6,00 € |' } },
+      { name: 'OfficeEdit', arguments: { path: 'b.xlsx', insert_rows: [{ after: 'A', values: ['C', 5] }] } },
+      { name: 'OfficeEdit', arguments: { path: 'a.docx', insert_rows: [{ values: ['x'] }] } },
+    ]);
+    expect(results[2]).toMatch(/Zeile „Block“ eingefügt[\s\S]*Achtung, Rechenprobe „Summe“: Es müssten 7,00[\s\S]*\| Block \| 3,00 € \|/);
+    expect(results[3]).toMatch(/3: C \| 5\n4: B \| 2\n5: Summe \| 8/);
+    expect(results[4]).toContain('gib in table die ganze Tabelle');
+  });
 });
 
 describe('PdfExport', () => {
