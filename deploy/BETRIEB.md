@@ -95,6 +95,9 @@ Umgebungsvariablen: `BH_CONFIG`, `BH_PORT`, `BH_HOST`, `BH_PUBLIC_URL`, `BH_DATA
 `BH_OIDC_TYPE`, `BH_OIDC_ISSUER`, `BH_OIDC_CLIENT_ID`, `BH_OIDC_CLIENT_SECRET`, `BH_SEARXNG_URL`, `BH_PYODIDE_DIR`,
 `BH_FONTS_DIR`, `BH_OFFICE_URL`, `BH_OFFICE_INTERNAL_URL`, `BH_OFFICE_GATEWAY_URL`, `BH_OFFICE_JWT_SECRET`, `BH_DEV_OFFEN`.
 
+Eigene Erweiterungen des Betreibers (`BH_PLUGINS_DIR`, `BH_PLUGINS_KEY`, `BH_PLUGINS_DATA_DIR`): siehe `docs/PLUGINS.md`. Die Werte der
+Plugins liegen unter `<dataDir>/plugins` und gehören zur Sicherung, `BH_PLUGINS_KEY` ebenfalls, aber getrennt davon aufbewahren.
+
 Änderungen an der Konfigurationsdatei werden nach einem Neustart wirksam (`docker compose restart gateway`). Anweisungsdateien und
 Skills werden bei jeder Anfrage neu gelesen.
 

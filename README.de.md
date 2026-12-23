@@ -12,7 +12,8 @@ Wissenssammlungen und ein Office-Add-in für Word, Excel, PowerPoint und Outlook
 > **Stand:** frühe Fassung (0.1). Vor dem Einsatz bitte die [Grenzen](#grenzen) lesen. Oberfläche und Dokumentation sind deutsch.
 
 Konzept: [PLAN.md](PLAN.md) · Gestaltung: [DESIGN.md](DESIGN.md) (Designschema Kreide) · Betrieb: [deploy/BETRIEB.md](deploy/BETRIEB.md) ·
-Abgleich mit Claude Code: [docs/ABGLEICH-CLAUDE-CODE.md](docs/ABGLEICH-CLAUDE-CODE.md) · Ideen für später: [docs/IDEEN.md](docs/IDEEN.md)
+Abgleich mit Claude Code: [docs/ABGLEICH-CLAUDE-CODE.md](docs/ABGLEICH-CLAUDE-CODE.md) · Ideen für später: [docs/IDEEN.md](docs/IDEEN.md) ·
+Plugins: [docs/PLUGINS.md](docs/PLUGINS.md)
 
 ## Schnellstart (Entwicklung, ohne GPU)
 
@@ -60,6 +61,25 @@ Betrieb für die ganze Firma mit Docker Compose: [deploy/BETRIEB.md](deploy/BETR
 | Headless | `apps/cli` | Agent ohne Oberfläche (wie `claude -p`), z. B. für automatische Läufe auf Netzlaufwerken. Python ist aus (`--python` schaltet es ein), Erlaubnisse und Hooks aus dem Ordner gelten nur mit `--vertraue-ordner` |
 | Evaluationen | `evals` | 16 Büroaufgaben mit Musterlösungen zum Vergleich von Modellen |
 | Betrieb | `deploy` | Dockerfile, Compose (Gateway, SearXNG, Caddy, Office-Editor, vLLM-Beispiel), Browser-Gruppenrichtlinien, Betriebshandbuch |
+
+## Plugins
+
+Browser Harness ist auf lokale Modelle ausgelegt und bleibt es. Wer etwas Eigenes braucht, baut es als Plugin ein, statt den
+Quellcode zu ändern. Ein Plugin ist ein Ordner mit `plugin.json` und einem JavaScript-Modul außerhalb dieses Repositorys. Es kann
+
+- weitere Modelle anbieten, der Zugangsschlüssel lässt sich im laufenden Betrieb ändern,
+- eigene Seiten unter `/plugins/<name>/` zeigen, mit der normalen Anmeldung und ohne Angabe nur für Administratoren,
+- kleine Werte speichern, Geheimnisse verschlüsselt.
+
+`BH_PLUGINS_DIR` zeigt auf den Ordner mit den Plugins; ohne die Einstellung ändert sich nichts. Modelle, die Daten an fremde
+Dienste schicken, sind als extern gekennzeichnet, und ein Modell aus einem Plugin wird nie zum Standardmodell.
+
+**Eigene Plugins und trotzdem Updates:** Lass deinen Mirror oder Fork unverändert, halte die Plugins in einem eigenen
+Repository oder Branch und lege sie beim Bau in ein abgeleitetes Image. Ein Update ist dann: Mirror nachziehen, Gateway-Image
+bauen, abgeleitetes Image bauen.
+
+Plugins sind vertrauenswürdiger Servercode mit allen Rechten des Gateways. Lege nur ab, was du selbst geprüft hast.
+Schnittstelle, Beispiel und Dockerfile: [docs/PLUGINS.md](docs/PLUGINS.md).
 
 ## Befehle
 
