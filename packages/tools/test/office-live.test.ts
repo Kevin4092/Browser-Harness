@@ -144,6 +144,57 @@ describe('Hilfen im Skript', () => {
     expect(run('return Api.GetDocument().GetAllSlides().length')).toEqual({ value: 1 });
     expect(run('return Api.GetAllSlides()').near?.[0]).toBe('GetAllSlides (an Api.GetPresentation())');
   });
+
+  describe('Word-Tabellen', () => {
+    const HEAD = ['Pos.', 'Artikel', 'Menge', 'Einzelpreis', 'Gesamt'];
+    /** Nachbau der benutzten Teile einer Word-Tabelle; Summenzeilen haben verbundene Zellen */
+    function word() {
+      const rows = [HEAD, ['1', 'Notebook', '5', '1.149,00 €', '5.745,00 €'], ['2', 'Einrichtung', '1', '450,00 €', '450,00 €'], ['Netto', '6.195,00 €'], ['Gesamtbetrag', '7.372,05 €']].map((r) => [...r]);
+      const cell = (row: string[], c: number) => ({
+        GetContent: () => ({ GetText: () => `${row[c]}\r\n`, GetElement: () => ({ GetElement: () => null, RemoveAllElements: () => (row[c] = ''), AddText: (v: string) => void (row[c] = v) }) }),
+      });
+      const table = {
+        GetClassType: () => 'table',
+        GetRowsCount: () => rows.length,
+        GetRow: (k: number) =>
+          rows[k] && {
+            GetCellsCount: () => rows[k]!.length,
+            GetCell: (c: number) => cell(rows[k]!, c),
+            AddRows: (n: number, before: boolean) => rows.splice(before ? k : k + 1, 0, ...Array.from({ length: n }, () => rows[k]!.map(() => ''))),
+          },
+      };
+      const run = (code: string) => readScriptResult(evaluate(wrapScript(code, 'docx', { helpers: true }), { GetDocument: () => ({ GetElement: () => table, GetElementsCount: () => 1 }) }));
+      return { rows, run };
+    }
+
+    it('fügt eine Zeile vor einem Text ein und füllt Summen über ihre Beschriftung', () => {
+      const { rows, run } = word();
+      expect(run('bh.row(0, ["3","Monitor","5","229,00 €","1.145,00 €"], "Netto"); bh.cell(0, "Netto", "7.340,00 €"); bh.cell(0, "gesamtbetrag", "8.734,60 €"); bh.cell(0, "Notebook", "Menge", 6);').error).toBeUndefined();
+      expect(rows).toEqual([HEAD, ['1', 'Notebook', '6', '1.149,00 €', '5.745,00 €'], ['2', 'Einrichtung', '1', '450,00 €', '450,00 €'], ['3', 'Monitor', '5', '229,00 €', '1.145,00 €'], ['Netto', '7.340,00 €'], ['Gesamtbetrag', '8.734,60 €']]);
+    });
+
+    it('nimmt weiter Nummern, auch die Spalte der letzten Zelle in verbundenen Zeilen', () => {
+      const { rows, run } = word();
+      expect(run('bh.row(0, ["0","Tasche","1","20,00 €","20,00 €"], 1); bh.cell(0, 4, 4, "a"); bh.cell(0, -1, "Gesamt", "b"); bh.cell(0, "2", 2, "9");').error).toBeUndefined();
+      expect(rows.map((r) => r.join('|'))).toEqual([HEAD.join('|'), '0|Tasche|1|20,00 €|20,00 €', '1|Notebook|9|1.149,00 €|5.745,00 €', '2|Einrichtung|1|450,00 €|450,00 €', 'Netto|a', 'Gesamtbetrag|b']);
+    });
+
+    it.each([
+      ['bh.cell(0, 4, "8.285,00 €")', /Die Spalte fehlt.*Vorhanden:[^]*Zeile 3: Netto \| 6\.195,00 €/],
+      ['bh.cell(0, 2, "Netto", "8.285,00 €")', /Die Spalte „Netto“ gibt es nicht\. „Netto“ steht in Zeile 3: bh\.cell\(tabelle, "Netto", text\)/],
+      ['bh.cell(0, "Rabatt", "1")', /Eine Zeile mit „Rabatt“ gibt es nicht/],
+      ['bh.cell(0, "0 €", "1")', /„0 €“ steht in mehreren Zeilen \(1, 2, 3\)/],
+      ['bh.cell(0, 1, 5, "1")', /Zelle 1, 5 gibt es nicht/],
+      ['bh.cell(0, 9, 0, "1")', /Zeile 9 gibt es nicht/],
+      ['bh.row(0, ["3","Monitor","5","229","1145","zu viel"], "Netto")', /keine Zeile mit 6 Werten/],
+      ['bh.row(0, ["3","Monitor","5","229","1145"])', /keine Zeile mit 5 Werten/],
+    ])('ändert bei einem Fehler nichts und nennt die Zeilen: %s', (code, message) => {
+      const { rows, run } = word();
+      const before = JSON.stringify(rows);
+      expect(run(code).error).toMatch(message);
+      expect(JSON.stringify(rows)).toBe(before);
+    });
+  });
 });
 
 describe('editScript', () => {
