@@ -26,11 +26,11 @@ const HIDDEN = [
  * Läuft innerhalb von COLORS (rgb, fill, cell, B).
  */
 const STRICT = `var cellApp = !!Api.GetSheets, slideApp = !!Api.GetPresentation;
-  var seq = 0, over = function (p, n, f, id) { var o = p && p[n]; id = id || ++seq; if (typeof o !== 'function' || (o.__t && o.__t[id])) return; p[n] = function () { return f(o, this, [].slice.call(arguments)); }; p[n].__t = Object.assign({}, o.__t); p[n].__t[id] = 1; p[n].__bh = o.__bh; };
+  var seq = 0, over = function (p, n, f, id) { var o = p && p !== Object.prototype && p[n]; id = id || ++seq; if (typeof o !== 'function' || (o.__t && o.__t[id])) return; p[n] = function () { return f(o, this, [].slice.call(arguments)); }; p[n].__t = Object.assign({}, o.__t); p[n].__t[id] = 1; p[n].__bh = o.__bh; };
   var regs = [], apply = function (r, k, q) { if (q && (!r.only || r.only.test(k))) r.names.forEach(function (n) { over(q, n, r.f(n), r.id); }); };
   var each = function (names, f, only) { var r = { names: names, f: f, only: only, id: ++seq }; regs.push(r); for (var k in B) apply(r, k, B[k] && B[k].prototype); };
   /* Viele Klassen stehen nicht in AscBuilder (Excel fast alle, auf Folien Zellen und Folien): über ein Beispielobjekt holen. patch ergänzt, was erst später entsteht */
-  var proto = function (get) { try { var o = get(); return o && Object.getPrototypeOf(o); } catch (e) {} };
+  var proto = function (get) { try { var o = get(), q = o && Object.getPrototypeOf(o); return q === Object.prototype ? null : q; } catch (e) {} };
   var patch = function (k, o) { var q = o && Object.getPrototypeOf(o); regs.forEach(function (r) { apply(r, k, q); }); return o; };
   var found = {}, sample = function (k, get) { var q = proto(get); if (q) found[k] = { prototype: q }; };
   if (cellApp) {
@@ -52,7 +52,7 @@ const STRICT = `var cellApp = !!Api.GetSheets, slideApp = !!Api.GetPresentation;
   each(['SetStyle', 'SetVerticalAlign', 'SetVerticalTextAlign', 'SetSpacingLine', 'SetOutlineLvl', 'SetTabs', 'SetRotation', 'SetWrappingStyle', 'SetHAlign', 'SetVAlign', 'SetLegendPos', 'SetAlignHorizontal', 'SetAlignVertical', 'SetCellPr', 'SetTextPr', 'SetLine', 'SetOutLine', 'MoveTo', 'RemoveSlides', 'RemoveObject', 'AddObject', 'AddElement', 'Push', 'RemoveElement', 'AddComment', 'MergeCells'], function (n) { return function (o, self, a) { var r = o.apply(self, a); if (r === false || (r === null && /^(AddComment|MergeCells)$/.test(n))) throw new Error(n + ' hat nicht geklappt: Der Editor hat den Aufruf abgelehnt. Prüfe Nummern und Argumente.'); return r; }; });
   var side = words('top oben|center centre middle mitte mittig zentriert|bottom unten');
   each(['SetVerticalAlign', 'SetVerticalTextAlign', 'SetAlignVertical'], function (n) { return function (o, self, a) { a[0] = pick(a[0], n === 'SetAlignVertical' ? words('top oben|center centre middle mitte mittig zentriert|bottom unten|justify|distributed') : side, n); return o.apply(self, a); }; });
-  each(['SetLegendPos'], function (n) { return function (o, self, a) { a[0] = pick(a[0] || 'none', words('none keine false|left links|top oben|right rechts|bottom unten'), n); return o.apply(self, a); }; });
+  each(['SetLegendPos'], function (n) { return function (o, self, a) { a[0] = pick(a[0] || 'none', words('none keine false|left links l|top oben t|right rechts r|bottom unten b'), n); return o.apply(self, a); }; });
   each(['SetBold', 'SetItalic', 'SetCaps', 'SetSmallCaps', 'SetStrikeout', 'SetDoubleStrikeout', 'SetUnderline', 'SetWrap', 'SetTableHeader'], function () { return function (o, self, a) { a[0] = bool(a[0]); return o.apply(self, a); }; });
   each(['SetFontSize'], function (n) { return function (o, self, a) { a[0] = num(a[0], cellApp ? 'SetFontSize braucht eine Zahl in pt, z. B. SetFontSize(14).' : 'SetFontSize zählt in halben Punkten: 14 pt = SetFontSize(28).'); return o.apply(self, a); }; });
   /* Linien und Formen: Zahlen unter 100 EMU wären unsichtbar, gemeint sind pt bzw. cm */
@@ -60,8 +60,11 @@ const STRICT = `var cellApp = !!Api.GetSheets, slideApp = !!Api.GetPresentation;
   over(Api, 'CreateShape', function (o, self, a) { var t = { rectangle: 'rect', square: 'rect', roundedrectangle: 'roundRect', roundrectangle: 'roundRect', circle: 'ellipse', oval: 'ellipse' }[String(a[0]).toLowerCase()]; if (t) a[0] = t; a[1] = cm(a[1], 100); a[2] = cm(a[2], 100); return o.apply(self, a); });
   over(Api, 'CreateImage', function (o, self, a) { a[1] = cm(a[1], 100); a[2] = cm(a[2], 100); return o.apply(self, a); });
   over(Api, 'CreateChart', function (o, self, a) { if (a[0] === 'column') a[0] = 'bar'; var c = o.apply(self, a); if (!c) throw new Error('CreateChart hat nicht geklappt. Nimm bh.chart.'); return c; });
-  each(['SetLine', 'SetOutLine'], function () { return function (o, self, a) { var v = a[0]; if (!v || /^(none|keine?)$/i.test(v)) a[0] = Api.CreateStroke(0, Api.CreateNoFill()); else if (hex(v)) a[0] = Api.CreateStroke(12700, fill(v)); return o.apply(self, a); }; });
-  each(['SetSeriesFill', 'SetDataPointFill', 'SetTitleFill', 'SetLegendFill'], function (n) { return function (o, self, a) { a[0] = fill(a[0]); var r = o.apply(self, a); if (r === false) throw new Error(n + ' hat nicht geklappt: ' + (n === 'SetSeriesFill' ? 'SetSeriesFill("#RRGGBB", reihe ab 0).' : n === 'SetDataPointFill' ? 'SetDataPointFill("#RRGGBB", reihe ab 0, punkt ab 0).' : 'Farbe als "#RRGGBB".')); return r; }; });
+  each(['SetLine', 'SetOutLine'], function () { return function (o, self, a) { var v = a[0]; if (self.GetClassType && self.GetClassType() === 'table') throw new Error('Rahmen einer Tabelle: bh.format(tabelle, {line: "#1B5E20", lineWidth: 2}).'); if (!v || /^(none|keine?)$/i.test(v)) a[0] = Api.CreateStroke(0, Api.CreateNoFill()); else if (hex(v)) a[0] = Api.CreateStroke(12700, fill(v)); return o.apply(self, a); }; });
+  each(['SetSeriesFill', 'SetDataPointFill', 'SetTitleFill', 'SetLegendFill'], function (n) { return function (o, self, a) { if (typeof a[0] === 'number' && hex(a[1])) a = [a[1], a[0]].concat(a.slice(2)); a[0] = fill(a[0]);
+    /* Ohne Nummer sind alle Reihen gemeint */
+    if (n === 'SetSeriesFill' && a.length === 1) { for (var i = 0; i < 50 && o.call(self, a[0], i); i++); if (i) return true; }
+    var r = o.apply(self, a); if (r === false) throw new Error(n + ' hat nicht geklappt: ' + (n === 'SetSeriesFill' ? 'SetSeriesFill("#RRGGBB", reihe ab 0).' : n === 'SetDataPointFill' ? 'SetDataPointFill("#RRGGBB", reihe ab 0, punkt ab 0).' : 'Farbe als "#RRGGBB".')); return r; }; });
   if (slideApp || cellApp) each(['SetPosition', 'SetSize', 'SetPosX', 'SetPosY', 'SetPaddings'], function (n) { return function (o, self, a) {
     if (!a.every(function (v) { return typeof v === 'number' && isFinite(v); }) || (n === 'SetPosition' && a.length !== 2)) throw new Error(n + ' braucht Zahlen in cm, z. B. ' + (n === 'SetSize' ? 'SetSize(10, 5)' : n === 'SetPosition' ? 'SetPosition(2, 4)' + (cellApp ? '; nach Spalte und Zeile legt bh.chart ein Diagramm' : '') : n + '(2)') + '.');
     if (slideApp && n !== 'SetPaddings' && a.some(function (v) { return Math.abs(v) > 150 && Math.abs(v) < 1000; })) throw new Error(n + ' zählt in cm (die Folie ist etwa 34 × 19 cm groß).');
@@ -138,9 +141,13 @@ const STRICT = `var cellApp = !!Api.GetSheets, slideApp = !!Api.GetPresentation;
     return;
   }
   /* Word und PowerPoint */
+  for (var k in B) if (B[k] && B[k].prototype && B[k].prototype.GetClassType) also(B[k].prototype, 'GetClass', B[k].prototype.GetClassType);
+  if (B.ApiTable && !slideApp) also(B.ApiTable.prototype, 'GetText', function () { var o = []; for (var r = 0; r < this.GetRowsCount(); r++) for (var w = this.GetRow(r), c = 0; c < w.GetCellsCount(); c++) o.push(w.GetCell(c).GetContent().GetText().trim()); return o.join(' | '); });
   var jc = words('left links start|right rechts end|center centre middle centered zentriert mitte mittig|both justify justified block blocksatz');
   each(['SetJc'], function () { return function (o, self, a) { a[0] = pick(a[0], jc, 'SetJc'); if (a[0] === 'both' && /^table/.test(self.GetClassType && self.GetClassType())) throw new Error('SetJc an einer Tabelle: left, center oder right.'); return o.apply(self, a); }; });
-  var twips = function (n) { return function (o, self, a) { if (a[0] !== undefined) { a[0] = num(a[0], n + ' zählt in Zwanzigstel Punkt: 6 pt = 120, 1 cm = 567.'); if (a[0] !== 0 && Math.abs(a[0]) < 20) throw new Error(n + '(' + a[0] + ') wäre unter 1 pt. Es zählt in Zwanzigstel Punkt: 6 pt = 120, 1 cm = 567.'); } return o.apply(self, a); }; };
+  /* Über 55 cm hinaus reicht keine Seite: Dann war es die Einheit von PowerPoint (360000 = 1 cm) */
+  var emu = function (v) { return Math.abs(v) > 31680 ? Math.round(v / 635) : v; };
+  var twips = function (n) { return function (o, self, a) { if (a[0] !== undefined) { a[0] = num(a[0], n + ' zählt in Zwanzigstel Punkt: 6 pt = 120, 1 cm = 567.'); if (a[0] !== 0 && Math.abs(a[0]) < 20) throw new Error(n + '(' + a[0] + ') wäre unter 1 pt. Es zählt in Zwanzigstel Punkt: 6 pt = 120, 1 cm = 567.'); a[0] = emu(a[0]); } return o.apply(self, a); }; };
   each(['SetSpacingBefore', 'SetSpacingAfter', 'SetIndLeft', 'SetIndRight', 'SetIndFirstLine'], twips);
   var HOW = 'SetSpacingLine(wert, regel): 1,5-zeilig ist SetSpacingLine(360, "auto"), genau 18 pt SetSpacingLine(360, "exact").';
   each(['SetSpacingLine'], function () { return function (o, self, a) { var v = num(a[0], HOW), rule = a[1] === undefined ? undefined : pick(a[1], { auto: 'auto', multiple: 'auto', mehrfach: 'auto', exact: 'exact', exactly: 'exact', genau: 'exact', atleast: 'atLeast', mindestens: 'atLeast' }, 'SetSpacingLine'); if (v > 0 && v <= 5 && (rule === undefined || rule === 'auto')) { v = Math.round(v * 240); rule = 'auto'; } /* ohne Regel gilt wie in Word das Vielfache */ if (v >= 240 && rule === undefined) rule = 'auto'; if (rule === undefined || v <= 5) throw new Error(HOW); return o.call(self, v, rule); }; });
@@ -155,11 +162,11 @@ const STRICT = `var cellApp = !!Api.GetSheets, slideApp = !!Api.GetPresentation;
   each(['SetCellBorderTop', 'SetCellBorderBottom', 'SetCellBorderLeft', 'SetCellBorderRight'], function (n) { return function (o, self, a) {
     /* In Word zeichnet der Editor Zellrahmen gar nicht */
     if (!slideApp) throw new Error(n + ' wirkt in diesem Editor nicht. Nimm Rahmen für die ganze Tabelle: tabelle.SetTableBorderTop("single", 8, 0, 0, 0, 0), ebenso Bottom, Left, Right, InsideH, InsideV; einzelne Zellen heben sich mit SetShd ab.');
-    a[0] = num(a[0], n + '(breite, "#RRGGBB").'); a[1] = fill(a[1] || '#000000'); return o.apply(self, a); }; });
-  var measure = function (o, self, a) { var how = 'SetWidth("twips", 2268) sind 4 cm, SetWidth("percent", 50) die halbe Breite.'; if (a.length === 1 && typeof a[0] === 'number' && a[0] > 100) a = ['twips', a[0]]; if (a.length < 2 && a[0] !== 'auto') throw new Error('SetWidth braucht Art und Wert: ' + how); var t = pick(a[0], { twips: 'twips', percent: 'percent', pct: 'percent', '%': 'percent', auto: 'auto', nil: 'nil', cm: 'cm', pt: 'pt' }, 'SetWidth'), v = a[1]; if (t === 'auto' || t === 'nil') return o.call(self, t); v = num(typeof v === 'string' ? v.replace('%', '') : v, how); if (t === 'cm') { v = Math.round(v * 567); t = 'twips'; } else if (t === 'pt') { v *= 20; t = 'twips'; } return o.call(self, t, v); };
+    a[0] = num(a[0], n + '(breite in mm, "#RRGGBB"); in pt: bh.format(zelle, {line: "#RRGGBB", lineWidth: 1}).'); a[1] = fill(a[1] || '#000000'); return o.apply(self, a); }; });
+  var measure = function (o, self, a) { var how = 'SetWidth("twips", 2268) sind 4 cm, SetWidth("percent", 50) die halbe Breite.'; if (a.length === 1 && typeof a[0] === 'number' && a[0] > 100) a = ['twips', a[0]]; if (a.length < 2 && a[0] !== 'auto') throw new Error('SetWidth braucht Art und Wert: ' + how); var t = pick(a[0], { twips: 'twips', percent: 'percent', pct: 'percent', '%': 'percent', auto: 'auto', nil: 'nil', cm: 'cm', pt: 'pt' }, 'SetWidth'), v = a[1]; if (t === 'auto' || t === 'nil') return o.call(self, t); v = num(typeof v === 'string' ? v.replace('%', '') : v, how); if (t === 'cm') { v = Math.round(v * 567); t = 'twips'; } else if (t === 'pt') { v *= 20; t = 'twips'; } if (!(v > 0)) throw new Error('Die Breite muss größer als 0 sein. ' + how); return o.call(self, t, t === 'twips' ? emu(v) : v); };
   each(['SetWidth'], function () { return measure; }, /^ApiTable(Cell)?(Pr)?$/);
-  each(['SetPageSize'], function () { return function (o, self, a) { var how = 'SetPageSize(breite, höhe, hochformat) in Twips: A4 quer ist SetPageSize(16838, 11906, false).', w = num(a[0], how), h = num(a[1], how); if (w < 100 && h < 100) { w = Math.round(w * 567); h = Math.round(h * 567); } var up = bool(a[2]); if (up === false && w < h) { var x = w; w = h; h = x; } return o.call(self, w, h, up); }; });
-  each(['SetPageMargins'], function () { return function (o, self, a) { var how = 'SetPageMargins(links, oben, rechts, unten) in Twips (1 cm = 567).'; var v = [0, 1, 2, 3].map(function (i) { return num(a[i], how); }); if (v.every(function (x) { return x < 30; })) v = v.map(function (x) { return Math.round(x * 567); }); return o.apply(self, v); }; });
+  each(['SetPageSize'], function () { return function (o, self, a) { var how = 'SetPageSize(breite, höhe, hochformat) in Twips: A4 quer ist SetPageSize(16838, 11906, false).', w = emu(num(a[0], how)), h = emu(num(a[1], how)); if (w < 100 && h < 100) { w = Math.round(w * 567); h = Math.round(h * 567); } var up = bool(a[2]); if (up === false && w < h) { var x = w; w = h; h = x; } return o.call(self, w, h, up); }; });
+  each(['SetPageMargins'], function () { return function (o, self, a) { var how = 'SetPageMargins(links, oben, rechts, unten) in Twips (1 cm = 567).'; var v = [0, 1, 2, 3].map(function (i) { return emu(num(a[i], how)); }); if (v.every(function (x) { return x < 30; })) v = v.map(function (x) { return Math.round(x * 567); }); if (self.GetPageWidth && (v[0] + v[2] > self.GetPageWidth() - 1000 || v[1] + v[3] > self.GetPageHeight() - 1000)) throw new Error('Diese Ränder lassen keinen Platz für Text. ' + how); return o.apply(self, v); }; });
   each(['GetHeader', 'GetFooter'], function (n) { return function (o, self, a) { a[0] = pick(a[0] || 'default', words('default primary standard|title first|even'), n); return o.apply(self, a); }; });
   over(B.ApiDocument && B.ApiDocument.prototype, 'CreateNumbering', function (o, self, a) { a[0] = pick(a[0] || 'bullet', words('bullet unordered aufzählung|numbered number decimal ordered nummeriert'), 'CreateNumbering'); return o.apply(self, a); });
   over(B.ApiDocument && B.ApiDocument.prototype, 'SearchAndReplace', function (o, self, a) { var p = typeof a[0] === 'string' ? { searchString: a[0], replaceString: a[1] } : a[0] || {}; if (typeof p.searchString !== 'string' || typeof p.replaceString !== 'string') throw new Error('So geht es: SearchAndReplace({searchString: "alt", replaceString: "neu"}).'); if (!self.Search(p.searchString, p.matchCase !== false).length) throw new Error('„' + p.searchString + '“ steht nicht im Dokument, nichts ersetzt.'); return o.call(self, p); });
@@ -199,7 +206,8 @@ const COLORS = `(function(){
   if (solid) Api.CreateSolidFill = fill;
   if (cell) Api.CreateColorFromRGB = function (r, g, b) { return mark(cell.call(Api, r, g, b), r, g, b); };
   else Api.CreateColorFromRGB = Api.CreateRGBColor;
-  var wrap = function (p, n, f) { var o = p && p[n]; if (typeof o !== 'function' || o.__bh) return; p[n] = function () { return f(o, this, [].slice.call(arguments)); }; p[n].__bh = true; };
+  /* Nie die Grundklasse aller Objekte ändern */
+  var wrap = function (p, n, f) { var o = p && p !== Object.prototype && p[n]; if (typeof o !== 'function' || o.__bh) return; p[n] = function () { return f(o, this, [].slice.call(arguments)); }; p[n].__bh = true; };
   var one = function (o, self, a) { var c = a.length === 1 && rgb(a[0]); return o.apply(self, c || a); };
   var paint = function (n) { return function (o, self, a) { a[0] = n !== 'SetBackground' && (a[0] === null || /^(none|keine?)$/i.test(a[0])) ? Api.CreateNoFill() : fill(a[0]); var r = o.apply(self, a); if (r === false) throw new Error(n + ' hat nicht geklappt. Gib die Farbe als "#RRGGBB" an.'); return r; }; };
   ['CreateShape', 'CreateStroke'].forEach(function (n) { wrap(Api, n, function (o, self, a) { for (var i = 1; i < a.length; i++) if (typeof a[i] === 'string') a[i] = fill(a[i]); return o.apply(self, a); }); });
@@ -209,7 +217,7 @@ const COLORS = `(function(){
   /* In Präsentationen zählt der Editor in EMU; kleine Zahlen sind sicher cm */
   if (Api.GetPresentation) for (var k in B) { var q = B[k] && B[k].prototype; if (q) ['SetPosition', 'SetSize'].forEach(function (n) { wrap(q, n, function (o, self, a) { return o.apply(self, a.every(function (v) { return typeof v === 'number' && Math.abs(v) < 1000; }) ? a.map(function (v) { return Math.round(v * 360000); }) : a); }); }); }
   /* Naheliegende Namen, die Modelle erwarten, aber der Editor nicht kennt */
-  var also = function (o, n, f) { if (o && !o[n]) o[n] = f; }, said = function () { var c = this.GetDocContent && this.GetDocContent(); return c ? c.GetText().trim() : ''; }, gone = function () { return this.Delete(); };
+  var also = function (o, n, f) { if (o && o !== Object.prototype && !o[n]) o[n] = f; }, said = function () { var c = this.GetDocContent && this.GetDocContent(); return c ? c.GetText().trim() : ''; }, gone = function () { return this.Delete(); };
   ['ApiParagraph', 'ApiTable', 'ApiDrawing', 'ApiShape'].forEach(function (k) { if (B[k] && B[k].prototype.Delete) also(B[k].prototype, 'Remove', gone); });
   /* Word: Diese Aufrufe lehnt der Editor sonst kommentarlos ab. Vorlagen gehen auch mit Namen; „keine Liste“ entfernt Aufzählung und Einzug */
   if (B.ApiParagraph && B.ApiParaPr && Api.GetDocument && !Api.GetPresentation) (function () {
@@ -224,6 +232,15 @@ const COLORS = `(function(){
     var P = Api.GetPresentation(), all = function () { var o = []; for (var i = 0; i < P.GetSlidesCount(); i++) o.push(P.GetSlideByIndex(i)); return o; }, by = function (i) { return P.GetSlideByIndex(i); };
     [Object.getPrototypeOf(P), Api].forEach(function (o) { also(o, 'GetSlide', by); also(o, 'GetSlides', all); also(o, 'GetAllSlides', all); });
     var L = Object.getPrototypeOf(P.GetSlideByIndex(0)); also(L, 'GetShapes', function () { return this.GetAllShapes(); }); also(L, 'GetDrawings', function () { return this.GetAllDrawings(); });
+    /* Tabellen auf Folien kennen weniger als in Word: Zählen, Zelle holen und Rahmen (Breite in Achtel Punkt wie in Word) nachreichen */
+    var T = Object.getPrototypeOf(Api.CreateTable(1, 1)), edge = function (sides, pick) { return function (kind, size, space, r, g, b) { var w = kind === 'none' ? 0 : (size || 8) / 8 * 0.3528, c = typeof r === 'string' ? r : '#' + [r, g, b].map(function (x) { return ('0' + (+x || 0).toString(16)).slice(-2); }).join(''), n = this.GetRowsCount(); for (var i = 0; i < n; i++) { var m = this.GetRow(i).GetCellsCount(); for (var k = 0; k < m; k++) sides.forEach(function (s) { if (!pick || pick(s, i, k, n, m)) this.GetCell(i, k)['SetCellBorder' + s](w, w ? fill(c) : Api.CreateNoFill()); }, this); } return true; }; };
+    also(T, 'GetRowsCount', function () { var n = 0; while (this.GetRow(n)) n++; return n; });
+    also(T, 'GetColumnsCount', function () { return this.GetRow(0).GetCellsCount(); });
+    also(T, 'GetCell', function (r, c) { var w = this.GetRow(r); return w && w.GetCell(c); });
+    also(T, 'SetTableBorderTop', edge(['Top'], function (s, i) { return !i; })); also(T, 'SetTableBorderBottom', edge(['Bottom'], function (s, i, k, n) { return i === n - 1; }));
+    also(T, 'SetTableBorderLeft', edge(['Left'], function (s, i, k) { return !k; })); also(T, 'SetTableBorderRight', edge(['Right'], function (s, i, k, n, m) { return k === m - 1; }));
+    also(T, 'SetTableBorderInsideH', edge(['Top', 'Bottom'], function (s, i, k, n) { return s === 'Top' ? i > 0 : i < n - 1; })); also(T, 'SetTableBorderInsideV', edge(['Left', 'Right'], function (s, i, k, n, m) { return s === 'Left' ? k > 0 : k < m - 1; }));
+    also(T, 'SetTableBorderAll', edge(['Top', 'Bottom', 'Left', 'Right']));
   } catch (e) {}
   try { if (Api.GetSheets) {
     /* Das zuletzt geholte Blatt gilt, wenn ein Bereich keines nennt; AddSheet liefert im Editor von sich aus nichts zurück */
@@ -254,9 +271,23 @@ const FORMAT = `_cells: function (t) { var o = [], w; for (var r = 0; (w = t.Get
       if (!t) throw new Error('bh.format braucht einen Absatz, eine Form, eine Tabelle oder eine Liste davon.');
       this._opts(f, ['pt', 'color', 'bold', 'italic', 'underline', 'font', 'align', 'gap', 'style', 'bullet', 'fill', 'line', 'lineWidth', 'valign'], 'bh.format');
       if (f.pt !== undefined && !(+f.pt > 0)) throw new Error('pt ist eine Zahl wie 14, nicht „' + f.pt + '“.');
-      if (t === 'table') { if (f.line) throw new Error('Rahmen einer Tabelle: tabelle.SetTableBorderTop("single", 8, 0, 0, 0, 0) usw. (Word).'); var rest = {}; for (var k in f) if (k !== 'fill') rest[k] = f[k]; this._cells(o).forEach(function (c) { if (f.fill) c.SetShd('clear', f.fill); self.format(c.GetContent().GetAllParagraphs(), rest); }); return o; }
+      if (/^table/.test(t)) {
+        var slides = !!Api.GetPresentation, cells = t === 'tableCell' ? [o] : [], rest = {}, wide = f.lineWidth || 1, none = f.line === 'keine';
+        if (t === 'table') cells = this._cells(o); else if (t === 'tableRow') for (var n = 0; n < o.GetCellsCount(); n++) cells.push(o.GetCell(n));
+        for (var k in f) if (!/^(fill|line|lineWidth|valign)$/.test(k)) rest[k] = f[k];
+        if (f.line && !slides) { if (t !== 'table') throw new Error('Rahmen setzt dieser Editor in Word nur für die ganze Tabelle: bh.format(tabelle, {line: "#1F3864", lineWidth: 1}). Einzelne Zellen heben sich mit fill ab.'); ['Top', 'Bottom', 'Left', 'Right', 'InsideH', 'InsideV'].forEach(function (s) { o['SetTableBorder' + s](none ? 'none' : 'single', none ? 0 : wide * 8, 0, f.line === 'keine' ? '#000000' : f.line); }); }
+        cells.forEach(function (c) {
+          if (f.fill) { if (f.fill === 'keine') c.SetShd('nil'); else c.SetShd('clear', f.fill); }
+          if (f.valign) c.SetVerticalAlign(f.valign);
+          if (f.line && slides) ['Top', 'Bottom', 'Left', 'Right'].forEach(function (s) { c['SetCellBorder' + s](none ? 0 : wide * 0.3528 /* Folien: mm */, none ? Api.CreateNoFill() : f.line); });
+          self.format(c.GetContent().GetAllParagraphs(), rest);
+        });
+        return o;
+      }
+      if (t === 'chart') { if (f.fill) o.SetSeriesFill(f.fill); for (var k in f) if (k !== 'fill') throw new Error('An Diagrammen färbt bh.format mit fill die Balken. Alles andere direkt: diagramm.SetLegendPos("bottom"), SetTitle("Titel", 14), SetLegendFontSize(12); bh.numbers für Zahlenformate.'); return o; }
+      if (t === 'documentContent') { self.format(o.GetAllParagraphs(), f); return o; }
       if (o.GetDocContent) { if (f.valign) o.SetVerticalTextAlign(f.valign); if (f.fill) o.SetFill(f.fill === 'keine' ? Api.CreateNoFill() : f.fill); if (f.line) o.SetLine(f.line === 'keine' ? Api.CreateStroke(0, Api.CreateNoFill()) : Api.CreateStroke((f.lineWidth || 1) * 12700, f.line)); var c = o.GetDocContent(), text = {}; for (var k in f) if (!/^(fill|line|lineWidth|valign)$/.test(k)) text[k] = f[k]; if (c) self.format(c.GetAllParagraphs(), text); return o; }
-      if (f.fill || f.line || f.valign) throw new Error('fill, line und valign gelten für Formen (fill auch für Tabellen). Absatzhintergrund: absatz.SetShd("clear", "#RRGGBB").');
+      if (f.fill || f.line || f.valign) throw new Error('fill, line und valign gelten für Formen, Tabellen, Zeilen und Zellen. Absatzhintergrund: absatz.SetShd("clear", "#RRGGBB").');
       if (f.pt) o.SetFontSize(f.pt * 2);
       if (f.color) o.SetColor(f.color);
       if (f.bold !== undefined) o.SetBold(f.bold);
@@ -305,7 +336,7 @@ const HELPERS: Record<LiveKind, string> = {
     ${COMMON}
     ${FORMAT}
     slide: function (n) { if (n && n.GetClassType) return n; var p = Api.GetPresentation(), s = typeof n === 'number' && n > 0 ? p.GetSlideByIndex(n - 1) : null; if (!s) throw new Error('Folie ' + n + ' gibt es nicht (vorhanden: 1 bis ' + p.GetSlidesCount() + ').'); return s; },
-    shape: function (slide, k) { var l = this.slide(slide).GetAllDrawings(), s = typeof k === 'number' ? l[k] : l.filter(function (d) { var c = d.GetDocContent && d.GetDocContent(); return d.GetName() === k || (c && c.GetText().indexOf(k) >= 0); })[0]; if (!s) throw new Error('Form „' + k + '“ gibt es auf dieser Folie nicht. bh.outline() zeigt alle.'); return s; },
+    shape: function (slide, k) { if (k === undefined) throw new Error('bh.shape(folie, form): Welche Form? Nummer ab 0 oder Text daraus, bh.outline() zeigt alle.'); var l = this.slide(slide).GetAllDrawings(), s = typeof k === 'number' ? l[k] : l.filter(function (d) { var c = d.GetDocContent && d.GetDocContent(); return d.GetName() === k || (c && c.GetText().indexOf(k) >= 0); })[0]; if (!s) throw new Error('Form „' + k + '“ gibt es auf dieser Folie nicht. bh.outline() zeigt alle.'); return s; },
     outline: function () { var p = Api.GetPresentation(), o = [], cm = function (v) { return Math.round(v / 36000) / 10; }; for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).GetAllDrawings().forEach(function (s, k) { var c = s.GetDocContent && s.GetDocContent(); o.push({ slide: i + 1, shape: k, type: s.GetClassType(), x: cm(s.GetPosX()), y: cm(s.GetPosY()), w: cm(s.GetWidth()), h: cm(s.GetHeight()), text: c ? c.GetText().trim() : undefined }); }); return { width: cm(p.GetWidth()), height: cm(p.GetHeight()), shapes: o }; },
     background: function (n, color) { var p = Api.GetPresentation(); if (n === 'alle' || n === 'all') for (var i = 0; i < p.GetSlidesCount(); i++) p.GetSlideByIndex(i).SetBackground(color); else this.slide(n).SetBackground(color); },
     notes: function (n, text) { var s = this.slide(n), g = s.GetNotesPage && s.GetNotesPage(), b = g && g.GetBodyShape && g.GetBodyShape(); if (b) this.text(b, String(text).split('\\n')); else s.AddNotesText(String(text)); },
@@ -475,7 +506,7 @@ export const OfficeScriptTool: Tool<OfficeScriptInput> = {
   description: `Arbeitet live im Office-Editor neben dem Chat an einer .docx-, .xlsx- oder .pptx-Datei: JavaScript mit der Document-Builder-API (globales Objekt Api). Der Nutzer sieht die Änderung sofort und kann sie mit Strg+Z zurücknehmen; gespeichert wird von selbst. Nutze es für gezielte Änderungen, die OfficeEdit nicht kann: Formatierung, neue Absätze, Tabellen, Diagramme, einzelne Formen. Text oder Zellwerte ersetzen, Zeilen und Spalten in Tabellen einfügen oder streichen (Word und Excel): OfficeEdit, dort gehen Summen, Formeln und Diagramme mit. Ganze Folien neu gestalten, einfügen, umsortieren: SlidesEdit. Lies die Datei vorher mit Read; nimm für bestehende Office-Dateien nicht Python.
 Der Code ist ein Funktionsrumpf, synchron, ohne import und ohne Netz. return gibt Werte zurück, z. B. um erst etwas nachzusehen. Farben immer als "#RRGGBB".
 Nimm zuerst die Helfer bh.… (Maße in cm, Schrift in pt). Direkt in der API gelten EMU (1 cm = 360000; SetPosition und SetSize auf Folien nehmen auch cm), in Word und PowerPoint halbe Punkt (SetFontSize(24) = 12 pt) und Nummern ab 0. return bh.methods(objekt) nennt alle Methoden eines Objekts; rate keine Namen.
-bh.format(ziel, {pt, color, bold, italic, font, align, gap, style, bullet}) gestaltet Text (gap: Abstand nach dem Absatz in pt; style: Name einer Word-Formatvorlage; bullet: true macht einen Aufzählungspunkt daraus, false wieder einen gewöhnlichen Absatz); ziel in Word: Position aus bh.outline(), Absatz, Fundstelle, Tabelle oder eine Liste davon, in PowerPoint: Form oder Tabelle (dort auch fill, line), in Excel: Bereich "A1:C1", bei mehreren Blättern "Blatt!A1:C1" (auch fill, number). bh.numbers(diagramm, "#,##0.00 €") setzt das Zahlenformat eines Diagramms; Formate immer englisch schreiben, angezeigt wird 1.240,50 €. Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
+bh.format(ziel, {pt, color, bold, italic, font, align, gap, style, bullet}) gestaltet Text (gap: Abstand nach dem Absatz in pt; style: Name einer Word-Formatvorlage; bullet: true macht einen Aufzählungspunkt daraus, false wieder einen gewöhnlichen Absatz); ziel in Word: Position aus bh.outline(), Absatz, Fundstelle, Tabelle, Zeile, Zelle oder eine Liste davon, in PowerPoint: Form, Tabelle, Zeile oder Zelle (Tabellen und Formen auch fill, line, lineWidth), in Excel: Bereich "A1:C1", bei mehreren Blättern "Blatt!A1:C1" (auch fill, number). bh.numbers(diagramm, "#,##0.00 €") setzt das Zahlenformat eines Diagramms; Formate immer englisch schreiben, angezeigt wird 1.240,50 €. Eigene Bilder (z. B. von DrawImage) gehören mit Pfad ins Feld images und kommen mit bh.image hinein.
 Word:
   return bh.outline() // Übersicht mit Positionen und Formatvorlagen
   bh.paragraph("§ 4 Schluss", "Heading 2"); bh.paragraph("Text"); bh.table([["Artikel","Preis"],["Schraube","0,45 €"]]); bh.image("bilder/plan.png", 16); // ans Ende, mit Position als letztem Wert dort; bh.font("Montserrat") für das ganze Dokument
@@ -569,6 +600,7 @@ PowerPoint (bei bh.… zählen Folien ab 1, Formen ab 0; du bekommst danach ein 
 
 /** Was kleineren Modellen nach den häufigsten Fehlern weiterhilft */
 function hint(error: string, near?: string[], table = false): string {
+  if (/\.Set(Bold|Italic|Color|FontSize|FontFamily|Jc|Shd|Fill)\w* is not a function/.test(error)) return '. So geht es an Absatz, Form, Tabelle, Zeile und Zelle: bh.format(objekt, {bold: true, color: "#FFFFFF", fill: "#1F3864", align: "center"}).';
   if (/is not a function/.test(error) && table) return '. Für Word-Tabellen: bh.cells(tabelle) liest alle Zellen, bh.cell(tabelle, zeile, spalte, text) füllt eine, bh.row(tabelle, werte, vorZeile) fügt eine Zeile ein (Zeile und Spalte als Nummer ab 0 oder als Text), tabelle.GetRow(i).Remove() löscht eine. Statt der Tabelle geht auch ihre Position.';
   if (/is not a function/.test(error)) return `. Diese Methode gibt es an diesem Objekt nicht${near ? `, ähnliche: ${near.join(', ')}` : ''}; return bh.methods(objekt) nennt die vorhandenen.`;
   if (/setting '[xy]'/.test(error)) return '. Ein Argument fehlt oder hat die falsche Form; nimm für Diagramme, Bilder und Kästen bh.chart, bh.image und bh.box.';

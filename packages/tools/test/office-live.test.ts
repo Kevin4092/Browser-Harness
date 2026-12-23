@@ -219,7 +219,11 @@ describe('readScriptResult', () => {
   });
 
   describe('Aufrufe, die der Editor sonst kommentarlos übergeht', () => {
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      // Die Korrekturen dürfen nie die Grundklasse aller Objekte treffen
+      expect(Object.keys(Object.prototype)).toEqual([]);
+    });
     const rgbOf = (r: number, g: number, b: number) => ({ r, g, b });
     const colors = { CreateRGBColor: rgbOf, CreateColorFromRGB: rgbOf, CreateSolidFill: (c: unknown) => ({ fill: c }), CreateNoFill: () => 'leer', CreateStroke: (w: number, f: unknown) => ({ w, f }) };
 
@@ -264,6 +268,54 @@ describe('readScriptResult', () => {
       seen.length = 0;
       expect(run(`${r} r.SetValue("1.234,50"); Api.GetActiveSheet().GetRange("T1").SetValue("1.234,50");`)).toEqual({ ok: null });
       expect(seen).toEqual([1234.5, '1.234,50']);
+    });
+
+    it('Seitenränder: rechnet cm und die Einheit von PowerPoint um und lehnt Unmögliches ab', () => {
+      const seen: unknown[] = [];
+      class Section { SetPageMargins(...v: number[]) { seen.push(v); } GetPageWidth() { return 11906; } GetPageHeight() { return 16838; } }
+      vi.stubGlobal('AscBuilder', { ApiSection: Section });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'docx', { helpers: true }), { ...colors, GetDocument: () => ({ s: new Section() }) }));
+      for (const v of [1134, 2, 720000]) expect(run(`Api.GetDocument().s.SetPageMargins(${[v, v, v, v].join()});`)).toEqual({ ok: null });
+      expect(seen).toEqual([1, 2, 3].map(() => [1134, 1134, 1134, 1134]));
+      expect(run('Api.GetDocument().s.SetPageMargins(6000, 1000, 6000, 1000);').error).toContain('keinen Platz');
+    });
+
+    it('gestaltet Tabellen, Zeilen und Zellen und reicht auf Folien fehlende Tabellenbefehle nach', () => {
+      const seen: string[] = [];
+      class Paragraph { constructor(private at: string) {} GetClassType() { return 'paragraph'; } SetBold(v: boolean) { seen.push(`${this.at} fett ${v}`); } }
+      class Cell {
+        constructor(private at: string) {}
+        GetClassType() { return 'tableCell'; }
+        GetContent() { return { GetAllParagraphs: () => [new Paragraph(this.at)] }; }
+        SetShd(...v: unknown[]) { seen.push(`${this.at} Fläche ${v[0]}`); }
+        SetCellBorderTop(w: number) { seen.push(`${this.at} oben ${w.toFixed(2)}`); }
+        SetCellBorderBottom(w: number) { seen.push(`${this.at} unten ${w.toFixed(2)}`); }
+        SetCellBorderLeft() {}
+        SetCellBorderRight() {}
+      }
+      class Row { constructor(private r: number) {} GetClassType() { return 'tableRow'; } GetCellsCount() { return 2; } GetCell(c: number) { return new Cell(`${this.r}${c}`); } }
+      class Table { GetClassType() { return 'table'; } GetRow(r: number) { return r < 2 ? new Row(r) : null; } }
+      class Slide { GetAllShapes() { return []; } GetAllDrawings() { return []; } }
+      class Presentation { GetSlidesCount() { return 1; } GetSlideByIndex() { return new Slide(); } }
+      vi.stubGlobal('AscBuilder', {});
+      const run = (code: string) => { seen.length = 0; return JSON.parse(evaluate(wrapScript(`var t = Api.CreateTable(2, 2); ${code}`, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => new Presentation(), CreateTable: () => new Table() })); };
+      expect(run('bh.format(t.GetRow(0), {bold: true, fill: "#2E7D32"});')).toEqual({ ok: null });
+      expect(seen).toEqual(['00 Fläche clear', '00 fett true', '01 Fläche clear', '01 fett true']);
+      // 3 pt sind auf Folien 1,06 mm
+      expect(run('bh.format(t.GetCell(1, 1), {line: "#000000", lineWidth: 3}); return [t.GetRowsCount(), t.GetColumnsCount()];')).toEqual({ ok: [2, 2] });
+      expect(seen).toEqual(['11 oben 1.06', '11 unten 1.06']);
+      expect(run('t.SetTableBorderTop("single", 24, 0, 255, 0, 0);')).toEqual({ ok: null });
+      expect(seen).toEqual(['00 oben 1.06', '01 oben 1.06']);
+    });
+
+    it('färbt Diagramme: ohne Nummer alle Reihen, auch mit vertauschten Angaben', () => {
+      const seen: unknown[] = [];
+      class Chart { GetClassType() { return 'chart'; } SetSeriesFill(_f: unknown, n: number) { if (n > 1) return false; seen.push(n); return true; } SetLegendPos(v: string) { seen.push(v); return true; } }
+      vi.stubGlobal('AscBuilder', { ApiChart: Chart });
+      const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'pptx', { helpers: true }), { ...colors, GetPresentation: () => ({}), c: new Chart() }));
+      expect(run('bh.format(Api.c, {fill: "#ED7D31"}); Api.c.SetSeriesFill(1, "#ED7D31"); Api.c.SetLegendPos("b");')).toEqual({ ok: null });
+      expect(seen).toEqual([0, 1, 1, 'bottom']);
+      expect(run('bh.format(Api.c, {pt: 12});').error).toContain('SetLegendPos');
     });
 
     it('Folien: Maße in cm, Rahmenfarbe und false vom Editor', () => {
