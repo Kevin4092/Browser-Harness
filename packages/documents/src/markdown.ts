@@ -20,7 +20,12 @@ export type Block =
   | { type: 'quote'; runs: Run[] };
 
 /** Inline-Formatierung: ***fett kursiv***, **fett**, *kursiv*, _kursiv_, `code`, [Text](url). */
+const ENTITIES: Record<string, string> = { nbsp: '\u00a0', ensp: ' ', emsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", ndash: '–', mdash: '—', euro: '€', sect: '§', shy: '\u00ad', hellip: '…' };
+/** Modelle setzen Abstände gern mit &nbsp; – als Text gehört das nicht ins Dokument */
+const entities = (s: string) => s.replace(/&(?:#(\d{2,6})|([a-z]{2,6}));/gi, (all, n?: string, name?: string) => (n ? String.fromCodePoint(Math.min(Number(n), 0x10ffff)) : (ENTITIES[name!.toLowerCase()] ?? all)));
+
 export function parseInline(src: string): Run[] {
+  src = entities(src);
   const runs: Run[] = [];
   let i = 0;
   let buf = '';
@@ -155,7 +160,7 @@ export function parseMarkdown(md: string, opts: { images?: boolean; breaks?: boo
       blocks.push({ type: 'code', lines: code });
       continue;
     }
-    if (!line.trim()) {
+    if (!line.replace(/&nbsp;/g, ' ').trim()) {
       flushPara();
       i++;
       continue;

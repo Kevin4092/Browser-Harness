@@ -115,6 +115,16 @@ async function paragraphStyles(zip: JSZip): Promise<ParagraphStyles> {
   return { headings: [1, 2, 3, 4, 5, 6].map((n) => byName.get(`heading ${n}`) ?? byName.get(`überschrift ${n}`) ?? ''), bullet: byName.get('list bullet') ?? byName.get('aufzählungszeichen') };
 }
 
+/** „§ 6 Schluss“ → „§ 7 Schluss“: gleiche Zählweise und nicht kleiner, oder derselbe Text mit anderer Nummer */
+function sameHeading(before: string, now: string): boolean {
+  const read = (s: string) => /^\s*(§+|art(?:ikel|\.)|abschnitt|kapitel|teil|anlage|)\s*(\d+(?:\.\d+)*)([.):]?)\s+(.+)$/i.exec(s.trim());
+  const [a, b] = [read(before), read(now)];
+  if (!a || !b || now.length > 100) return false;
+  if (a[4]!.trim().toLowerCase() === b[4]!.trim().toLowerCase()) return true;
+  const last = (n: string) => Number(n.split('.').at(-1));
+  return a[1]!.toLowerCase() === b[1]!.toLowerCase() && a[3] === b[3] && a[2]!.split('.').length === b[2]!.split('.').length && last(b[2]!) >= last(a[2]!) && !/[.;,:]$/.test(b[4]!);
+}
+
 class WordEditor {
   private nextId: number;
   private readonly date = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
@@ -196,7 +206,7 @@ class WordEditor {
    * Zeilenumbrüche im neuen Text werden eigene Absätze mit demselben Format, „## “ davor macht eine Überschrift daraus,
    * „- “ einen Aufzählungspunkt.
    */
-  splitLines(p: El, styles: ParagraphStyles): void {
+  splitLines(p: El, styles: ParagraphStyles, before = ''): void {
     const doc = this.doc;
     let current = p;
     for (;;) {
@@ -230,21 +240,21 @@ class WordEditor {
       next.insertBefore(rest, childEls(next).find((c) => c.localName !== 'pPr') ?? null);
       setText(doc, seg.t, text.slice(0, at));
       current.parentNode!.insertBefore(next, current.nextSibling);
-      this.applyMark(current, styles, current !== p);
+      this.applyMark(current, styles, current !== p, before);
       if (!paragraphText(current).trim() && !byTag(current, W, 'drawing').length) current.parentNode!.removeChild(current);
       current = next;
     }
-    this.applyMark(current, styles, current !== p);
+    this.applyMark(current, styles, current !== p, before);
     if (current !== p && !paragraphText(current).trim() && !byTag(current, W, 'drawing').length && !byTag(current, W, 'sectPr').length) current.parentNode!.removeChild(current);
   }
 
-  private applyMark(p: El, styles: ParagraphStyles, added: boolean): void {
+  private applyMark(p: El, styles: ParagraphStyles, added: boolean, before: string): void {
     const m = /^\s*(?:(#{1,6})|[-*•])\s+/.exec(paragraphText(p));
     let pPr = firstChild(p, W, 'pPr');
     const own = pPr && firstChild(pPr, W, 'pStyle')?.getAttributeNS(W, 'val');
     if (!m) {
       // Fließtext nach einer Überschrift ist keine Überschrift mehr
-      if (added && own && styles.headings.includes(own)) {
+      if (added && own && styles.headings.includes(own) && !sameHeading(before, paragraphText(p))) {
         p.removeChild(pPr!);
         for (const r of byTag(p, W, 'r')) { const rPr = firstChild(r, W, 'rPr'); if (rPr) r.removeChild(rPr); }
       }
@@ -360,7 +370,7 @@ export async function editDocx(bytes: Uint8Array, spec: OfficeEditSpec): Promise
       if (before === undefined) return;
       touched = true;
       changes.push({ where: `${partLabel(part.name)} ${i + 1}`, before, after: paragraphText(p) });
-      if (!spec.trackChanges && (/\n/.test(paragraphText(p)) || (/^#{1,6}\s/.test(paragraphText(p)) && !before.startsWith('#')))) part.ed.splitLines(p, styles);
+      if (!spec.trackChanges && (/\n/.test(paragraphText(p)) || (/^#{1,6}\s/.test(paragraphText(p)) && !before.startsWith('#')))) part.ed.splitLines(p, styles, before);
     });
     if (touched) zip.file(part.name, serialize(part.doc));
   }

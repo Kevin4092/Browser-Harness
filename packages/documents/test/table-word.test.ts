@@ -115,6 +115,13 @@ describe('Absätze beim Ersetzen', () => {
     expect(await xmlOf(r.bytes)).toMatch(/<w:t[^>]*>Eins\.<\/w:t><\/w:r><w:ins [^>]*>.*?<w:t[^>]*> Zwei\.<\/w:t>/s);
   });
 
+  it('gleich gezählte Überschriften bleiben Überschriften, Fließtext nicht', async () => {
+    const r = await edit(await file('## § 6 Schluss\n\nEnde.'), [{ find: '§ 6 Schluss', replace: '§ 6 Vertraulichkeit\nAlles bleibt geheim.\n\n§ 7 Schluss' }]);
+    expect((await docs.extract(r.bytes, 'a.docx')).text).toContain('## § 6 Vertraulichkeit\n\nAlles bleibt geheim.\n\n## § 7 Schluss\n\nEnde.');
+    const n = await edit(await file('## 3. Kosten'), [{ find: '3. Kosten', replace: '3. Kosten\n1. Miete' }]);
+    expect((await docs.extract(n.bytes, 'a.docx')).text).not.toContain('## 1. Miete');
+  });
+
   it('Änderungsverfolgung markiert nur die geänderten Wörter', async () => {
     const [a, b] = ['Kündbar mit einer Frist von 1 Monat zum Monatsende.', 'Kündbar mit einer Frist von 3 Monaten zum Quartalsende.'];
     const r = await edit(await file(`**Hinweis:** ${a}`), [{ find: a, replace: b }], true);

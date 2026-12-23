@@ -50,6 +50,16 @@ function checkSlide(slide: SlideView, W: number, H: number): string[] {
     const box = textBox(s);
     if (!small && box.h > s.h * 1.35 + 6) out.push(`„${short(text)}“ passt nicht in sein Feld (etwa ${Math.round((box.h / s.h) * 100)} % der Höhe).`);
 
+    // Freier Text, der über den unteren oder oberen Rand einer gefüllten Form ragt (im Kasten selbst ist er ganz drin)
+    if (!s.style.background && box.h < H * 0.2) for (const b of slide.shapes) {
+      if (b === s || !own(b) || !solid(b.style.background) || b.style.clipPath || b.w < W * 0.1 || b.h < box.h * 1.5 || b.h > H * 0.9) continue;
+      const cut = Math.min(box.y + box.h, b.y + b.h) - Math.max(box.y, b.y);
+      if (Math.min(box.x + box.w, b.x + b.w) - Math.max(box.x, b.x) > 8 && cut > box.h * 0.15 && cut < box.h * 0.85) {
+        out.push(`„${short(text)}“ liegt halb auf dem Rand einer Fläche. ${b.y + b.h < H * 0.9 ? `Darunter ist ab y = ${(((b.y + b.h) * 2.54) / 96 + 0.2).toFixed(1)} cm Platz.` : 'Verschiebe oder verkleinere eins davon.'}`);
+        break;
+      }
+    }
+
     // Farbe darunter: eigene Füllung, sonst die oberste Form, auf der der Text liegt
     const below = s.style.background ? s : slide.shapes.slice(0, i).reverse().find((b) => (b.style.background || b.image !== undefined) && !b.style.clipPath && inside({ ...box, h: Math.min(box.h, s.h) }, b));
     const ground = below ? (below.image !== undefined ? undefined : solid(below.style.background)) : slide.backgroundImage !== undefined ? undefined : solid(slide.background);

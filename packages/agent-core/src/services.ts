@@ -180,7 +180,7 @@ export interface DeckProblem {
 }
 
 export type CreateDocumentSpec =
-  | { format: 'docx'; markdown: string; title?: string; subtitle?: string; letter?: LetterSpec; design?: DesignChoice; template?: Uint8Array; images?: Record<string, Uint8Array> }
+  | { format: 'docx'; markdown: string; title?: string; subtitle?: string; letter?: LetterSpec; signatures?: string[]; design?: DesignChoice; template?: Uint8Array; images?: Record<string, Uint8Array> }
   | { format: 'pdf'; markdown: string; title?: string }
   | { format: 'xlsx'; sheets: { name: string; rows: SheetCell[][]; charts?: SheetChart[] }[]; design?: DesignChoice }
   | ({ format: 'pptx'; slides: SlideSpec[]; title?: string; template?: Uint8Array } & DeckOptions);

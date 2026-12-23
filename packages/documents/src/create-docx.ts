@@ -17,6 +17,8 @@ export interface DocxOptions {
   title?: string;
   subtitle?: string;
   letter?: LetterSpec;
+  /** Wer unterschreibt: am Ende je eine Linie für Ort, Datum und Unterschrift */
+  signatures?: string[];
   design?: DesignChoice;
   /** Bytes einer .dotx oder .docx */
   template?: Uint8Array;
@@ -392,6 +394,21 @@ function letterHead(l: LetterSpec, title: string | undefined, hasSender: boolean
   ];
 }
 
+/** Unterschriften, je zwei nebeneinander; der Block bleibt auf einer Seite zusammen */
+function signatures(names: string[], width: number, ink: string): string {
+  const gap = Math.round(width * 0.08);
+  const col = Math.floor((width - gap) / 2);
+  const small = (t: string) => t.split(/(\[[^\]\n]+\])/).filter(Boolean).map((x) => `<w:r><w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/>${/^\[/.test(x) ? '<w:highlight w:val="yellow"/>' : ''}</w:rPr>${text(x)}</w:r>`).join('');
+  const cell = (w: number, content: string, line: boolean) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${line ? `<w:tcBorders>${border('top', ink, 6)}</w:tcBorders>` : ''}</w:tcPr>${para(undefined, content, `${KEEP}<w:spacing w:before="40" w:after="0"/>`)}</w:tc>`;
+  const row = (left: string | undefined, right: string | undefined, line: boolean) => `<w:tr><w:trPr><w:cantSplit/>${line ? '' : '<w:trHeight w:val="780" w:hRule="exact"/>'}</w:trPr>${cell(col, small(left ?? ''), line && left !== undefined)}${cell(gap, '', false)}${cell(col, small(right ?? ''), line && right !== undefined)}</w:tr>`;
+  let rows = '';
+  for (let i = 0; i < names.length; i += 2) {
+    const [a, b] = [names[i]!, names[i + 1]];
+    rows += row('', '', false) + row('Ort, Datum', b === undefined ? undefined : 'Ort, Datum', true) + row('', '', false) + row(a, b, true);
+  }
+  return `<w:tbl><w:tblPr><w:tblW w:w="${width}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${col}"/><w:gridCol w:w="${gap}"/><w:gridCol w:w="${col}"/></w:tblGrid>${rows}</w:tbl>`;
+}
+
 export async function createDocx(markdown: string, opts: DocxOptions = {}): Promise<Uint8Array> {
   const zip = opts.template ? await fromTemplate(opts.template) : undefined;
   const choice = { ...opts.design };
@@ -456,6 +473,15 @@ export async function createDocx(markdown: string, opts: DocxOptions = {}): Prom
   // Abstand, der nicht mehr zum Akzentbalken gehört
   if (!zip && !opts.letter && (opts.title || opts.subtitle)) out.push(para(id('gap'), ''));
 
+  const signers = (opts.signatures ?? []).map((s) => s.trim()).filter(Boolean);
+  // Selbst gebastelte Unterschriftszeilen am Ende weichen dem richtigen Block
+  if (signers.length) for (;;) {
+    const b = blocks.at(-1);
+    const said = !b ? undefined : b.type === 'hr' ? '' : b.type === 'paragraph' ? runsToPlain(b.runs).trim() : b.type === 'table' ? [b.header, ...b.rows].flat().map(runsToPlain).join(' ') : undefined;
+    if (said === undefined || !(said === '' || /_{4,}|\.{8,}|^\W*(ort,?\s*(und )?datum|unterschrift(en)?)\b/i.test(said) || signers.some((s) => said.replace(/[*_\s]+/g, ' ').trim().toLowerCase() === s.toLowerCase()))) break;
+    blocks.pop();
+  }
+
   for (const b of blocks) {
     switch (b.type) {
       case 'heading':
@@ -501,6 +527,7 @@ export async function createDocx(markdown: string, opts: DocxOptions = {}): Prom
         break;
     }
   }
+  if (signers.length) out.push(signatures(signers, width, c.text), '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>');
   if (!out.length) out.push('<w:p/>');
 
   await lists.save();

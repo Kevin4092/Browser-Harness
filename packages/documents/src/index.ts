@@ -94,7 +94,7 @@ export function createDocumentService(options: DocumentServiceOptions = {}): Doc
   async function create(spec: CreateDocumentSpec): Promise<Uint8Array> {
     switch (spec.format) {
       case 'docx':
-        return createDocx(spec.markdown, { title: spec.title, subtitle: spec.subtitle, letter: spec.letter, design: spec.design, template: spec.template, images: spec.images });
+        return createDocx(spec.markdown, { title: spec.title, subtitle: spec.subtitle, letter: spec.letter, signatures: spec.signatures, design: spec.design, template: spec.template, images: spec.images });
       case 'pdf':
         return createPdf(spec.markdown, spec.title);
       case 'xlsx':
