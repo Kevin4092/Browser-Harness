@@ -180,6 +180,7 @@ describe('Hilfen im Skript', () => {
     });
 
     it.each([
+      ['bh.cell(0, "Notebook", "6")', /Zeile 1 hat mehrere Werte, nenne die Spalte: bh\.cell\(tabelle, zeile, "Menge", text\)/],
       ['bh.cell(0, 4, "8.285,00 €")', /Die Spalte fehlt.*Vorhanden:[^]*Zeile 3: Netto \| 6\.195,00 €/],
       ['bh.cell(0, 2, "Netto", "8.285,00 €")', /Die Spalte „Netto“ gibt es nicht\. „Netto“ steht in Zeile 3: bh\.cell\(tabelle, "Netto", text\)/],
       ['bh.cell(0, "Rabatt", "1")', /Eine Zeile mit „Rabatt“ gibt es nicht/],
