@@ -168,7 +168,7 @@ function shown(v: number, format: string): string {
 
 interface Look {
   format?: string;
-  kind: 'plain' | 'title' | 'note' | 'head' | 'body' | 'total';
+  kind: 'plain' | 'title' | 'note' | 'label' | 'input' | 'head' | 'body' | 'total';
   band?: boolean;
   right?: boolean;
   wrap?: boolean;
@@ -213,7 +213,7 @@ function stylesheet(c: Colors) {
   const formats: string[] = [];
   const xfs: string[] = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
   const seen = new Map<string, number>();
-  const LOOK = { plain: [0, 0, 0], title: [3, 0, 0], note: [4, 0, 0], head: [1, 2, 0], body: [0, 0, 1], total: [2, 0, 2] } as const;
+  const LOOK = { plain: [0, 0, 0], title: [3, 0, 0], note: [4, 0, 0], label: [0, 0, 1], input: [2, 3, 1], head: [1, 2, 0], body: [0, 0, 1], total: [2, 0, 2] } as const;
   return {
     index(look: Look): number {
       const key = JSON.stringify([look.format, look.kind, look.band, look.right, look.wrap]);
@@ -266,7 +266,7 @@ function analyse(name: string, rows: Cell[][], at: Layout, value: Sheet['value']
     let width = 8;
     rows.forEach((r, y) => {
       // Titel über der Tabelle laufen in die Nachbarzellen und bestimmen keine Breite
-      if (isEmpty(r[x]) || y < at.head) return;
+      if (isEmpty(r[x]) || (y < at.head && !isInput(r))) return;
       const v = r[x]!;
       const z = isFormatted(v) ? v.z : typeof v === 'number' || isFormula(v) ? formats[x] : undefined;
       const length = shownLength(value(y, x), z);
@@ -278,6 +278,20 @@ function analyse(name: string, rows: Cell[][], at: Layout, value: Sheet['value']
   return { name, rows, at, value, formats, widths, numeric };
 }
 
+/** Annahme über der Tabelle, z. B. „Skonto | 2 %“: Bezeichnung und Wert */
+const isInput = (r: Cell[] | undefined) => !!r && isText(r.find((v) => !isEmpty(v))) && r.some((v) => typeof v === 'number' || isFormula(v) || (isFormatted(v) && !isText(v)));
+
+/** Überschrift des Blatts: die erste gefüllte Zeile, wenn sie keine Annahme ist */
+function titleRow(s: Sheet): number {
+  const first = s.rows.findIndex(filled);
+  return first < s.at.head && !isInput(s.rows[first]) ? first : -1;
+}
+
+const RATE = /%|anteil|prozent|quote|satz|zuschlag|skonto|rabatt|steuer|mwst|ust|marge|provision|zins|kosten|inflation|wachstum/i;
+
+/** 0,25 bei „Handlungskosten“ heißt 25 % */
+const inputFormat = (label: string, n: number) => (RATE.test(label) && n !== 0 && Math.abs(n) < 1 ? (Number.isInteger(Math.round(n * 1e8) / 1e6) ? '0%' : '0.0#%') : columnFormat(label, [n]));
+
 function look(s: Sheet, y: number, x: number): Look | undefined {
   const { head, end, total, cols } = s.at;
   const v = s.rows[y]?.[x];
@@ -285,8 +299,12 @@ function look(s: Sheet, y: number, x: number): Look | undefined {
   if (head < 0) return isEmpty(v) ? undefined : { kind: 'plain', format: own };
   if (y < head) {
     if (isEmpty(v)) return undefined;
-    const first = s.rows.findIndex(filled);
-    return { kind: y === first ? 'title' : 'note', format: own };
+    if (isInput(s.rows[y])) {
+      if (typeof v !== 'number' && !isFormula(v) && !isFormatted(v)) return { kind: 'label' };
+      const n = s.value(y, x);
+      return { kind: 'input', right: true, format: own ?? (typeof n === 'number' ? inputFormat(String(s.rows[y]!.slice(0, x).findLast(isText) ?? ''), n) : undefined) };
+    }
+    return { kind: y === titleRow(s) ? 'title' : 'note', format: own };
   }
   if (y === head) return x < cols ? { kind: 'head', right: s.numeric[x], wrap: true, format: typeof v === 'number' ? '0' : own } : undefined;
   if (!filled(s.rows[y]) || x >= cols) return undefined;
@@ -315,7 +333,7 @@ function sheetXml(xml: string, s: Sheet, styles: ReturnType<typeof stylesheet>, 
       if (cell) cells += cell.replace(/^<c [^>]*?(?=\/?>)/, (tag) => tag.replace(/ s="\d+"/, '') + attr);
       else if (style) cells += `<c r="${ref}"${attr}/>`;
     }
-    const height = y === s.at.head ? 24 : y === s.at.total ? 21 : s.at.head >= 0 && y < s.at.head && y === s.rows.findIndex(filled) && filled(s.rows[y]) ? 26 : 0;
+    const height = y === s.at.head ? 24 : y === s.at.total ? 21 : s.at.head >= 0 && y < s.at.head && y === titleRow(s) ? 26 : 0;
     if (cells || height) rows.push(`<row r="${y + 1}"${height && !(y === s.at.head && s.rows[y]!.some((v, x) => typeof v === 'string' && v.length * 1.3 + 5 > s.widths[x]!)) ? ` ht="${height}" customHeight="1"` : ''}>${cells}</row>`);
   });
   const frozen = s.at.head >= 0 && s.at.head < 20 ? `<pane ySplit="${s.at.head + 1}" topLeftCell="A${s.at.head + 2}" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A${s.at.head + 2}" sqref="A${s.at.head + 2}"/>` : '';

@@ -40,6 +40,18 @@ describe('Excel erzeugen', () => {
     expect(await part(bytes, 'xl/styles.xml')).toContain('Montserrat');
   });
 
+  it('zeigt Annahmen über der Tabelle als Eingaben statt als Überschrift', async () => {
+    const rows = [['Handlungskosten', 0.25], ['Skonto', 0.025], ['Fracht', 12.5], ['Umsatzsteuer', { f: '19/100' }], [], ['Artikel', 'Einkaufspreis', 'Selbstkosten'], ['A', 48, { f: 'B7*(1+$B$1)' }]];
+    const bytes = await createXlsx([{ name: 'T', rows }]);
+    const ws = read(bytes).Sheets['T']!;
+    expect([ws['B1']!.w, ws['B2']!.w, ws['B3']!.w, ws['B4']!.w]).toEqual(['25%', '2.5%', '12.50', '19%']);
+    expect(ws['C7']!.v).toBe(60);
+    const row = (await part(bytes, 'xl/worksheets/sheet1.xml')).match(/<row r="1"[^>]*>/)![0];
+    expect(row).not.toContain('customHeight');
+    // Mit Überschrift davor bleibt diese groß
+    expect(await part(await createXlsx([{ name: 'T', rows: [['Kalkulation'], ...rows] }]), 'xl/worksheets/sheet1.xml')).toMatch(/<row r="1" ht="26"/);
+  });
+
   it('zeichnet Diagramme ohne die Summenzeile und neben bzw. unter den Daten', async () => {
     const bytes = await createXlsx([{ name: 'T', rows: table, charts: [{ type: 'column', values: ['umsatz'] }, { type: 'pie', category: 'Monat', values: ['Anteil'] }] }]);
     const chart = await part(bytes, 'xl/charts/chart1.xml');
