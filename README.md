@@ -20,7 +20,7 @@ Browser (Edge/Chrome)                              Your server
 ┌──────────────────────────────────┐              ┌───────────────────────────────┐
 │ Web app + agent loop (worker)    │   HTTPS      │ Gateway: sign-in, quotas,     │      ┌──────────────┐
 │ Files, Python and shell run here │ ───────────► │ web search, OCR, knowledge    │ ───► │ Model server │
-│ Shared local folder              │              │ SQLite                        │      │ (OpenAI API) │
+│ Shared local folder              │              │ SQLite or PostgreSQL          │      │ (OpenAI API) │
 └──────────────────────────────────┘              └───────────────────────────────┘      └──────────────┘
 ```
 
