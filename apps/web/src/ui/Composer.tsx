@@ -1,9 +1,10 @@
 import { completeCommands } from '@bh/agent-core';
 import type { ContentPart } from '@bh/model-client';
-import { ArrowBendDownRight, ArrowUp, At, Microphone, Notebook, Paperclip, Stop, X } from '@phosphor-icons/react';
+import { ArrowBendDownRight, ArrowUp, At, Command, Microphone, Notebook, Paperclip, Stop, X } from '@phosphor-icons/react';
 import { type Recording, startRecording } from './speech';
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../state/app';
+import { clearDraft, loadDraft, saveDraft } from '../state/features/drafts';
 import { OfficeContextChip } from './office/EditorSlot';
 import type { Attachment } from '../state/features/attachment-format';
 import {
@@ -150,15 +151,16 @@ export function applyComposerInsert(current: string, insert: ComposerInsert): st
   return insert.text;
 }
 
-/** Entwurf über das Ausblenden hinweg (bei Rückfragen ersetzt das Rückfragefeld die Eingabe) */
-let savedDraft = '';
-
 export function Composer() {
-  const [text, setTextState] = useState(() => savedDraft);
+  const sessionId = useApp((s) => s.session.id);
+  const temporary = useApp((s) => !!s.session.temporary);
+  const [text, setTextState] = useState(() => loadDraft(app.state.session.id, !!app.state.session.temporary));
+  const sessionRef = useRef({ id: sessionId, temporary });
+  sessionRef.current = { id: sessionId, temporary };
   const setText: typeof setTextState = (v) =>
     setTextState((cur) => {
       const next = typeof v === 'function' ? v(cur) : v;
-      savedDraft = next;
+      saveDraft(sessionRef.current.id, next, sessionRef.current.temporary);
       return next;
     });
   const [images, setImages] = useState<string[]>([]);
@@ -190,7 +192,11 @@ export function Composer() {
   const voiceMode = useApp((s) => s.settings.voiceMode);
   const ocr = useApp((s) => !!(s.config?.features as { ocr?: boolean } | undefined)?.ocr);
   const contextWindow = useApp((s) => s.session.contextWindow);
-  const sessionId = useApp((s) => s.session.id);
+  const turns = useApp((s) => s.session.turns);
+  const promptHistory = useMemo(() => turns.map((t) => t.text.trim()).filter(Boolean), [turns]);
+  /** -1 = eigener Entwurf; >= 0 = Index in promptHistory beim Blättern mit ↑/↓ */
+  const historyIdx = useRef(-1);
+  const savedBeforeHistory = useRef('');
   const anyPending = atts.some((a) => a.pending);
   const readyCount = atts.filter((a) => a.result).length;
   const canSend = !!text.trim() || images.length > 0 || readyCount > 0;
@@ -307,16 +313,28 @@ export function Composer() {
       for (const name of budget.cut) app.toast(truncatedMessage(name), 'info');
     }
     void app.submit(text, images, { later, attachments });
-    setText('');
+    clearDraft(sessionId);
+    historyIdx.current = -1;
+    savedBeforeHistory.current = '';
+    setTextState('');
     setImages([]);
     setAtts([]);
     setCaret(0);
   }
 
-  // Sitzungswechsel: Anhänge und wartendes Senden gehören zur alten Sitzung und verfallen
+  // Sitzungswechsel: Entwurf der gewählten Sitzung laden, Anhänge der alten Sitzung verwerfen
+  const lastSessionRef = useRef(sessionId);
   useEffect(() => {
+    if (lastSessionRef.current !== sessionId) {
+      lastSessionRef.current = sessionId;
+      historyIdx.current = -1;
+      savedBeforeHistory.current = '';
+      const nextDraft = loadDraft(sessionId, temporary);
+      setTextState(nextDraft);
+      setCaret(nextDraft.length);
+    }
     clearAttachments();
-  }, [sessionId]);
+  }, [sessionId, temporary]);
 
   useEffect(() => {
     if (!queued || anyPending) return;
@@ -411,6 +429,44 @@ export function Composer() {
         e.stopPropagation();
         setDismissed(key);
         return;
+      }
+    }
+    if (!showCompletion && promptHistory.length && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const el = e.currentTarget;
+      if (e.key === 'ArrowUp' && el.selectionStart === el.selectionEnd) {
+        const onFirstLine = !text.slice(0, el.selectionStart).includes('\n');
+        if ((text === '' || historyIdx.current >= 0) && onFirstLine) {
+          e.preventDefault();
+          if (historyIdx.current < 0) {
+            savedBeforeHistory.current = text;
+            historyIdx.current = promptHistory.length - 1;
+          } else if (historyIdx.current > 0) {
+            historyIdx.current -= 1;
+          }
+          const next = promptHistory[historyIdx.current]!;
+          setText(next);
+          pendingCaret.current = next.length;
+          setCaret(next.length);
+          return;
+        }
+      }
+      if (e.key === 'ArrowDown' && historyIdx.current >= 0 && el.selectionStart === el.selectionEnd) {
+        const onLastLine = !text.slice(el.selectionStart).includes('\n');
+        if (onLastLine) {
+          e.preventDefault();
+          let next: string;
+          if (historyIdx.current < promptHistory.length - 1) {
+            historyIdx.current += 1;
+            next = promptHistory[historyIdx.current]!;
+          } else {
+            historyIdx.current = -1;
+            next = savedBeforeHistory.current;
+          }
+          setText(next);
+          pendingCaret.current = next.length;
+          setCaret(next.length);
+          return;
+        }
       }
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -586,6 +642,7 @@ export function Composer() {
           aria-label="Nachricht an den Assistenten"
           placeholder={hasFolder ? 'Was soll ich tun? @ für Dateien, / für Befehle' : 'Was soll ich tun? / für Befehle'}
           onChange={(e) => {
+            historyIdx.current = -1;
             setText(e.target.value);
             setCaret(e.target.selectionStart);
           }}
@@ -614,6 +671,24 @@ export function Composer() {
                 <At size={16} aria-hidden /> Datei
               </button>
             )}
+            <button
+              type="button"
+              className="quiet-btn"
+              title="Slash-Befehle und Skills anzeigen"
+              onClick={() => {
+                historyIdx.current = -1;
+                setDismissed(null);
+                const next = text.startsWith('/') ? text : `/${text.trimStart()}`;
+                setText(next);
+                setCaret(1);
+                requestAnimationFrame(() => {
+                  ta.current?.focus();
+                  ta.current?.setSelectionRange(1, 1);
+                });
+              }}
+            >
+              <Command size={15} aria-hidden /> Befehle
+            </button>
             {stt && (
             <MicButton
               onText={(t) => {

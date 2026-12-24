@@ -29,6 +29,7 @@ import { type OfficeDocState, OfficeEditors } from './office-editors';
 import { drawSvg } from './draw-svg';
 import { type OfficeContext, officeContextBlock } from './features/office-context';
 import { browserContextBlock } from './features/browser-context';
+import { clearDraft } from './features/drafts';
 import { type BrowserViewState, EMPTY_BROWSER, ServerBrowserView } from './server-browser';
 import { USER_CHANNEL } from '../agent/protocol';
 import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
@@ -116,6 +117,8 @@ export interface AppState {
   expanded: Record<string, boolean>;
   fileIndex: string[];
   skills: SkillInfo[];
+  /** Linke Seitenleiste sichtbar (lässt sich mit Strg+B einklappen) */
+  sidebarOpen: boolean;
   side: { open: boolean; tab: SideTab };
   previewPath: string | null;
   /** Browser auf dem Server neben dem Chat */
@@ -176,6 +179,14 @@ const EMPTY_SESSION: SessionView = {
 const VIEW_HASH: Record<View, string> = { start: '', work: '#/arbeit', knowledge: '#/wissen', settings: '#/einstellungen', admin: '#/verwaltung', help: '#/hilfe', archive: '#/archiv', assistants: '#/assistenten', schedules: '#/geplant' };
 
 const DISMISSED_KEY = 'bh-ankuendigungen-weg';
+const SIDEBAR_KEY = 'bh-sidebar-open';
+function loadSidebarOpen(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 function loadDismissed(): string[] {
   try {
     return JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? '[]') as string[];
@@ -241,6 +252,7 @@ export class AppController {
       expanded: {},
       fileIndex: [],
       skills: [],
+      sidebarOpen: loadSidebarOpen(),
       side: { open: true, tab: 'todos' },
       office: {},
       browser: EMPTY_BROWSER,
@@ -916,6 +928,16 @@ export class AppController {
     this.set({ sessionScope });
   }
 
+  toggleSidebar(open?: boolean): void {
+    const next = open ?? !this.state.sidebarOpen;
+    this.set({ sidebarOpen: next });
+    try {
+      localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0');
+    } catch {
+      /* egal */
+    }
+  }
+
   toggleDir(path: string): void {
     const open = !this.state.expanded[path];
     this.set((s) => ({ expanded: { ...s.expanded, [path]: open } }));
@@ -1312,6 +1334,7 @@ export class AppController {
       const current = id === this.state.session.id;
       if (current) await this.saveDocuments();
       const sessions = await this.call('deleteSession', { id });
+      clearDraft(id);
       this.set({ sessions });
       if (current) await this.closeViews();
     } catch (e) {

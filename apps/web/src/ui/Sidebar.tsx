@@ -3,7 +3,7 @@
  * verrutscht), unten eine Zeile mit Einstellungen.
  */
 import type { FileStat } from '@bh/fs';
-import { At, Books, BookmarkSimple, CaretDown, CaretRight, Clock, Folder, FolderOpen, MagnifyingGlass, PencilSimple, PushPin, Robot, X } from '@phosphor-icons/react';
+import { ArrowsClockwise, At, Books, BookmarkSimple, CaretDown, CaretRight, Clock, Folder, FolderOpen, MagnifyingGlass, PencilSimple, PushPin, Robot, X } from '@phosphor-icons/react';
 import { memo, useMemo, useRef, useState } from 'react';
 import type { SessionMeta } from '../agent/protocol';
 import { relativeTime } from '../agent/stores/folders';
@@ -49,6 +49,7 @@ export function Sidebar() {
           Dateien
         </button>
         {tab === 'sessions' && <SessionsMenu />}
+        {tab === 'files' && <RefreshFilesButton />}
       </div>
       {/* Beide bleiben eingehängt, damit Rollstand und aufgeklappte Gruppen beim Umschalten bleiben */}
       <section className="side-list" aria-label="Sitzungen" hidden={tab !== 'sessions'}>
@@ -85,11 +86,151 @@ function FootButton({ view, current, label, tour }: { view: View; current: View;
 
 // ───────────────────────── Dateien ─────────────────────────
 
+function RefreshFilesButton() {
+  const hasFolders = useApp((s) => s.folders.length > 0);
+  const [busy, setBusy] = useState(false);
+  if (!hasFolders) return null;
+  const refresh = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await app.reloadTree();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      className={`icon-btn side-refresh${busy ? ' is-spinning' : ''}`}
+      title="Ordner neu einlesen"
+      aria-label="Ordner neu einlesen"
+      disabled={busy}
+      onClick={() => void refresh()}
+    >
+      <ArrowsClockwise size={15} aria-hidden />
+    </button>
+  );
+}
+
 function Files() {
   const folders = useApp((s) => s.folders);
   const running = useApp((s) => s.live.running);
+  const fileIndex = useApp((s) => s.fileIndex);
+  const changed = useApp((s) => s.changed);
+  const [query, setQuery] = useState('');
+  const [onlyChanged, setOnlyChanged] = useState(false);
+
+  const changedPaths = useMemo(() => Object.keys(changed).sort((a, b) => a.localeCompare(b, 'de')), [changed]);
+  const q = query.trim().toLowerCase();
+  const activeChanged = onlyChanged && changedPaths.length > 0;
+  const filtered = useMemo(() => {
+    if (!q && !activeChanged) return null;
+    const pool = activeChanged ? changedPaths : fileIndex;
+    const hits = q ? pool.filter((p) => p.toLowerCase().includes(q)) : pool;
+    return hits;
+  }, [q, activeChanged, changedPaths, fileIndex]);
+
   if (!folders.length) return <p className="side-empty">Kein Ordner geöffnet.</p>;
-  return <Tree path="" depth={0} mounts={folders.length > 1 ? folders : undefined} running={running} />;
+  return (
+    <>
+      <div className="side-filter-bar">
+        <label className="side-search">
+          <MagnifyingGlass size={14} aria-hidden />
+          <input
+            type="search"
+            placeholder="Dateien filtern …"
+            aria-label="Dateien filtern"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query && (
+            <button type="button" className="icon-btn" aria-label="Filter leeren" onClick={() => setQuery('')}>
+              <X size={12} />
+            </button>
+          )}
+        </label>
+        {changedPaths.length > 0 && (
+          <button
+            type="button"
+            className={`quiet-btn side-chip${activeChanged ? ' is-on' : ''}`}
+            aria-pressed={activeChanged}
+            onClick={() => setOnlyChanged((v) => !v)}
+          >
+            Nur geänderte ({changedPaths.length})
+          </button>
+        )}
+      </div>
+      {filtered ? (
+        <FilteredFiles paths={filtered} />
+      ) : (
+        <Tree path="" depth={0} mounts={folders.length > 1 ? folders : undefined} running={running} />
+      )}
+    </>
+  );
+}
+
+function FilteredFiles({ paths }: { paths: string[] }) {
+  const selectedPath = useApp((s) => s.previewPath);
+  const changed = useApp((s) => s.changed);
+  const knowledgeOk = useApp((s) => s.knowledge.status === 'ready');
+  if (!paths.length) return <p className="side-empty">Keine passenden Dateien.</p>;
+  const shown = paths.slice(0, 150);
+  return (
+    <>
+      <ul className="tree" aria-label="Gefilterte Dateien">
+        {shown.map((path) => {
+          const slash = path.lastIndexOf('/');
+          const name = slash >= 0 ? path.slice(slash + 1) : path;
+          const dir = slash >= 0 ? path.slice(0, slash) : '';
+          const Icon = fileIcon(name);
+          const selected = selectedPath === path;
+          return (
+            <li key={path}>
+              <div className={`tree-row${selected ? ' is-selected' : ''}`}>
+                <button
+                  type="button"
+                  className="tree-btn"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-bh-path', path);
+                    e.dataTransfer.setData('text/plain', `@${path}`);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  onClick={(e) => {
+                    if (!isRepeat(e)) app.openPreview(path);
+                  }}
+                  title={path}
+                >
+                  <Icon size={16} aria-hidden className="tree-icon" />
+                  <span className="tree-label">
+                    <span className="tree-name">{name}</span>
+                    {dir && <span className="tree-sub">{dir}</span>}
+                  </span>
+                  {changed[path] && (
+                    <span className="changed-dot" title="In dieser Sitzung geändert">
+                      <span className="sr-only">geändert</span>
+                    </span>
+                  )}
+                </button>
+                <span className="row-actions">
+                  <button type="button" className="icon-btn" title="Im Chat erwähnen" aria-label={`${name} im Chat erwähnen`} onClick={() => app.insertIntoComposerMention(path)}>
+                    <At size={14} />
+                  </button>
+                  {knowledgeOk && (
+                    <button type="button" className="icon-btn" title="Als Wissen übernehmen" aria-label={`${name} als Wissen übernehmen`} onClick={() => void app.openKnowledgeSaveForFile(path)}>
+                      <BookmarkSimple size={14} />
+                    </button>
+                  )}
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {paths.length > shown.length && <p className="side-empty">… und {paths.length - shown.length} weitere Treffer</p>}
+    </>
+  );
 }
 
 const Tree = memo(function Tree({ path, depth, mounts, running }: { path: string; depth: number; mounts?: { id: string; name: string }[]; running?: boolean }) {
@@ -204,14 +345,20 @@ function Sessions() {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [limit, setLimit] = useState(PAGE);
+  const [query, setQuery] = useState('');
 
   const all = scope === 'all' || !project.length;
   const active = useMemo(() => sessions.filter((m) => !m.archived), [sessions]);
-  const shown = useMemo(() => (all ? active : active.filter((m) => inProject(m, project))), [active, all, project]);
+  const projectShown = useMemo(() => (all ? active : active.filter((m) => inProject(m, project))), [active, all, project]);
+  const q = query.trim().toLowerCase();
+  const shown = useMemo(
+    () => (q ? projectShown.filter((m) => m.title.toLowerCase().includes(q) || m.folders.some((f) => f.name.toLowerCase().includes(q))) : projectShown),
+    [projectShown, q],
+  );
   const pinned = shown.filter((m) => m.pinned);
   const inGroup = (id: string, list: SessionMeta[]) => list.filter((m) => !m.pinned && m.folderId === id);
   const loose = shown.filter((m) => !m.pinned && !groups.some((g) => g.id === m.folderId));
-  const elsewhere = active.length - shown.length;
+  const elsewhere = active.length - projectShown.length;
 
   const dropProps = (groupId: string | null) => ({
     onDragOver: (e: React.DragEvent) => {
@@ -230,6 +377,25 @@ function Sessions() {
 
   return (
     <>
+      {(projectShown.length >= 3 || query) && (
+        <div className="side-filter-bar">
+          <label className="side-search">
+            <MagnifyingGlass size={14} aria-hidden />
+            <input
+              type="search"
+              placeholder="Sitzungen filtern …"
+              aria-label="Sitzungen filtern"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button type="button" className="icon-btn" aria-label="Filter leeren" onClick={() => setQuery('')}>
+                <X size={12} />
+              </button>
+            )}
+          </label>
+        </div>
+      )}
       {pinned.length > 0 && (
         <>
           <h3 className="side-subtitle">
@@ -290,7 +456,7 @@ function Sessions() {
           Ältere zeigen
         </button>
       )}
-      {!shown.length && <p className="side-empty">{all ? 'Noch keine Sitzungen.' : 'Noch keine Sitzungen in diesem Projekt.'}</p>}
+      {!shown.length && <p className="side-empty">{q ? 'Keine passenden Sitzungen.' : all ? 'Noch keine Sitzungen.' : 'Noch keine Sitzungen in diesem Projekt.'}</p>}
       {elsewhere > 0 && (
         <button type="button" className="quiet-btn side-more" onClick={() => app.setSessionScope('all')}>
           {elsewhere === 1 ? '1 Sitzung' : `${elsewhere} Sitzungen`} in anderen Projekten

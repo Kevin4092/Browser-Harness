@@ -1,4 +1,4 @@
-import { EyeSlash, FolderOpen, PencilSimple, SidebarSimple } from '@phosphor-icons/react';
+import { EyeSlash, FolderOpen, MagnifyingGlass, PencilSimple, SidebarSimple } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { textOf } from '../state/conversation';
 import { AssistantIcon } from '../ui/assistant-icons';
@@ -26,7 +26,26 @@ export function WorkView() {
   const side = useSideWidth();
   const big = useBigPreview();
   const temporary = useApp((s) => !!s.session.temporary);
+  const sidebarOpen = useApp((s) => s.sidebarOpen);
+  const sessionId = useApp((s) => s.session.id);
+  const [searchOpen, setSearchOpen] = useState(false);
   useVoiceModeReadAloud();
+
+  useEffect(() => {
+    setSearchOpen(false);
+  }, [sessionId, empty]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        if (empty || app.state.dialog || document.querySelector('dialog[open]')) return;
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [empty]);
 
   return (
     <div
@@ -41,8 +60,30 @@ export function WorkView() {
           </p>
         )}
         <header className="chat-head">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={sidebarOpen ? 'Seitenleiste ausblenden' : 'Seitenleiste einblenden'}
+            aria-pressed={sidebarOpen}
+            title={sidebarOpen ? 'Seitenleiste ausblenden (Strg+B)' : 'Seitenleiste einblenden (Strg+B)'}
+            onClick={() => app.toggleSidebar()}
+          >
+            <SidebarSimple size={18} aria-hidden />
+          </button>
           <SessionTitle empty={empty} temporary={temporary} title={title} />
           <div className="chat-head-tools">
+            {!empty && (
+              <button
+                type="button"
+                className={`icon-btn${searchOpen ? ' is-on' : ''}`}
+                aria-label="Im Gespräch suchen"
+                aria-pressed={searchOpen}
+                title="Im Gespräch suchen (Strg+Umschalt+F)"
+                onClick={() => setSearchOpen((v) => !v)}
+              >
+                <MagnifyingGlass size={17} aria-hidden />
+              </button>
+            )}
             <AssistantPicker />
             <button type="button" className={`quiet-btn${temporary ? ' is-on' : ''}`} aria-pressed={temporary} onClick={() => void app.setTemporary(!temporary)} title="Temporärer Chat: nicht speichern">
               <EyeSlash size={16} aria-hidden /> Temporär
@@ -54,7 +95,7 @@ export function WorkView() {
           )}
           </div>
         </header>
-        {empty ? <EmptyChat /> : <Conversation />}
+        {empty ? <EmptyChat /> : <Conversation searchOpen={searchOpen} onCloseSearch={() => setSearchOpen(false)} />}
         <div className="chat-bottom">
           <QuotaBanner />
           <MissingFolders />

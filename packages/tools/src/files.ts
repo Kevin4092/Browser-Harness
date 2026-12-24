@@ -13,6 +13,7 @@ import {
   germanDate,
   loadDocument,
   mimeForImage,
+  notFoundMessage,
   numberLines,
   parsePageRange,
   shortList,
@@ -70,7 +71,7 @@ export const ReadTool: Tool<ReadInput> = {
   async run(input, ctx) {
     const path = normalizePath(input.path);
     const st = await ctx.fs.stat(path);
-    if (!st) return errorResult(`Datei nicht gefunden: ${path}. Nutze Glob oder List, um den richtigen Pfad zu finden.`);
+    if (!st) return errorResult(await notFoundMessage(ctx, path, 'Nutze Glob oder List, um den richtigen Pfad zu finden.'));
     if (st.kind === 'directory') return errorResult(`${path || '/'} ist ein Ordner. Nutze List, um den Inhalt zu sehen.`);
     const bytes = await ctx.fs.readFile(path);
     const kind = detectKind(ctx, path, bytes.subarray(0, 8192));
@@ -290,7 +291,7 @@ async function runEdits(ctx: ToolContext, path: string, ops: EditOp[], dryRun: b
     if (ops.length === 1 && ops[0]!.old_string === '') {
       return { before: '', after: ops[0]!.new_string, bytes: new TextEncoder().encode(ops[0]!.new_string), count: 1 };
     }
-    return { error: `Datei nicht gefunden: ${p}. Zum Anlegen nutze Write.` };
+    return { error: await notFoundMessage(ctx, p, 'Zum Anlegen nutze Write.') };
   }
   const { text: raw, info } = decodeWithInfo(await ctx.fs.readFile(p));
   const before = raw.replace(/\r\n/g, '\n');
@@ -698,7 +699,8 @@ export const MoveTool: Tool<MoveInput> = {
   paths: (i) => [i.from, i.to],
   title: (i) => `${i.from} → ${i.to}`,
   async validate(i, ctx) {
-    if (!(await ctx.fs.stat(normalizePath(i.from)))) return `Nicht gefunden: ${i.from}`;
+    const from = normalizePath(i.from);
+    if (!(await ctx.fs.stat(from))) return notFoundMessage(ctx, from, 'Nutze Glob oder List, um den richtigen Pfad zu finden.');
     const target = await resolveMoveTarget(ctx, i.from, i.to);
     if (await ctx.fs.stat(target)) return `Ziel existiert bereits: ${target}. Wähle einen anderen Namen.`;
     return null;
@@ -747,7 +749,7 @@ export const CopyTool: Tool<MoveInput> = {
   async validate(i, ctx) {
     const from = normalizePath(i.from);
     const st = from ? await ctx.fs.stat(from) : null;
-    if (!st) return `Nicht gefunden: ${i.from}`;
+    if (!st) return notFoundMessage(ctx, from || i.from, 'Nutze Glob oder List, um den richtigen Pfad zu finden.');
     const target = await resolveMoveTarget(ctx, from, i.to);
     if (st.kind === 'directory' && isInside(target, from)) return 'Ein Ordner kann nicht in sich selbst kopiert werden.';
     if (await ctx.fs.stat(target)) return `Ziel existiert bereits: ${target}. Wähle einen anderen Namen.`;
@@ -792,7 +794,7 @@ export const DeleteTool: Tool<DeleteInput> = {
     for (const p of i.paths) {
       const n = normalizePath(p);
       if (n === '') return 'Der Arbeitsordner selbst kann nicht gelöscht werden.';
-      if (!(await ctx.fs.stat(n))) return `Nicht gefunden: ${n}`;
+      if (!(await ctx.fs.stat(n))) return notFoundMessage(ctx, n, 'Nutze Glob oder List, um den richtigen Pfad zu finden.');
     }
     return null;
   },

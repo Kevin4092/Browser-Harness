@@ -1,3 +1,4 @@
+import { SidebarSimple } from '@phosphor-icons/react';
 import { useEffect } from 'react';
 import { app } from '../state/app';
 import { isAbortKey } from '../state/features/tour';
@@ -19,6 +20,7 @@ import { WorkView } from './WorkView';
 export function App() {
   const phase = useApp((s) => s.phase);
   const view = useApp((s) => s.view);
+  const sidebarOpen = useApp((s) => s.sidebarOpen);
   const message = useApp((s) => s.bootMessage);
 
   useEffect(() => {
@@ -29,6 +31,14 @@ export function App() {
         if (s.phase !== 'ready') return;
         e.preventDefault();
         if (!s.dialog && !s.pending.length && !s.tour && !document.querySelector('dialog[open]')) app.openDialog({ type: 'palette' });
+        return;
+      }
+      // Strg+B (Mac: Cmd+B): Seitenleiste ein-/ausblenden
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
+        const s = app.state;
+        if (s.phase !== 'ready' || s.view === 'start' || s.dialog || document.querySelector('dialog[open]')) return;
+        e.preventDefault();
+        app.toggleSidebar();
         return;
       }
       if (!isAbortKey(e)) return;
@@ -69,8 +79,19 @@ export function App() {
       {view === 'start' ? (
         <StartView />
       ) : (
-        <div className="shell">
-          <Sidebar />
+        <div className={`shell${sidebarOpen ? '' : ' is-collapsed'}`}>
+          {sidebarOpen && <Sidebar />}
+          {!sidebarOpen && view !== 'work' && (
+            <button
+              type="button"
+              className="icon-btn sidebar-reopen"
+              aria-label="Seitenleiste einblenden"
+              title="Seitenleiste einblenden (Strg+B)"
+              onClick={() => app.toggleSidebar(true)}
+            >
+              <SidebarSimple size={18} aria-hidden />
+            </button>
+          )}
           {view === 'work' && <WorkView />}
           {view === 'knowledge' && <KnowledgeView />}
           {view === 'settings' && <SettingsView />}

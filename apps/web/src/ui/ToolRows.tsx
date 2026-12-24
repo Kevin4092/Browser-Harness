@@ -1,4 +1,4 @@
-import { CaretDown, CaretRight, FileText } from '@phosphor-icons/react';
+import { CaretDown, CaretRight, Copy, FileText } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { ToolEntry } from '../agent/protocol';
 import { app } from '../state/app';
@@ -169,25 +169,7 @@ export function ToolDetails({ entry }: { entry: ToolEntry }) {
     case 'images':
       return <ImageStrip images={d.images} />;
     case 'code-run':
-      return (
-        <div className="tool-details">
-          <pre className="code">
-            <code>{d.code}</code>
-          </pre>
-          {(d.stdout.trim() || d.stderr.trim()) && (
-            <>
-              <p className="tool-label">Ausgabe</p>
-              <pre className="code code-out">
-                <code>
-                  {d.stdout.trimEnd()}
-                  {d.stderr.trim() ? `\n${d.stderr.trimEnd()}` : ''}
-                </code>
-              </pre>
-            </>
-          )}
-          {d.images?.length ? <ImageStrip images={d.images} label="Diagramm" /> : null}
-        </div>
-      );
+      return <CodeRunDetails code={d.code} stdout={d.stdout} stderr={d.stderr} images={d.images} />;
     case 'search':
       return (
         <div className="tool-details">
@@ -226,4 +208,50 @@ export function ToolDetails({ entry }: { entry: ToolEntry }) {
         </div>
       );
   }
+}
+
+function CopySmall({ text, label }: { text: string; label: string }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <button
+      type="button"
+      className="quiet-btn tool-copy-btn"
+      aria-label={label}
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setOk(true);
+          setTimeout(() => setOk(false), 1400);
+        });
+      }}
+    >
+      <Copy size={13} aria-hidden /> {ok ? 'Kopiert' : 'Kopieren'}
+    </button>
+  );
+}
+
+function CodeRunDetails({ code, stdout, stderr, images }: { code: string; stdout: string; stderr: string; images?: string[] }) {
+  const out = `${stdout.trimEnd()}${stderr.trim() ? `\n${stderr.trimEnd()}` : ''}`;
+  return (
+    <div className="tool-details">
+      <div className="tool-block-head">
+        <p className="tool-label">Code</p>
+        <CopySmall text={code} label="Code kopieren" />
+      </div>
+      <pre className="code">
+        <code>{code}</code>
+      </pre>
+      {out.trim() && (
+        <>
+          <div className="tool-block-head">
+            <p className="tool-label">Ausgabe</p>
+            <CopySmall text={out} label="Ausgabe kopieren" />
+          </div>
+          <pre className="code code-out">
+            <code>{out}</code>
+          </pre>
+        </>
+      )}
+      {images?.length ? <ImageStrip images={images} label="Diagramm" /> : null}
+    </div>
+  );
 }

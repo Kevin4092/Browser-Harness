@@ -3,6 +3,7 @@ import {
   ArrowBendDownRight,
   ArrowCounterClockwise,
   ArrowDown,
+  ArrowUp,
   ArrowsClockwise,
   BookmarkSimple,
   Books,
@@ -13,6 +14,7 @@ import {
   GitBranch,
   Globe,
   Lightning,
+  MagnifyingGlass,
   PencilSimple,
   Plug,
   SpeakerHigh,
@@ -22,6 +24,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../state/app';
 import { buildConversation, type ConvItem } from '../state/conversation';
+import { clearHighlights, highlightMatches } from '../state/features/chat-search';
 import { copyRichText, stripCitations } from '../state/features/markdown-copy';
 import { useApp } from './hooks';
 import { type CiteResolver, Markdown, renderMarkdown } from './Markdown';
@@ -33,17 +36,68 @@ import { FeedbackButtons } from './features/FeedbackButtons';
 import { ImportedMessage } from './features/ImportedMessage';
 import { SaveMenu } from './features/SaveMenu';
 
-export function Conversation() {
+export function Conversation({ searchOpen = false, onCloseSearch }: { searchOpen?: boolean; onCloseSearch?: () => void }) {
   const session = useApp((s) => s.session);
   const live = useApp((s) => s.live);
   const notices = useApp((s) => s.notices);
   const knowledgeOk = useApp((s) => s.knowledge.status === 'ready');
   const items = useMemo(() => buildConversation(session, live, notices), [session, live, notices]);
   const scroller = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const hitsRef = useRef<HTMLElement[]>([]);
   const stick = useRef(true);
   const [farUp, setFarUp] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [hitCount, setHitCount] = useState(0);
+  const [hitIndex, setHitIndex] = useState(0);
   /** Nur Scrollen durch den Nutzer entscheidet, ob wir unten „kleben“ (nicht Layoutänderungen) */
   const userInput = useRef(0);
+
+  useEffect(() => {
+    if (searchOpen) {
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      });
+    } else {
+      setSearchQuery('');
+      setHitCount(0);
+      setHitIndex(0);
+      hitsRef.current = [];
+      if (innerRef.current) clearHighlights(innerRef.current);
+    }
+  }, [searchOpen]);
+
+  const focusHit = useCallback((idx: number) => {
+    const hits = hitsRef.current;
+    if (!hits.length) return;
+    const safe = ((idx % hits.length) + hits.length) % hits.length;
+    for (const h of hits) h.classList.remove('is-current');
+    const target = hits[safe]!;
+    target.classList.add('is-current');
+    setHitIndex(safe);
+    stick.current = false;
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const root = innerRef.current;
+    if (!root) return;
+    if (!searchOpen || !searchQuery.trim()) {
+      clearHighlights(root);
+      hitsRef.current = [];
+      setHitCount(0);
+      setHitIndex(0);
+      return;
+    }
+    const hits = highlightMatches(root, searchQuery);
+    hitsRef.current = hits;
+    setHitCount(hits.length);
+    if (hits.length) focusHit(0);
+    else setHitIndex(0);
+    return () => clearHighlights(root);
+  }, [searchOpen, searchQuery, items, focusHit]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -95,7 +149,44 @@ export function Conversation() {
         setFarUp(dist > 220);
       }}
     >
-      <div className="conversation-inner" role="log" aria-live="polite" aria-relevant="additions">
+      {searchOpen && (
+        <div className="chat-search" role="search" aria-label="Im Gespräch suchen">
+          <MagnifyingGlass size={15} aria-hidden className="chat-search-icon" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            placeholder="Im Gespräch suchen …"
+            aria-label="Suchbegriff im Gespräch"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                onCloseSearch?.();
+              } else if (e.key === 'Enter' && hitCount > 0) {
+                e.preventDefault();
+                focusHit(hitIndex + (e.shiftKey ? -1 : 1));
+              }
+            }}
+          />
+          {searchQuery.trim() && (
+            <span className="chat-search-count" role="status">
+              {hitCount ? `${hitIndex + 1} / ${hitCount}` : 'Keine Treffer'}
+            </span>
+          )}
+          <button type="button" className="icon-btn" aria-label="Voriger Treffer" title="Voriger Treffer (Umschalt+Enter)" disabled={!hitCount} onClick={() => focusHit(hitIndex - 1)}>
+            <ArrowUp size={14} aria-hidden />
+          </button>
+          <button type="button" className="icon-btn" aria-label="Nächster Treffer" title="Nächster Treffer (Enter)" disabled={!hitCount} onClick={() => focusHit(hitIndex + 1)}>
+            <ArrowDown size={14} aria-hidden />
+          </button>
+          <button type="button" className="icon-btn" aria-label="Suche schließen" title="Schließen (Esc)" onClick={() => onCloseSearch?.()}>
+            <X size={14} aria-hidden />
+          </button>
+        </div>
+      )}
+      <div className="conversation-inner" ref={innerRef} role="log" aria-live="polite" aria-relevant="additions">
         {items.map((it) => (
           <Item key={it.key} item={it} knowledgeOk={knowledgeOk} running={live.running} />
         ))}

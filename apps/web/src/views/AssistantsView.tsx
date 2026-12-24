@@ -1,6 +1,6 @@
 import { type BuiltinOutputStyle, OUTPUT_STYLE_LABELS } from '@bh/agent-core';
 import type { AssistantDef } from '@bh/model-client';
-import { ChatCircle, PencilSimple, Plus, Trash } from '@phosphor-icons/react';
+import { ChatCircle, Copy, PencilSimple, Plus, Trash } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { app } from '../state/app';
 import { ASSISTANT_ICONS, AssistantIcon } from '../ui/assistant-icons';
@@ -11,6 +11,11 @@ export const TOOL_GROUPS: { label: string; hint: string; tools: string[] }[] = [
   { label: 'Dateien ändern', hint: 'Schreiben, bearbeiten, verschieben, Dokumente erzeugen', tools: ['Write', 'Edit', 'OfficeScript', 'MultiEdit', 'Move', 'Copy', 'Mkdir', 'Delete', 'CreateDocument', 'SlidesEdit', 'OfficeEdit', 'NotebookEdit', 'PdfFormFields', 'PdfFormFill', 'PdfPages', 'PdfOcr', 'PdfExport', 'MailMerge', 'InvoiceExport', 'Calendar', 'Batch', 'Unpack', 'Zip'] },
   { label: 'Python und Shell', hint: 'Auswertungen, Massenänderungen, Hintergrundaufgaben', tools: ['Python', 'Shell', 'JobOutput', 'JobStop'] },
   { label: 'Web', hint: 'Websuche und Webseiten abrufen', tools: ['WebSearch', 'WebFetch'] },
+  {
+    label: 'Browser',
+    hint: 'Webseiten im Server-Browser öffnen, lesen, ausfüllen, herunter- und hochladen',
+    tools: ['BrowserOpen', 'BrowserRead', 'BrowserAct', 'BrowserFill', 'BrowserTable', 'BrowserWrite', 'BrowserDownload', 'BrowserUpload'],
+  },
   { label: 'Wissen', hint: 'Wissenssammlungen durchsuchen und ergänzen', tools: ['KnowledgeSearch', 'KnowledgeRead', 'KnowledgeSave'] },
   { label: 'Bilder', hint: 'Grafiken zeichnen, Bilder erzeugen', tools: ['DrawImage', 'GenerateImage'] },
   { label: 'Helfer', hint: 'Unteragenten, Skills, Gedächtnis', tools: ['Task', 'Skill', 'Memory'] },
@@ -36,7 +41,15 @@ export function AssistantsView() {
     .map((g) => ({ g, list: assistants.filter((a) => groupOf(a) === g) }))
     .filter((x) => x.list.length);
 
-  if (draft) return <AssistantEditor draft={draft} onDone={() => setDraft(null)} />;
+  const duplicateOf = (a: AssistantDef): Draft => ({
+    ...EMPTY,
+    ...a,
+    id: undefined,
+    name: `${a.name} (Kopie)`,
+    visibility: 'private',
+  });
+
+  if (draft) return <AssistantEditor draft={draft} onDone={() => setDraft(null)} onDuplicate={(a) => setDraft(duplicateOf(a))} />;
 
   return (
     <main className="page assistants" aria-labelledby="assistenten-h">
@@ -79,6 +92,9 @@ export function AssistantsView() {
                       <button type="button" className="quiet-btn" onClick={() => setDraft({ ...EMPTY, ...a })}>
                         <PencilSimple size={14} aria-hidden /> Bearbeiten
                       </button>
+                      <button type="button" className="quiet-btn" onClick={() => setDraft(duplicateOf(a))}>
+                        <Copy size={14} aria-hidden /> Kopieren
+                      </button>
                       <button
                         type="button"
                         className="quiet-btn"
@@ -95,9 +111,14 @@ export function AssistantsView() {
                       </button>
                     </>
                   ) : (
-                    <button type="button" className="quiet-btn" onClick={() => setDraft({ ...EMPTY, ...a, id: a.id })}>
-                      Ansehen
-                    </button>
+                    <>
+                      <button type="button" className="quiet-btn" onClick={() => setDraft({ ...EMPTY, ...a, id: a.id })}>
+                        Ansehen
+                      </button>
+                      <button type="button" className="quiet-btn" onClick={() => setDraft(duplicateOf(a))}>
+                        <Copy size={14} aria-hidden /> Kopieren
+                      </button>
+                    </>
                   )}
                 </span>
               </li>
@@ -109,23 +130,26 @@ export function AssistantsView() {
   );
 }
 
-function AssistantEditor({ draft: initial, onDone }: { draft: Draft; onDone(): void }) {
+function AssistantEditor({ draft: initial, onDone, onDuplicate }: { draft: Draft; onDone(): void; onDuplicate(a: AssistantDef): void }) {
   const [d, setD] = useState<Draft>(initial);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const bases = useApp((s) => s.knowledge.bases);
   const styles = useApp((s) => s.extensions.styles);
   const isAdmin = useApp((s) => !!s.user?.roles.includes('admin'));
+  const hasBrowser = useApp((s) => !!s.config?.features.serverBrowser);
   const assistants = useApp((s) => s.assistants);
   const existing = initial.id ? assistants.find((a) => a.id === initial.id) : undefined;
   const readOnly = !!existing && !existing.editable;
   const tools = d.tools ?? [];
   const all = !tools.length;
+  const visibleGroups = TOOL_GROUPS.filter((g) => g.label !== 'Browser' || hasBrowser || g.tools.some((t) => tools.includes(t)));
 
   const toggleGroup = (g: (typeof TOOL_GROUPS)[number], on: boolean) => {
-    const base = all ? TOOL_GROUPS.flatMap((x) => x.tools) : tools;
+    const allVisible = visibleGroups.flatMap((x) => x.tools);
+    const base = all ? allVisible : tools;
     const next = on ? [...new Set([...base, ...g.tools])] : base.filter((t) => !g.tools.includes(t));
-    setD({ ...d, tools: next.length === TOOL_GROUPS.flatMap((x) => x.tools).length ? [] : next });
+    setD({ ...d, tools: allVisible.every((t) => next.includes(t)) ? [] : next });
   };
 
   const save = async () => {
@@ -197,7 +221,7 @@ function AssistantEditor({ draft: initial, onDone }: { draft: Draft; onDone(): v
           </label>
           {!all && (
             <div className="check-list">
-              {TOOL_GROUPS.map((g) => {
+              {visibleGroups.map((g) => {
                 const on = g.tools.every((t) => tools.includes(t));
                 return (
                   <label key={g.label} className="toggle">
@@ -249,6 +273,11 @@ function AssistantEditor({ draft: initial, onDone }: { draft: Draft; onDone(): v
         {!readOnly && (
           <button type="button" className="btn btn-primary" disabled={busy || !d.name.trim() || !d.systemPrompt.trim()} onClick={() => void save()}>
             {busy ? 'Wird gespeichert …' : 'Speichern'}
+          </button>
+        )}
+        {readOnly && existing && (
+          <button type="button" className="btn btn-primary" onClick={() => onDuplicate(existing)}>
+            <Copy size={15} aria-hidden /> Als Kopie übernehmen
           </button>
         )}
         <button type="button" className="btn btn-quiet" onClick={onDone}>

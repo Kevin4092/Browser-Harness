@@ -1,4 +1,4 @@
-import { FolderOpen } from '@phosphor-icons/react';
+import { DownloadSimple, FolderOpen } from '@phosphor-icons/react';
 import { useEffect, useMemo, useState } from 'react';
 import { relativeTime } from '../agent/stores/folders';
 import { app, type Dialog as DialogState } from '../state/app';
@@ -34,7 +34,25 @@ export function Dialogs() {
       return <ShareDialog sessionId={dialog.sessionId} onClose={close} />;
     case 'image':
       return (
-        <Dialog title={dialog.title ?? 'Bild'} wide onClose={close}>
+        <Dialog
+          title={dialog.title ?? 'Bild'}
+          wide
+          onClose={close}
+          footer={
+            <>
+              <a
+                className="btn btn-quiet"
+                href={dialog.src}
+                download={`${(dialog.title ?? 'bild').replace(/[^a-zA-Z0-9äöüÄÖÜß._-]+/g, '_')}.png`}
+              >
+                <DownloadSimple size={15} aria-hidden /> Herunterladen
+              </a>
+              <button type="button" className="btn btn-quiet" onClick={close}>
+                Schließen
+              </button>
+            </>
+          }
+        >
           <img className="lightbox-img" src={dialog.src} alt={dialog.title ?? 'Bild'} />
         </Dialog>
       );

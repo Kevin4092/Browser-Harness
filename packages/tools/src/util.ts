@@ -28,7 +28,7 @@ export async function loadDocument(ctx: ToolContext, path: string, options: Extr
   const docs = ctx.services.documents;
   if (!docs) throw new Error('Dokumentformate werden in dieser Umgebung nicht unterstützt.');
   const st = await ctx.fs.stat(p);
-  if (!st) throw new Error(`Datei nicht gefunden: ${p}`);
+  if (!st) throw new Error(await notFoundMessage(ctx, p, 'Nutze Glob oder List, um den richtigen Pfad zu finden.'));
   // v2: mit Word-Kommentaren und Hinweis auf E-Rechnungen; ältere Cache-Einträge kennen beides nicht
   const key = `v2|${p}|${st.size}|${st.mtime}|${JSON.stringify(options)}`;
   const cached = await ctx.services.textCache?.get(key);
@@ -199,7 +199,7 @@ export async function selectFiles(ctx: ToolContext, i: FileSelection, max: numbe
   const out = new Set<string>();
   for (const raw of i.paths ?? []) {
     const p = normalizePath(String(raw));
-    if ((await ctx.fs.stat(p))?.kind !== 'file') throw new Error(`Datei nicht gefunden: ${p}`);
+    if ((await ctx.fs.stat(p))?.kind !== 'file') throw new Error(await notFoundMessage(ctx, p, 'Nutze Glob oder List, um den richtigen Pfad zu finden.'));
     out.add(p);
   }
   if (i.pattern) {
@@ -242,4 +242,95 @@ export function unknownField(value: unknown, schema: JsonSchema | undefined, at 
     if (inner) return inner;
   }
   return null;
+}
+
+/** Normalisiert Dateinamen für unscharfe Suche (Kleinschreibung, Umlaute, Trennzeichen) */
+function foldPathPart(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stemOf(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+function tokensOf(s: string): string[] {
+  return foldPathPart(s)
+    .split(' ')
+    .filter((w) => w.length >= 2);
+}
+
+/** Sucht ähnliche Dateipfade im Arbeitsordner, damit kleine Modelle ohne extra Glob/List-Runde korrigieren können */
+export async function suggestSimilarPaths(ctx: ToolContext, requestedPath: string, max = 5): Promise<string[]> {
+  const clean = normalizePath(requestedPath);
+  if (!clean) return [];
+  const wantBase = basename(clean);
+  const wantFoldBase = foldPathPart(wantBase);
+  const wantFoldStem = foldPathPart(stemOf(wantBase));
+  const wantExt = extname(clean);
+  const wantDir = dirname(clean).toLowerCase();
+  const wantTokens = tokensOf(stemOf(wantBase));
+  if (!wantFoldStem && !wantTokens.length) return [];
+
+  const scored: { path: string; score: number }[] = [];
+  const ignore = [ctx.workspace.trashDir, '.harness', 'node_modules', '.git'];
+  try {
+    for await (const entry of ctx.fs.walk('', { limit: 2000, signal: ctx.signal, ignoreNames: ignore })) {
+      const candBase = basename(entry.path);
+      if (candBase.startsWith('~$')) continue;
+      const candFoldBase = foldPathPart(candBase);
+      const candFoldStem = foldPathPart(stemOf(candBase));
+      let score = 0;
+
+      if (candFoldBase === wantFoldBase) {
+        score = 100;
+      } else if (wantFoldStem && candFoldStem === wantFoldStem) {
+        score = 80;
+      } else if (wantFoldStem.length >= 3 && (candFoldStem.includes(wantFoldStem) || wantFoldStem.includes(candFoldStem))) {
+        score = 55;
+      }
+
+      if (wantTokens.length) {
+        const candFoldPath = foldPathPart(entry.path);
+        const candTokenSet = new Set(tokensOf(stemOf(candBase)));
+        let baseHits = 0;
+        let pathHits = 0;
+        for (const t of wantTokens) {
+          if (candTokenSet.has(t) || (t.length >= 3 && candFoldStem.includes(t))) baseHits++;
+          if (candFoldPath.includes(t)) pathHits++;
+        }
+        const tokenScore = baseHits * 20 + (pathHits === wantTokens.length ? 15 : pathHits * 5);
+        if (tokenScore > score) score = tokenScore;
+        else if (score > 0) score += baseHits * 4;
+      }
+
+      if (score < 30) continue;
+      if (wantExt && extname(entry.path) === wantExt) score += 8;
+      if (wantDir && dirname(entry.path).toLowerCase() === wantDir) score += 6;
+      scored.push({ path: entry.path, score });
+    }
+  } catch {
+    return [];
+  }
+  scored.sort((a, b) => b.score - a.score || a.path.length - b.path.length || a.path.localeCompare(b.path, 'de'));
+  return scored.slice(0, max).map((s) => s.path);
+}
+
+/** Fehlermeldung für fehlende Dateien inkl. konkreter Pfadvorschläge aus dem Ordner */
+export async function notFoundMessage(ctx: ToolContext, path: string, fallbackHint: string): Promise<string> {
+  const similar = await suggestSimilarPaths(ctx, path);
+  if (similar.length) {
+    return `Datei nicht gefunden: ${path}. Ähnliche Dateien im Ordner: ${similar.join(', ')}`;
+  }
+  return `Datei nicht gefunden: ${path}. ${fallbackHint}`;
 }

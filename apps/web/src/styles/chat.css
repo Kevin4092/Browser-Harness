@@ -41,6 +41,65 @@
   background: var(--wash-2);
 }
 
+/* Gesprächssuche */
+.chat-search {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: var(--chat-w);
+  width: calc(100% - 3rem);
+  margin: 0 auto 0.5rem;
+  padding: 0.3rem 0.45rem 0.3rem 0.7rem;
+  background: var(--pop);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow);
+}
+
+.chat-search-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.chat-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0.2rem 0.25rem;
+  font-size: var(--fs-14);
+  color: var(--ink);
+}
+
+.chat-search input:focus-visible {
+  outline: none;
+}
+
+.chat-search-count {
+  flex: none;
+  font-size: var(--fs-13);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 0.25rem;
+}
+
+mark.chat-hit {
+  background: var(--wash-3);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+mark.chat-hit.is-current {
+  background: var(--ink);
+  color: var(--bg);
+}
+
 /* Nutzer: rechtsbündig auf --wash-2 */
 .msg-user {
   align-self: flex-end;
@@ -336,6 +395,19 @@
   font-weight: 500;
   color: var(--ink-3);
   margin: 0;
+}
+
+.tool-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.tool-copy-btn {
+  font-size: var(--fs-13);
+  padding: 0.12rem 0.45rem;
 }
 
 .code-out {
