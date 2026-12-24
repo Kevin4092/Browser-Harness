@@ -113,6 +113,18 @@ describe('wrapScript', () => {
     evaluate(wrapScript('bh.chart("A1:B5")', 'xlsx', { helpers: true }), api);
     expect(ranges).toEqual(["'Anna''s'!$A$1:$B$5"]);
   });
+
+  it('reicht GetAllElements an Word-Dokumenten nach', () => {
+    class Doc {
+      private items = ['A', 'B', 'C'];
+      GetElementsCount() { return this.items.length; }
+      GetElement(i: number) { return this.items[i]; }
+    }
+    const doc = new Doc();
+    const api = { CreateRGBColor: () => ({}), GetDocument: () => doc };
+    const out = JSON.parse(evaluate(wrapScript('return Api.GetDocument().GetAllElements();', 'docx', { helpers: true }), api));
+    expect(out).toEqual({ ok: ['A', 'B', 'C'] });
+  });
 });
 
 describe('Farben im Skript', () => {

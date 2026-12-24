@@ -283,6 +283,10 @@ const COLORS = `(function(){
       ['SetNumbering', 'SetNumPr', 'SetBullet'].forEach(function (n) { wrap(p, n, function (o, self, a) { if (!a[0]) return plain(self); var r = o.apply(self, a); if (r === false || (n === 'SetBullet' && !a[0].Bullet)) throw new Error(n + ' hat nicht geklappt. Aufzählung: bh.format(absatz, {bullet: true}), keine: {bullet: false}.'); return r; }); });
     });
   })();
+  if (Api.GetDocument) try {
+    var D = Object.getPrototypeOf(Api.GetDocument());
+    also(D, 'GetAllElements', function () { var o = [], n = this.GetElementsCount(); for (var i = 0; i < n; i++) o.push(this.GetElement(i)); return o; });
+  } catch (e) {}
   if (Api.GetPresentation) try {
     if (B.ApiDrawing) also(B.ApiDrawing.prototype, 'GetText', said); if (B.ApiShape) also(B.ApiShape.prototype, 'GetText', said);
     var P = Api.GetPresentation(), all = function () { var o = []; for (var i = 0; i < P.GetSlidesCount(); i++) o.push(P.GetSlideByIndex(i)); return o; }, by = function (i) { var n = P.GetSlidesCount(), s = typeof i === 'number' && i > 0 ? P.GetSlideByIndex(i - 1) : null; if (!s) throw new Error('Folie ' + i + ' gibt es nicht: GetSlide zählt wie bh.outline() ab 1 (vorhanden: 1 bis ' + n + '), GetSlideByIndex ab 0.'); return s; };

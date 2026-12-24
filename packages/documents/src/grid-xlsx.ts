@@ -624,11 +624,18 @@ export async function editXlsxGrid(bytes: Uint8Array, spec: OfficeEditSpec): Pro
   /** Zeile nach Nummer oder nach einem Text darin */
   const findRow = (key: string | number, name?: string): { sheet: Sheet; row: number } => {
     const list = sheets(name);
-    if (typeof key === 'number' || /^\d+$/.test(key.trim())) {
-      const sheet = single(list, `Zeile ${key}`);
-      return { sheet, row: moved(sheet, 'row', Number(key) - 1) };
+    const asNumber = typeof key === 'number' || /^\d+$/.test(key.trim());
+    if (asNumber) {
+      const num = Number(key);
+      // Eine als Text übergebene Zahl wie "4801" oder "2026" kann eine Rechnungs-/Artikelnummer sein,
+      // wenn es gar keine so hohe Zeile gibt – dann normal als Zellinhalt suchen.
+      if (typeof key === 'number' || list.some((s) => !!book.row(s, moved(s, 'row', num - 1)))) {
+        const sheet = single(list, `Zeile ${key}`);
+        const row = moved(sheet, 'row', num - 1);
+        if (typeof key === 'number' || book.row(sheet, row)) return { sheet, row };
+      }
     }
-    const q = key.trim().toLowerCase();
+    const q = String(key).trim().toLowerCase();
     for (const test of [(v: string) => v === q, ...(q.length > 1 ? [(v: string) => v.startsWith(q)] : []), ...(q.length > 2 ? [(v: string) => v.includes(q)] : [])]) {
       const hits = list.flatMap((sheet) => childEls(sheet.data).flatMap((r) => { const i = childEls(r).findIndex((c) => c.localName === 'c' && test(norm(book.text(c)))); return i < 0 ? [] : [{ sheet, row: Number(r.getAttribute('r')) - 1, col: i }]; }));
       if (!hits.length) continue;
@@ -699,6 +706,7 @@ export async function editXlsxGrid(bytes: Uint8Array, spec: OfficeEditSpec): Pro
     if (add.after !== undefined || add.before !== undefined) {
       const f = findRow((add.after ?? add.before)!, add.sheet);
       t = new Table(book, f.sheet, f.row);
+      if (t.to < t.from) throw new Error(`Zeile ${f.row + 1} ist leer oder gehört zu keiner Tabelle. Nenne eine vorhandene Zeilennummer oder einen Text aus der Tabelle.`);
       row = add.after !== undefined ? f.row + 1 : f.row;
     } else {
       t = findColumn(undefined, add.sheet).t;
@@ -718,24 +726,34 @@ export async function editXlsxGrid(bytes: Uint8Array, spec: OfficeEditSpec): Pro
     if (add.values.length < width && add.values.length === own.length) targets = own;
     const s: Shift = { sheet: t.sheet.name, axis: 'row', at: row, n: 1, ...(t.isData(row - 1) ? { grow: 'before' as const } : row - 1 === t.head && t.data.length ? { grow: 'after' as const } : {}) };
     const src = like && { row: like, at: pattern! >= row ? pattern! + 1 : pattern! };
+    // Formeln in add.values gelten bereits für die neue Zeile und dürfen nicht durch deren eigenes Einfügen (s) verschoben werden
+    const priorShifts = [...applied];
     await apply(t.sheet, s, pattern);
     const el = t.sheet.doc.createElementNS(S, t.sheet.data.prefix ? `${t.sheet.data.prefix}:row` : 'row') as El;
     if (src) for (const a of Array.from(src.row.attributes)) if (!['r', 'spans', 'hidden'].includes(a.name)) el.setAttribute(a.name, a.value);
     el.setAttribute('r', String(row + 1));
     t.sheet.data.insertBefore(el, childEls(t.sheet.data).find((r) => Number(r.getAttribute('r')) > row + 1) ?? null);
     if (src) for (const c of childEls(src.row)) if (c.localName === 'c') putCell(t.sheet, el, at(c).col, c);
-    let replaced = false;
+    // Ausdrücklich übergebene Formeln (z. B. =SUM(E2:E4) in einer neuen Summenzeile) nicht durch Zeilenformeln überschreiben
+    const explicitFormulas = new Set<number>();
     targets.forEach((c, i) => {
-      if (derived.includes(c) || i >= add.values.length) return;
+      if (i >= add.values.length) return;
+      const raw = add.values[i];
+      if (typeof raw === 'string' && raw.trim().startsWith('=')) explicitFormulas.add(c);
+    });
+    const copiedDerived: number[] = [];
+    targets.forEach((c, i) => {
+      if ((derived.includes(c) && !explicitFormulas.has(c)) || i >= add.values.length) return;
       let v = typed(add.values[i]!);
-      if (typeof v === 'string' && v.startsWith('=')) for (const x of applied) v = `=${shiftFormula(v.slice(1), t.sheet.name, x)}`;
+      if (typeof v === 'string' && v.startsWith('=')) for (const x of priorShifts) v = `=${shiftFormula(v.slice(1), t.sheet.name, x)}`;
       setCell(t.sheet, putCell(t.sheet, el, c, src && cellAt(src.row, c)), v);
     });
     for (const c of derived) {
+      if (explicitFormulas.has(c)) continue;
       setCell(t.sheet, putCell(t.sheet, el, c), `=${copyFormula(formula(cellAt(src!.row, c))!, row - src!.at, 0)}`);
-      replaced = true;
+      copiedDerived.push(c);
     }
-    if (replaced) warnings.add(`Berechnete Spalten (${derived.map((c) => String(t.value(t.head, c) || colLetter(c))).join(', ')}) haben auch in der neuen Zeile ihre Formel.`);
+    if (copiedDerived.length) warnings.add(`Berechnete Spalten (${copiedDerived.map((c) => String(t.value(t.head, c) || colLetter(c))).join(', ')}) haben auch in der neuen Zeile ihre Formel.`);
     zebra?.();
     changes.push({ where: `${t.sheet.name}, Zeile ${row + 1} eingefügt`, before: '', after: lineText(t, row) });
     shown = { sheet: t.sheet, row };

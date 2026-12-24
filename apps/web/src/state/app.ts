@@ -52,7 +52,7 @@ import { loadQuota, quotaLine, quotaWarning } from './features/quota';
 
 export type View = 'start' | 'work' | 'knowledge' | 'settings' | 'admin' | 'help' | 'archive' | 'assistants' | 'schedules';
 /** Dateien, die der Seitenbereich wie im Originalprogramm zeigt */
-export const isLiveDocument = (path: string): boolean => /\.(docx|docm|xlsx|xlsm|pptx|pptm)$/i.test(path);
+export const isLiveDocument = (path: string): boolean => /\.(docx|docm|xlsx|xlsm|pptx|pptm|pdf)$/i.test(path);
 
 export type SideTab = 'todos' | 'preview' | 'changes' | 'browser';
 

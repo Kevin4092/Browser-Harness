@@ -668,6 +668,12 @@ fieldset {
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--line);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.md td code {
+  overflow-wrap: anywhere;
 }
 
 .md thead th,

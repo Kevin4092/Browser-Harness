@@ -194,4 +194,39 @@ describe('Spalten nach Buchstabe', () => {
     const r = await edit(await plan(), { cells: [{ cell: 'E1', value: 'Anteil' }, { cell: 'E2', value: '=D2/$D$6' }], insertColumns: [{ after: 'Gesamt', title: 'Anteil', formula: '=D2/$D$6' }] });
     expect(heads(r.bytes)).toEqual(['Produkt', 'Q1', 'Q2', 'Gesamt', 'Anteil', undefined, undefined]);
   });
+
+  it('erhält ausdrückliche Summenformeln in einer neu angehängten Zeile ohne Zirkelbezug', async () => {
+    const rows = [
+      ['Nummer', 'Netto', 'Brutto'],
+      [4711, 1240, f('ROUND(B2*1.19,2)')],
+      [4752, 980.5, f('ROUND(B3*1.19,2)')],
+    ];
+    const b = await docs.create({ format: 'xlsx', sheets: [{ name: 'Rechnungen', rows }] } as never);
+    const r = await edit(b, {
+      cells: [
+        { cell: 'A4', value: 4801 },
+        { cell: 'B4', value: 3450 },
+        { cell: 'C4', value: '=ROUND(B4*1.19,2)' },
+      ],
+      insertRows: [{ after: 4, values: ['Summe', '=SUM(B2:B4)', '=SUM(C2:C4)'] }],
+    });
+    const ws = sheet(r.bytes, 'Rechnungen');
+    expect(ws.B5.f).toBe('SUM(B2:B4)');
+    expect(ws.C5.f).toBe('SUM(C2:C4)');
+    expect(ws.B5.v).toBeCloseTo(5670.5, 2);
+    expect(ws.C5.v).toBeCloseTo(6747.9, 2);
+  });
+
+  it('findet Zeilen auch über numerische Zellwerte wie Rechnungsnummern (after: "4752")', async () => {
+    const rows = [
+      ['Nummer', 'Netto', 'Brutto'],
+      [4711, 1240, f('ROUND(B2*1.19,2)')],
+      [4752, 980.5, f('ROUND(B3*1.19,2)')],
+    ];
+    const b = await docs.create({ format: 'xlsx', sheets: [{ name: 'Rechnungen', rows }] } as never);
+    const r = await edit(b, { insertRows: [{ after: '4752', values: [4801, 3450, '=ROUND(B4*1.19,2)'] }] });
+    const ws = sheet(r.bytes, 'Rechnungen');
+    expect([ws.A4.v, ws.B4.v, ws.C4.v]).toEqual([4801, 3450, 4105.5]);
+    await expect(edit(b, { insertRows: [{ after: 999, values: [1, 2, 3] }] })).rejects.toThrow('ist leer oder gehört zu keiner Tabelle');
+  });
 });
