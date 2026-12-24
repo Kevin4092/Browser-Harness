@@ -32,12 +32,25 @@ const MAX_QUERY_WORDS = 20;
 
 export const clipQuery = (q: string): string => q.slice(0, MAX_QUERY_CHARS);
 
+/** Häufige Füllwörter (gefaltet), damit Fragen wie „Wie hoch ist die Kündigungsfrist?“ nicht auf „die“ oder „ist“ treffen */
+const STOPWORDS = new Set(
+  (
+    'der die das den dem des ein eine einer eines einem einen und oder aber mit ohne von vom zu zum zur im in am an auf aus bei beim fuer ueber unter vor nach zwischen durch bis seit um als wie was wer wo wann warum welche welcher welches ' +
+    'ist sind war waren wird werden wurde wurden hat haben hatte hatten kann koennen muss muessen soll sollen darf duerfen ' +
+    'nicht kein keine keinen auch noch schon sehr mehr nur alle alles dieser diese dieses ich wir ihr sie mein dein unser ' +
+    'the and for with from that this are was were have has had how what who where when why which can not into about'
+  ).split(' '),
+);
+
 function queryWords(q: string): string[] {
   return [...new Set(clipQuery(q).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1))].slice(0, MAX_QUERY_WORDS);
 }
 
 export function searchTerms(q: string): string[] {
-  return [...new Set(fold(clipQuery(q)).split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1).map(stem))].slice(0, MAX_QUERY_WORDS);
+  const raw = [...new Set(fold(clipQuery(q)).split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1))];
+  const content = raw.filter((t) => !STOPWORDS.has(t));
+  const chosen = content.length ? content : raw;
+  return [...new Set(chosen.map(stem))].slice(0, MAX_QUERY_WORDS);
 }
 
 // ---------------------------------------------------------------- FTS
@@ -121,19 +134,53 @@ export async function ftsSearch(db: Db, terms: string[], baseIds: string[], limi
 
 const simple = (s: string) => s.toLowerCase().replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 's');
 
-/** Position der besten Fundstelle im Originaltext (längenerhaltende Faltung), sonst -1. */
+/** Position der besten Fundstelle im Originaltext (bevorzugt inhaltliche Begriffe und Stellen mit mehreren Treffern), sonst -1. */
 export function findHit(content: string, query: string): number {
   const text = simple(content);
-  for (const word of queryWords(query)) {
+  const all = queryWords(query);
+  const contentWords = all.filter((w) => !STOPWORDS.has(fold(w)));
+  const ranked = [...(contentWords.length ? contentWords : all)].sort((a, b) => b.length - a.length);
+  const variantsOf = (word: string) => {
     const w = simple(word);
     const expanded = stem(fold(word));
-    const variants = [w, stem(w), expanded, expanded.replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u')];
-    for (const v of variants) {
-      const i = v.length > 1 ? text.indexOf(v) : -1;
-      if (i >= 0) return i;
+    return [...new Set([w, stem(w), expanded, expanded.replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u')])].filter((v) => v.length > 1);
+  };
+  const perWord = ranked.map((word) => {
+    const vars = variantsOf(word);
+    const positions: number[] = [];
+    for (const v of vars) {
+      let from = 0;
+      while (positions.length < 8) {
+        const i = text.indexOf(v, from);
+        if (i < 0) break;
+        positions.push(i);
+        from = i + v.length;
+      }
+      if (positions.length) break;
+    }
+    return { len: word.length, positions };
+  });
+  const candidates = perWord.flatMap((w) => w.positions);
+  if (!candidates.length) return -1;
+  // Stelle mit den meisten verschiedenen Suchbegriffen im Ausschnitt (240 Zeichen) wählen
+  let bestPos = candidates[0]!;
+  let bestScore = -1;
+  for (const pos of candidates) {
+    let distinct = 0;
+    let weight = 0;
+    for (const w of perWord) {
+      if (w.positions.some((p) => p >= pos - 80 && p <= pos + 160)) {
+        distinct++;
+        weight += w.len;
+      }
+    }
+    const score = distinct * 1000 + weight;
+    if (score > bestScore) {
+      bestScore = score;
+      bestPos = pos;
     }
   }
-  return -1;
+  return bestPos;
 }
 
 export function snippetAt(content: string, at: number): string {

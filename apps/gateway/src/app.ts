@@ -258,11 +258,13 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     const hooks = [...config.hooks, ...rules.flatMap((x) => x.hooks)];
     const permissions = mergePermissions(config.permissions, ...rules.map((x) => x.permissions));
     const extSkills = exts.flatMap((x) => listSkills(x.skillsDir));
+    const allowedModels = config.models.filter((m) => modelAllowed(m, user));
+    const allowedIds = new Set(allowedModels.map((m) => m.id));
     const body: GatewayConfig = {
       user,
-      models: config.models.filter((m) => modelAllowed(m, user)).map((m) => ({ id: m.id, label: m.label, profile: m.profile })),
-      defaultModel: config.defaultModel,
-      ...(config.smallModel ? { smallModel: config.smallModel } : {}),
+      models: allowedModels.map((m) => ({ id: m.id, label: m.label, profile: m.profile })),
+      defaultModel: allowedIds.has(config.defaultModel) ? config.defaultModel : (allowedModels[0]?.id ?? config.defaultModel),
+      ...(config.smallModel && allowedIds.has(config.smallModel) ? { smallModel: config.smallModel } : {}),
       instructions: { ...(company && ins.company ? { company: ins.company } : {}), ...(user.department && ins.departments[user.department] ? { department: ins.departments[user.department] } : {}) },
       policies: await effectivePolicies(ctx),
       skills: uniqueByName([...(company ? listSkills(config.skillsDir) : []), ...extSkills]),
@@ -274,7 +276,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
       outputStyles,
       ...(hooks.length ? { hooks } : {}),
       ...(Object.keys(permissions).length ? { permissions } : {}),
-      ...(config.planModel ? { planModel: config.planModel } : {}),
+      ...(config.planModel && allowedIds.has(config.planModel) ? { planModel: config.planModel } : {}),
       mcpServers: config.mcpServers.map((s) => ({ name: s.name, description: s.description })),
       features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config), feedbackCases: config.feedback.casesEnabled, officeEditor: !!config.officeEditor, serverBrowser: !!config.serverBrowser },
       ...(config.webFetch.allowlist.length ? { fetchAllowlist: config.webFetch.allowlist } : {}),

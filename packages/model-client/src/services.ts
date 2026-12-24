@@ -20,6 +20,8 @@ export interface ModelSetting {
   temperature: number;
   topP?: number;
   textToolCalls?: boolean;
+  /** Gruppen oder Abteilungen, die dieses Modell nutzen dürfen; leer = alle */
+  allowedGroups?: string[];
 }
 
 export interface ServiceSetting {

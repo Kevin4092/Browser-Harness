@@ -2,7 +2,7 @@
  * Der Browser auf dem Server aus Sicht der Oberfläche: Bild- und Zustandsstrom lesen, Eingaben streng
  * nacheinander in kleinen Bündeln senden. Bilder gehen an React vorbei direkt an die Zeichenfläche.
  */
-import { type BrowserDialog, type BrowserEvent, type BrowserInput, type BrowserInputResult, type BrowserPointer, type BrowserTab, FrameDecoder, FRAME_IMAGE, FRAME_STATE, type GatewayClient } from '@bh/model-client';
+import { type BrowserDialog, type BrowserDownloadInfo, type BrowserEvent, type BrowserFileChooser, type BrowserInput, type BrowserInputResult, type BrowserPointer, type BrowserTab, type BrowserTransferFile, FrameDecoder, FRAME_IMAGE, FRAME_STATE, type GatewayClient } from '@bh/model-client';
 
 export type BrowserStatus = 'empty' | 'connecting' | 'ready' | 'disconnected' | 'busy' | 'ended';
 
@@ -16,13 +16,25 @@ export interface BrowserViewState {
   viewport: { width: number; height: number };
   cursor: string;
   hint?: string;
+  /** Heruntergeladene Dateien dieser Sitzung, neueste zuerst */
+  downloads: BrowserDownloadInfo[];
+  /** Offene Dateiauswahl der aktuellen Seite */
+  fileChooser: BrowserFileChooser | null;
   /** Letzte Bewegung des Agenten; n zählt mit, damit auch derselbe Klick noch einmal zu sehen ist */
   pointer?: BrowserPointer & { n: number };
 }
 
-export const EMPTY_BROWSER: BrowserViewState = { status: 'empty', tabs: [], active: null, dialog: null, agentBusy: false, viewport: { width: 1280, height: 800 }, cursor: 'default' };
+export const EMPTY_BROWSER: BrowserViewState = { status: 'empty', tabs: [], active: null, dialog: null, agentBusy: false, viewport: { width: 1280, height: 800 }, cursor: 'default', downloads: [], fileChooser: null };
 
-export type BrowserClient = Pick<GatewayClient, 'browserSession' | 'browserOpenSession' | 'browserEndSession' | 'browserStream' | 'browserInput'>;
+export type BrowserClient = Pick<GatewayClient, 'browserSession' | 'browserOpenSession' | 'browserEndSession' | 'browserStream' | 'browserInput' | 'browserDownload' | 'browserUpload'>;
+
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
 
 /** Ansicht so breit wie der Bereich, mindestens 1024 px (dann verkleinert dargestellt) */
 export function viewSize(width: number, height: number): { width: number; height: number; scale: number } {
@@ -150,12 +162,19 @@ export class ServerBrowserView {
       const { type: _, ...state } = e;
       // Andere Seite: Der Rahmen gehört zu einem Element, das es nicht mehr gibt
       const url = (s: Pick<BrowserViewState, 'tabs' | 'active'>) => s.tabs.find((t) => t.id === s.active)?.url;
-      const pointer = this.state.pointer?.box && url(state) !== url(this.state) ? { ...this.state.pointer, box: undefined } : this.state.pointer;
-      this.set({ ...state, pointer, status: 'ready', message: undefined });
+      const changedPage = url(state) !== url(this.state);
+      const pointer = this.state.pointer?.box && changedPage ? { ...this.state.pointer, box: undefined } : this.state.pointer;
+      const fileChooser = changedPage ? null : this.state.fileChooser;
+      this.set({ ...state, pointer, fileChooser, status: 'ready', message: undefined });
     } else if (e.type === 'cursor') this.set({ cursor: e.cursor });
     else if (e.type === 'pointer') {
       const { type: _, ...p } = e;
       this.set({ pointer: { ...p, n: (this.state.pointer?.n ?? 0) + 1 } });
+    } else if (e.type === 'download') {
+      const item: BrowserDownloadInfo = { id: e.id, filename: e.filename, size: e.size, mime: e.mime };
+      this.set({ downloads: [item, ...this.state.downloads.filter((d) => d.id !== item.id)].slice(0, 5) });
+    } else if (e.type === 'fileChooser') {
+      this.set({ fileChooser: { tab: e.tab, multiple: e.multiple } });
     } else if (e.type === 'hint') {
       this.set({ hint: e.text });
       clearTimeout(this.hintTimer);
@@ -226,6 +245,48 @@ export class ServerBrowserView {
       this.waiting.push((r) => resolve(r.clipboard ?? { text: '', html: '' }));
       this.send({ type: 'copy', cut });
     });
+  }
+
+  dismissDownload(downloadId: string): void {
+    this.set({ downloads: this.state.downloads.filter((d) => d.id !== downloadId) });
+  }
+
+  dismissFileChooser(): void {
+    this.set({ fileChooser: null });
+  }
+
+  async fetchDownload(downloadId: string): Promise<ArrayBuffer | null> {
+    if (!this.id) return null;
+    try {
+      return await this.deps.client.browserDownload(this.id, downloadId);
+    } catch (e) {
+      this.onEvent({ type: 'hint', text: (e as Error).message });
+      return null;
+    }
+  }
+
+  async uploadFiles(files: FileList | File[]): Promise<void> {
+    if (!this.id) return;
+    const list = [...files].slice(0, 10);
+    if (!list.length) return;
+    const total = list.reduce((n, f) => n + f.size, 0);
+    if (total > MAX_UPLOAD_BYTES) {
+      this.onEvent({ type: 'hint', text: 'Die gewählten Dateien sind zusammen größer als 15 MB.' });
+      return;
+    }
+    try {
+      const payload: BrowserTransferFile[] = [];
+      for (const f of list) {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        payload.push({ name: f.name, type: f.type || 'application/octet-stream', data: bytesToBase64(bytes) });
+      }
+      const r = await this.deps.client.browserUpload(this.id, payload);
+      this.set({ fileChooser: null });
+      this.onEvent({ type: 'hint', text: r.names.length === 1 ? `Datei übernommen: ${r.names[0]}` : `${r.names.length} Dateien übernommen.` });
+    } catch (e) {
+      this.set({ fileChooser: null });
+      this.onEvent({ type: 'hint', text: (e as Error).message });
+    }
   }
 
   private async flush(): Promise<void> {

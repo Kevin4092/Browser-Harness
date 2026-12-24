@@ -110,6 +110,31 @@ describe('SessionStore', () => {
     expect(slim.result!.content.length).toBeLessThan(25_000);
     expect((slim.result!.display as { before: string }).before.length).toBeLessThan(310_000);
   });
+
+  it('löscht abgelaufene Sitzungen, behält aber angeheftete und die aktive Sitzung', async () => {
+    const store = new SessionStore(new MemoryKV());
+    const now = Date.now();
+    const day = 86_400_000;
+    const make = (title: string, ageDays: number) => {
+      const s = newSessionState('m');
+      s.title = title;
+      s.updated = now - ageDays * day;
+      s.messages.push({ role: 'user', content: title });
+      return s;
+    };
+    const alt = make('Alt', 45);
+    const angeheftet = make('Wichtig', 60);
+    const aktiv = make('Aktiv', 90);
+    const frisch = make('Frisch', 5);
+    for (const state of [alt, angeheftet, aktiv, frisch]) await store.save({ state, tools: {}, folders: [] });
+    await store.updateMeta(angeheftet.id, { pinned: true });
+
+    const { deleted, sessions } = await store.pruneOlderThan(30, aktiv.id, now);
+    expect(deleted).toEqual([alt.id]);
+    expect(sessions.map((s) => s.id).sort()).toEqual([angeheftet.id, aktiv.id, frisch.id].sort());
+    expect(await store.get(alt.id)).toBeUndefined();
+    expect(await store.get(angeheftet.id)).toBeTruthy();
+  });
 });
 
 describe('OpfsCheckpointStore', () => {

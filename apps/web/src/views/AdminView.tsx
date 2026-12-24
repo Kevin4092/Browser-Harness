@@ -7,6 +7,7 @@ import { useApp } from '../ui/hooks';
 import { formatTokens } from '../state/tool-describe';
 import { useAsync } from '../ui/hooks';
 import { evalDraft, reasonLabel } from '../state/features/feedback';
+import { adminStatsToCsv, triggerTextDownload } from '../state/features/markdown-copy';
 import { adminApi } from './admin-api';
 import { OfficeTemplates } from './OfficeTemplates';
 import { ServicesAdmin } from './ServicesAdmin';
@@ -67,13 +68,43 @@ export function AdminView() {
   );
 }
 
+const RANGE_OPTIONS = [7, 30, 90] as const;
+
+function rangeQuery(days: number): string {
+  const to = new Date();
+  const from = new Date(to.getTime() - (days - 1) * 86_400_000);
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  return `?from=${fmt(from)}&to=${fmt(to)}`;
+}
+
 function UsageSection() {
-  const stats = useAsync(() => adminApi<AdminStats>('GET', '/api/admin/stats'), []);
+  const [days, setDays] = useState<(typeof RANGE_OPTIONS)[number]>(30);
+  const stats = useAsync(() => adminApi<AdminStats>('GET', `/api/admin/stats${rangeQuery(days)}`), [days]);
   return (
     <section className="settings-section" aria-labelledby="nutzung-h">
-      <h2 id="nutzung-h" className="section-title">
-        Nutzung
-      </h2>
+      <div className="usage-head">
+        <h2 id="nutzung-h" className="section-title">
+          Nutzung
+        </h2>
+        <div className="usage-controls">
+          <div className="segmented" role="radiogroup" aria-label="Zeitraum">
+            {RANGE_OPTIONS.map((d) => (
+              <button key={d} type="button" role="radio" aria-checked={days === d} className={days === d ? 'is-on' : ''} onClick={() => setDays(d)}>
+                {d} Tage
+              </button>
+            ))}
+          </div>
+          {stats.data && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => triggerTextDownload(`nutzung-${stats.data!.range.from}-bis-${stats.data!.range.to}.csv`, adminStatsToCsv(stats.data!))}
+            >
+              <DownloadSimple size={15} aria-hidden /> Als CSV
+            </button>
+          )}
+        </div>
+      </div>
       {stats.loading && <p className="quiet">Wird geladen …</p>}
       {stats.error && <p className="error-text">{stats.error}</p>}
       {stats.data && <Stats s={stats.data} />}

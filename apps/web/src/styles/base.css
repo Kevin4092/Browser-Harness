@@ -616,6 +616,40 @@ fieldset {
   padding: 0;
 }
 
+.md-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem 0.25rem 14px;
+  background: var(--wash-2);
+  border-radius: var(--r-s) var(--r-s) 0 0;
+  color: var(--ink-3);
+  font-size: var(--fs-13);
+}
+
+.md-code-bar + pre {
+  border-radius: 0 0 var(--r-s) var(--r-s);
+}
+
+.md-code-lang {
+  font-family: var(--font-code);
+  font-size: 0.85em;
+  text-transform: lowercase;
+}
+
+.md-table-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin: -0.35rem 0 0.75rem;
+}
+
+.md-bar-btn {
+  font-size: var(--fs-13);
+  padding: 0.18rem 0.5rem;
+}
+
 /* Tabelle: nur waagerechte Linien */
 .md table,
 .table {

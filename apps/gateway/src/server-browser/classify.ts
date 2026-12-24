@@ -49,7 +49,7 @@ const ACTION_EN = words('create\\p{L}*|add|insert|register|sign ?up|enroll|join|
  */
 const HARMLESS_VERB = new Set(
   ('öffnen anzeigen zeigen ansehen anschauen einblenden ausblenden aufklappen zuklappen einklappen ausklappen erweitern reduzieren verkleinern vergrößern minimieren maximieren zoomen ' +
-    'suchen durchsuchen finden filtern sortieren gruppieren bearbeiten ändern lesen weiterlesen laden nachladen neuladen blättern scrollen abbrechen wählen auswählen abwählen vergleichen wechseln umschalten springen gehen kopieren markieren drehen ' +
+    'suchen durchsuchen finden filtern sortieren gruppieren bearbeiten ändern lesen weiterlesen laden herunterladen nachladen neuladen blättern scrollen abbrechen wählen auswählen abwählen vergleichen wechseln umschalten springen gehen kopieren markieren drehen ' +
     'einfügen formatieren vorlesen erfahren').split(' '),
 );
 /** Zeichen, die auf Knöpfen nur die Ansicht steuern */
@@ -74,7 +74,7 @@ export function criticalLabel(labels: string[]): string | null {
   return labels.find((l) => CRITICAL.test(l)) ?? null;
 }
 
-const describeRole: Record<string, string> = { button: 'Knopf', link: 'Verweis', checkbox: 'Kästchen', radio: 'Auswahlpunkt', tab: 'Reiter', menuitem: 'Menüpunkt', option: 'Eintrag', textbox: 'Feld', searchbox: 'Suchfeld', editor: 'Editor', auswahl: 'Auswahlfeld', combobox: 'Auswahlfeld' };
+const describeRole: Record<string, string> = { button: 'Knopf', link: 'Verweis', checkbox: 'Kästchen', radio: 'Auswahlpunkt', tab: 'Reiter', menuitem: 'Menüpunkt', option: 'Eintrag', textbox: 'Feld', searchbox: 'Suchfeld', editor: 'Editor', auswahl: 'Auswahlfeld', combobox: 'Auswahlfeld', datei: 'Dateifeld' };
 
 export function elementLabel(i: ElementInfo): string {
   // Die Beschriftung bestimmt die Seite, und sie steht in Meldungen außerhalb des Rahmens: keine Rahmen-Marken

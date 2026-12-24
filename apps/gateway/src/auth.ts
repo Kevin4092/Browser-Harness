@@ -243,11 +243,13 @@ export function userFromClaims(claims: Claims, cfg: AuthProvider): GatewayUser {
   const roles: string[] = [];
   if (cfg.adminGroup && groups.includes(cfg.adminGroup)) roles.push('admin');
   const department = Array.isArray(dept) ? String(dept[0] ?? '') : typeof dept === 'string' ? dept : '';
+  const cleanGroups = [...new Set(groups.map((g) => g.trim()).filter(Boolean))].slice(0, 50);
   return {
     id: cfg.prefixed ? `${cfg.id}:${id}` : String(id),
     name: String(claims.name ?? claims.preferred_username ?? claims.login ?? claims.email ?? id),
     email: typeof claims.email === 'string' ? claims.email : undefined,
     department: department ? providerDepartment(cfg, department) : undefined,
+    ...(cleanGroups.length ? { groups: cleanGroups } : {}),
     roles,
   };
 }
@@ -273,7 +275,7 @@ export function resolveUser(ctx: Ctx, c: { req: { header(n: string): string | un
     const token = authz.slice(7).trim();
     for (const t of ctx.config.serviceTokens) {
       if (safeEqual(t.token, token)) {
-        return { id: `service:${t.name}`, name: t.name, department: t.department ?? 'Dienste', roles: ['service', ...t.roles] };
+        return { id: `service:${t.name}`, name: t.name, department: t.department ?? 'Dienste', ...(t.groups?.length ? { groups: t.groups } : {}), roles: ['service', ...t.roles] };
       }
     }
     return null;

@@ -105,6 +105,7 @@ peer.handle({
   searchSessions: (a) => rt().searchSessions(a.query),
   loadSession: (a) => rt().loadSession(a.id),
   deleteSession: (a) => rt().deleteSession(a.id),
+  pruneSessions: (a) => rt().pruneSessions(a.days),
   renameSession: (a) => rt().renameSession(a.id, a.title),
   listSessions: () => rt().listSessions(),
   rewindPreview: (a) => rt().rewindPreview(a.turn),
@@ -120,6 +121,7 @@ peer.handle({
     ctx.transfer(buf);
     return buf;
   },
+  saveFile: (a) => rt().saveFile(a.path, new Uint8Array(a.data)),
   async exportPdf(a, ctx) {
     const bytes = await rt().exportPdf(a.path);
     const buf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.slice().buffer as ArrayBuffer);

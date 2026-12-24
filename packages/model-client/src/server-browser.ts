@@ -33,10 +33,33 @@ export interface BrowserPointer {
   box?: { x: number; y: number; width: number; height: number };
 }
 
+export interface BrowserDownloadInfo {
+  id: string;
+  filename: string;
+  size: number;
+  mime: string;
+}
+
+export interface BrowserFileChooser {
+  tab: string;
+  multiple: boolean;
+}
+
+export interface BrowserTransferFile {
+  name: string;
+  type: string;
+  /** Dateiinhalt als Base64 */
+  data: string;
+}
+
 export type BrowserEvent =
   | { type: 'state'; tabs: BrowserTab[]; active: string | null; dialog: BrowserDialog | null; agentBusy: boolean; viewport: { width: number; height: number } }
   | { type: 'cursor'; cursor: string }
   | { type: 'hint'; text: string }
+  /** Eine Datei wurde im Browser heruntergeladen und liegt zum Abholen bereit */
+  | ({ type: 'download' } & BrowserDownloadInfo)
+  /** Die Seite hat eine Dateiauswahl geöffnet */
+  | ({ type: 'fileChooser' } & BrowserFileChooser)
   /** Wohin der Agent gerade zeigt; die Oberfläche zeichnet Zeiger und Rahmen, die Seite selbst bekommt davon nichts mit */
   | ({ type: 'pointer' } & BrowserPointer)
   /** Sitzung beendet bzw. Stream von anderem Fenster übernommen */
@@ -118,8 +141,28 @@ export interface BrowserCollectRequest {
   tab?: string;
 }
 
+export interface BrowserDownloadRequest {
+  /** Kennung eines Links oder Knopfs, der den Download auslöst */
+  ref?: string;
+  /** Direkte Adresse (statt Klick) */
+  url?: string;
+  tab?: string;
+}
+
+export interface BrowserUploadRequest {
+  ref: string;
+  files: BrowserTransferFile[];
+  tab?: string;
+}
+
 /** Was vor der Ausführung geprüft wird: Seite und Element in Klartext, ggf. eine Pflicht-Rückfrage */
-export type BrowserCheckRequest = ({ kind: 'act' } & BrowserActRequest) | ({ kind: 'write' } & BrowserWriteRequest) | ({ kind: 'open' } & BrowserOpenRequest) | ({ kind: 'fill' } & BrowserFillRequest);
+export type BrowserCheckRequest =
+  | ({ kind: 'act' } & BrowserActRequest)
+  | ({ kind: 'write' } & BrowserWriteRequest)
+  | ({ kind: 'open' } & BrowserOpenRequest)
+  | ({ kind: 'fill' } & BrowserFillRequest)
+  | ({ kind: 'download' } & BrowserDownloadRequest)
+  | { kind: 'upload'; ref: string; fileNames: string[]; tab?: string };
 
 export interface BrowserCheck {
   page: string;
@@ -146,6 +189,8 @@ export interface BrowserReply {
   /** Bilder der Seite als Data-URL */
   images?: string[];
   table?: BrowserTable;
+  /** Heruntergeladene Datei (Base64), wird vom Host in den Arbeitsordner geschrieben */
+  download?: { filename: string; mime: string; data: string; size: number };
   isError?: boolean;
 }
 

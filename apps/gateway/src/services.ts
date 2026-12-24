@@ -258,6 +258,7 @@ export class Services {
             temperature: m.profile.temperature,
             topP: m.profile.topP,
             textToolCalls: m.profile.textToolCalls,
+            ...(m.allowedGroups?.length ? { allowedGroups: m.allowedGroups } : {}),
             hasKey: !!m.apiKey,
           })),
         plugins: this.plugins.map((p) => ({ id: p.id, label: p.label })),
@@ -313,7 +314,18 @@ export class Services {
       topP: m.topP === undefined || m.topP === null ? undefined : number(m.topP, 'Top-P', 0, 1),
       textToolCalls: m.textToolCalls === true || undefined,
     };
-    return { id, label, baseUrl, model: text(m.model, 'Der Modellname', 200), profile, ...keepSecrets(m, baseUrl, old && { url: old.baseUrl, apiKey: old.apiKey, headers: old.headers }) };
+    const allowedGroups = Array.isArray(m.allowedGroups)
+      ? [...new Set(m.allowedGroups.map((g) => text(g, 'Gruppenname', 80, false)).filter(Boolean))].slice(0, 30)
+      : undefined;
+    return {
+      id,
+      label,
+      baseUrl,
+      model: text(m.model, 'Der Modellname', 200),
+      profile,
+      ...(allowedGroups?.length ? { allowedGroups } : {}),
+      ...keepSecrets(m, baseUrl, old && { url: old.baseUrl, apiKey: old.apiKey, headers: old.headers }),
+    };
   }
 
   private serviceRaw(name: ServiceName, v: WithKey<ServiceSetting>): Raw & Secrets {

@@ -1,4 +1,4 @@
-import { EyeSlash, FolderOpen, SidebarSimple } from '@phosphor-icons/react';
+import { EyeSlash, FolderOpen, PencilSimple, SidebarSimple } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { textOf } from '../state/conversation';
 import { AssistantIcon } from '../ui/assistant-icons';
@@ -41,7 +41,7 @@ export function WorkView() {
           </p>
         )}
         <header className="chat-head">
-          <h1 className="chat-title">{empty ? (temporary ? 'Temporärer Chat' : 'Neue Sitzung') : title}</h1>
+          <SessionTitle empty={empty} temporary={temporary} title={title} />
           <div className="chat-head-tools">
             <AssistantPicker />
             <button type="button" className={`quiet-btn${temporary ? ' is-on' : ''}`} aria-pressed={temporary} onClick={() => void app.setTemporary(!temporary)} title="Temporärer Chat: nicht speichern">
@@ -64,6 +64,67 @@ export function WorkView() {
       </main>
       <SidePanel big={big.on} onBig={big.set} onWidth={side.set} />
     </div>
+  );
+}
+
+/** Sitzungstitel in der Kopfzeile: bei gespeicherten Sitzungen per Klick direkt umbenennbar */
+function SessionTitle({ empty, temporary, title }: { empty: boolean; temporary: boolean; title: string }) {
+  const sessionId = useApp((s) => s.session.id);
+  const saved = useApp((s) => s.sessions.some((x) => x.id === s.session.id));
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const canRename = !empty && !temporary && saved;
+
+  useEffect(() => {
+    setEditing(false);
+  }, [sessionId]);
+
+  if (editing && canRename) {
+    const commit = () => {
+      setEditing(false);
+      const next = draft.trim();
+      if (next && next !== title) void app.renameSession(sessionId, next);
+    };
+    return (
+      <input
+        className="chat-title-input"
+        autoFocus
+        aria-label="Titel der Sitzung"
+        value={draft}
+        maxLength={120}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            setEditing(false);
+          }
+        }}
+      />
+    );
+  }
+
+  const label = empty ? (temporary ? 'Temporärer Chat' : 'Neue Sitzung') : title;
+  if (!canRename) return <h1 className="chat-title">{label}</h1>;
+  return (
+    <h1 className="chat-title">
+      <button
+        type="button"
+        className="chat-title-btn"
+        title="Klicken zum Umbenennen"
+        onClick={() => {
+          setDraft(title);
+          setEditing(true);
+        }}
+      >
+        <span className="chat-title-text">{label}</span>
+        <PencilSimple size={14} className="chat-title-edit" aria-hidden />
+      </button>
+    </h1>
   );
 }
 

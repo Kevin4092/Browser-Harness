@@ -82,6 +82,13 @@ const PAGES: Record<string, (other: string) => string> = {
       <a href="/anderes">Andere Seite</a>`),
   '/anderes': () => page(`<h1>Andere Seite</h1><p>angekommen</p>`),
   '/abgeschickt': () => page(`<h1>Abgeschickt</h1>`),
+  '/dateien': () =>
+    page(`<h1>Dateiaustausch</h1>
+      <a href="/dl-get">GET-Bericht laden</a>
+      <form method="post" action="/dl-post"><button type="submit">POST-Export holen</button></form>
+      <button type="button" id="blobbtn" onclick="const b=new Blob(['Blob-Inhalt-42'],{type:'text/plain'});const a=document.createElement('a');a.href=window.URL.createObjectURL(b);a.download='blob-export.txt';a.click();">Blob herunterladen</button>
+      <label>Anhang <input type="file" id="up" onchange="out.textContent='Gewaehlt: '+Array.from(this.files).map(f=>f.name+':'+f.size).join(', ')"></label>
+      <p id="out">keine Datei</p>`),
   '/widgets': () =>
     page(`<h1>Verwaltung</h1>
       <div role="combobox" tabindex="0" aria-label="Abteilung" aria-expanded="false" id="combo" style="cursor:pointer;border:1px solid">bitte wählen</div>
@@ -217,6 +224,16 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
   beforeAll(async () => {
     const handler: http.RequestListener = (req, res) => {
       const p = new URL(req.url!, 'http://x').pathname;
+      if (p === '/dl-get') {
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="quartal.csv"' });
+        res.end('Monat;Wert\nJan;100\n');
+        return;
+      }
+      if (p === '/dl-post' && req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': "attachment; filename*=UTF-8''Pr%C3%BCfung.txt" });
+        res.end('POST-Export-OK');
+        return;
+      }
       const make = PAGES[p] as ((other: string) => string) | undefined;
       res.writeHead(make ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(make ? make(other) : 'fehlt');
@@ -898,6 +915,52 @@ describe.skipIf(!CHROMIUM)('Browser auf dem Server (echtes Chromium)', () => {
     expect(wrong.content).toContain('Ansicht A');
     expect(outside(wrong.content)).not.toContain('Ansicht A');
   });
+
+  it('lädt Dateien per GET, POST und Blob herunter und lädt Dateien nur mit Ticket hoch', async () => {
+    await openPage('/dateien');
+    const r = await read();
+    expect(r).toMatch(/e\d+ datei "Anhang"/);
+
+    // 1. GET-Download über Link-Klick (Content-Disposition: attachment)
+    const getRef = ref(r, /"GET-Bericht laden"/);
+    const getDl = await agent('download', { ref: getRef });
+    expect(getDl.isError).toBeFalsy();
+    expect(getDl.download.filename).toBe('quartal.csv');
+    expect(Buffer.from(getDl.download.data, 'base64').toString('utf8')).toBe('Monat;Wert\nJan;100\n');
+
+    // 2. POST-Download über Formular-Knopf (UTF-8 Dateiname)
+    const postRef = ref(r, /"POST-Export holen"/);
+    const postCheck = await agent('check', { kind: 'download', ref: postRef });
+    const postDl = await agent('download', { ref: postRef, ...(postCheck.confirm?.ticket ? { ticket: postCheck.confirm.ticket } : {}) });
+    expect(postDl.isError).toBeFalsy();
+    expect(postDl.download.filename).toBe('Prüfung.txt');
+    expect(Buffer.from(postDl.download.data, 'base64').toString('utf8')).toBe('POST-Export-OK');
+
+    // 3. Blob-Download über JS (Browser.downloadWillBegin + fetchBlob)
+    const blobRef = ref(r, /"Blob herunterladen"/);
+    const blobDl = await agent('download', { ref: blobRef });
+    expect(blobDl.isError, blobDl.content).toBeFalsy();
+    expect(blobDl.download.filename).toBe('blob-export.txt');
+    expect(Buffer.from(blobDl.download.data, 'base64').toString('utf8')).toBe('Blob-Inhalt-42');
+
+    // 4. Direkter Download per URL
+    const urlDl = await agent('download', { url: `${url}/dl-get` });
+    expect(urlDl.isError).toBeFalsy();
+    expect(urlDl.download.filename).toBe('quartal.csv');
+
+    // 5. Upload ohne Ticket wird serverseitig abgelehnt, mit Ticket eingesetzt
+    const fileRef = ref(r, /datei "Anhang"/);
+    const files = [{ name: 'antrag.txt', type: 'text/plain', data: Buffer.from('Hallo Welt').toString('base64') }];
+    const denied = await agent('upload', { ref: fileRef, files });
+    expect(denied.isError).toBe(true);
+    expect(denied.content).toContain('Zustimmung');
+
+    const upCheck = await agent('check', { kind: 'upload', ref: fileRef, fileNames: ['antrag.txt'] });
+    expect(upCheck.confirm?.ticket).toBeTruthy();
+    const upOk = await agent('upload', { ref: fileRef, files, ticket: upCheck.confirm.ticket });
+    expect(upOk.isError).toBeFalsy();
+    expect(upOk.content).toContain('Gewaehlt: antrag.txt:10');
+  }, 40_000);
 });
 
 describe.skipIf(!CHROMIUM)('Debug-Schnittstelle des selbst gestarteten Browsers', () => {

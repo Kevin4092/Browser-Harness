@@ -100,6 +100,27 @@ export class SessionStore {
     });
   }
 
+  /** Löscht nicht angeheftete Sitzungen, deren letzte Änderung länger als `days` Tage zurückliegt (außer `keepId`). */
+  pruneOlderThan(days: number, keepId?: string, now = Date.now()): Promise<{ deleted: string[]; sessions: SessionMeta[] }> {
+    return this.serial(async () => {
+      const idx = (await this.kv.get<SessionMeta[]>(INDEX)) ?? [];
+      if (days <= 0) return { deleted: [], sessions: [...idx].sort((a, b) => b.updated - a.updated) };
+      const cutoff = now - days * 86_400_000;
+      const deleted: string[] = [];
+      const kept: SessionMeta[] = [];
+      for (const m of idx) {
+        if (!m.pinned && m.id !== keepId && m.updated < cutoff) {
+          deleted.push(m.id);
+          await this.kv.del(rec(m.id));
+        } else {
+          kept.push(m);
+        }
+      }
+      if (deleted.length) await this.kv.set(INDEX, kept);
+      return { deleted, sessions: [...kept].sort((a, b) => b.updated - a.updated) };
+    });
+  }
+
   /** Anheften, archivieren, einem Ordner zuordnen */
   updateMeta(id: string, patch: { pinned?: boolean; archived?: boolean; folderId?: string | null }): Promise<SessionMeta[]> {
     return this.serial(async () => {

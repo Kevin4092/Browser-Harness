@@ -359,7 +359,14 @@
       if (!visible(el) && !(inputLike && [...(el.labels ?? [])].some(visible))) continue;
       const role = roleOf(el);
       const name = nameOf(el);
-      const state = role === 'datei' ? ['Datei-Upload wird nicht unterstützt'] : stateOf(el);
+      const state =
+        role === 'datei'
+          ? [
+              ...(el.files?.length ? [`gewählt: ${[...el.files].map((f) => f.name).join(', ')}`] : ['Datei-Upload mit BrowserUpload']),
+              ...(el.multiple ? ['mehrere möglich'] : []),
+              ...(el.accept ? [`erlaubt: ${cut(el.accept, 60)}`] : []),
+            ]
+          : stateOf(el);
       all.push({ dialog: dialogName(el), line: `${idFor(el)} ${role}${name ? ` "${name}"` : ''}${state.length ? ` (${state.join('; ')})` : ''}` });
     }
     // Was in einem Dialog liegt, ist meist das, worum es gerade geht
@@ -971,5 +978,48 @@
     return { text: sel.toString(), html: box.innerHTML, editable: !!anchor?.isContentEditable };
   }
 
-  globalThis.__bh = { sensitive, snapshot, locate, spot, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection, tables, leaveBlock, fieldState, checked, radio, choice, pager, similarLinks, detailGroup, pairs, cover, uncover };
+  /** Dateien in ein <input type="file"> setzen (ohne gemeinsamen Dateisystemzugriff) */
+  function upload(ref, files) {
+    const el = resolve(ref);
+    if (!el) return { error: 'stale' };
+    if (tagOf(el) !== 'input' || el.type !== 'file') return { error: 'not-file' };
+    if (el.disabled) return { error: 'disabled' };
+    if (files.length > 1 && !el.multiple) return { error: 'single-only' };
+    const dt = new DataTransfer();
+    for (const f of files) {
+      const bin = atob(f.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      dt.items.add(new File([bytes], f.name, { type: f.type || 'application/octet-stream' }));
+    }
+    el.files = dt.files;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, names: [...el.files].map((f) => f.name) };
+  }
+
+  /** Datei (blob: oder gleiche Herkunft) mit den Cookies des Tabs laden */
+  async function fetchBlob(url, maxBytes) {
+    try {
+      const res = await fetch(url, { credentials: 'include' });
+      if (!res.ok) return { error: `HTTP ${res.status}` };
+      const len = Number(res.headers.get('content-length') || '0');
+      if (len > maxBytes) return { error: 'too-large' };
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > maxBytes) return { error: 'too-large' };
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 16384) bin += String.fromCharCode(...bytes.subarray(i, i + 16384));
+      const disp = res.headers.get('content-disposition') || '';
+      const utf = /filename\*=UTF-8''([^;\s]+)/i.exec(disp)?.[1];
+      const plain = /filename="([^"]+)"|filename=([^;\s]+)/i.exec(disp);
+      const filename = utf ? decodeURIComponent(utf) : (plain?.[1] || plain?.[2] || '');
+      const mime = (res.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim();
+      return { ok: true, data: btoa(bin), mime, filename, size: buf.byteLength };
+    } catch (e) {
+      return { error: String(e?.message || e || 'fetch-failed') };
+    }
+  }
+
+  globalThis.__bh = { sensitive, snapshot, locate, spot, describeRef: (ref) => (resolve(ref) ? describe(resolve(ref)) : null), focusRef, focusInfo, prepare, paste, insertHtml, quiet, content, select, option, setValue, scroll, has, cursorAt, selection, tables, leaveBlock, fieldState, checked, radio, choice, pager, similarLinks, detailGroup, pairs, cover, uncover, upload, fetchBlob };
 })();

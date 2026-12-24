@@ -35,6 +35,8 @@ export interface ModelEntry {
   headers: Record<string, string>;
   profile: ModelProfile;
   isTest: boolean;
+  /** Gruppen oder Abteilungen, die dieses Modell nutzen dürfen; leer = alle */
+  allowedGroups?: string[];
   /** Nur bei Modellen aus Plugins (plugins.ts) */
   external?: boolean;
   allowed?: PluginModel['allowed'];
@@ -46,6 +48,7 @@ export interface ServiceToken {
   token: string;
   roles: string[];
   department?: string;
+  groups?: string[];
 }
 
 export interface McpServerConfig {
@@ -189,6 +192,7 @@ export function resolveModels(raw: Raw): ModelSettings {
     if (!id) throw new Error('Jedes Modell in der Konfiguration braucht eine "id".');
     if (id === TEST_MODEL_ID) continue;
     const profile = profileFor(id, { ...(m.profile ?? {}), ...(str(m.label) ? { label: str(m.label)! } : {}) });
+    const allowedGroups = strList(m.allowedGroups);
     models.push({
       id,
       label: profile.label,
@@ -198,6 +202,7 @@ export function resolveModels(raw: Raw): ModelSettings {
       headers: strMap(m.headers),
       profile,
       isTest: false,
+      ...(allowedGroups.length ? { allowedGroups } : {}),
     });
   }
   const testEnabled = raw.testModel?.enabled !== false;
@@ -279,7 +284,10 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     },
     serviceTokens: (Array.isArray(raw.serviceTokens) ? (raw.serviceTokens as Raw[]) : [])
       .filter((t) => str(t.token) && str(t.token)!.length >= 16)
-      .map((t) => ({ name: str(t.name) ?? 'dienst', token: str(t.token)!, roles: strList(t.roles), department: str(t.department) })),
+      .map((t) => {
+        const groups = strList(t.groups);
+        return { name: str(t.name) ?? 'dienst', token: str(t.token)!, roles: strList(t.roles), department: str(t.department), ...(groups.length ? { groups } : {}) };
+      }),
     models,
     defaultModel,
     smallModel,

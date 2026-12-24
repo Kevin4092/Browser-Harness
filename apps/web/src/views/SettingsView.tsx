@@ -20,6 +20,10 @@ export function SettingsView() {
   const remoteOk = useApp((s) => s.settingsRemoteOk);
   const user = useApp((s) => s.user);
   const styles = useApp((s) => s.extensions.styles);
+  const sessions = useApp((s) => s.sessions);
+  const activeSessionId = useApp((s) => s.session.id);
+  const retentionCutoff = settings.sessionRetentionDays > 0 ? Date.now() - settings.sessionRetentionDays * 86_400_000 : 0;
+  const expiredCount = retentionCutoff ? sessions.filter((s) => !s.pinned && s.id !== activeSessionId && s.updated < retentionCutoff).length : 0;
 
   return (
     <main className="page settings" aria-labelledby="einstellungen-h">
@@ -149,6 +153,41 @@ export function SettingsView() {
             </button>
           ))}
         </div>
+      </section>
+
+      <section className="settings-section" aria-labelledby="verlauf-h">
+        <h2 id="verlauf-h" className="section-title">
+          Gesprächsverlauf
+        </h2>
+        <label className="field">
+          <span>Alte Gespräche automatisch löschen</span>
+          <select
+            value={settings.sessionRetentionDays}
+            onChange={(e) => {
+              const days = Number(e.target.value) || 0;
+              void app.updateSettings({ sessionRetentionDays: days }, false);
+            }}
+          >
+            <option value={0}>Nie (Standard)</option>
+            <option value={30}>Nach 30 Tagen</option>
+            <option value={90}>Nach 90 Tagen</option>
+            <option value={180}>Nach 180 Tagen</option>
+          </select>
+        </label>
+        <p className="quiet small">Gespräche liegen nur in diesem Browser. Angeheftete Gespräche und das laufende Gespräch bleiben immer erhalten.</p>
+        {expiredCount > 0 && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              if (confirm(`${expiredCount === 1 ? '1 altes Gespräch' : `${expiredCount} alte Gespräche`} (älter als ${settings.sessionRetentionDays} Tage) endgültig löschen?`)) {
+                void app.pruneOldSessions(settings.sessionRetentionDays);
+              }
+            }}
+          >
+            {expiredCount === 1 ? '1 altes Gespräch jetzt löschen' : `${expiredCount} alte Gespräche jetzt löschen`}
+          </button>
+        )}
       </section>
 
       <Instructions />

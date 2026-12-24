@@ -29,7 +29,7 @@ export function OverviewDialog({ what, onClose }: { what: OverviewKind; onClose(
       {what === 'mcp' && <Mcp />}
       {what === 'rechte' && <Rules />}
       {what === 'aufgaben' && <JobsOverview />}
-      {what === 'kontext' && <ContextView />}
+      {what === 'kontext' && <ContextView onClose={onClose} />}
     </Dialog>
   );
 }
@@ -273,8 +273,10 @@ function JobsOverview() {
   );
 }
 
-function ContextView() {
+function ContextView({ onClose }: { onClose(): void }) {
   const { data, error, loading } = useAsync(() => app.contextBreakdown(), []);
+  const running = useApp((s) => s.live.running);
+  const hasMessages = useApp((s) => s.session.messages.length >= 2);
   const max = data ? Math.max(1, ...data.parts.map((p) => p.tokens)) : 1;
   return (
     <>
@@ -283,7 +285,7 @@ function ContextView() {
       {data && (
         <>
           <p>
-            Belegt sind etwa <strong>{formatTokens(data.total)}</strong> von {formatTokens(data.window)} Token ({Math.round((data.total / data.window) * 100)} %). Ab etwa 80 % fasse ich den Verlauf automatisch zusammen; mit /komprimieren geht es sofort.
+            Belegt sind etwa <strong>{formatTokens(data.total)}</strong> von {formatTokens(data.window)} Token ({Math.round((data.total / data.window) * 100)} %). Ab etwa 80 % fasse ich den Verlauf automatisch zusammen.
           </p>
           <ul className="hbars">
             {data.parts.map((p) => (
@@ -306,6 +308,21 @@ function ContextView() {
             </li>
           </ul>
           <p className="quiet small">Schätzung nach Zeichen; die genaue Zählung macht der Modellserver.</p>
+          {hasMessages && (
+            <p>
+              <button
+                type="button"
+                className="btn"
+                disabled={running}
+                onClick={() => {
+                  onClose();
+                  void app.compact();
+                }}
+              >
+                Verlauf jetzt zusammenfassen
+              </button>
+            </p>
+          )}
         </>
       )}
     </>

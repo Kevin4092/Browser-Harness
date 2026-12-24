@@ -1,5 +1,5 @@
 /** Prüft Eingaben des Clients streng: nur bekannte Arten mit Werten in festen Grenzen, nie rohe Befehle. */
-import type { BrowserActRequest, BrowserCheckRequest, BrowserCollectRequest, BrowserFillRequest, BrowserInput, BrowserOpenRequest, BrowserReadRequest, BrowserWriteRequest } from '@bh/model-client';
+import type { BrowserActRequest, BrowserCheckRequest, BrowserCollectRequest, BrowserDownloadRequest, BrowserFillRequest, BrowserInput, BrowserOpenRequest, BrowserReadRequest, BrowserTransferFile, BrowserUploadRequest, BrowserWriteRequest } from '@bh/model-client';
 import { normalizeUrl } from './agent.js';
 import { BrowserError } from './session.js';
 
@@ -103,8 +103,45 @@ export const parseCollect = (v: unknown): BrowserCollectRequest => {
   return { next: opt(r.next, (x) => str(x, 100)), table: opt(r.table, (x) => int(x, 1, 200)), details: opt(r.details, (x) => str(x, 100)), fields: opt(r.fields, (x) => (Array.isArray(x) ? x : [x]).slice(0, 40).map((f) => str(f, 100))), tab: opt(r.tab, tabId) };
 };
 
+const MAX_UPLOAD_B64 = 21 * 1024 * 1024;
+
+export function parseTransferFiles(v: unknown): BrowserTransferFile[] {
+  if (!Array.isArray(v) || !v.length || v.length > 10) throw bad('files: 1 bis 10 Dateien.');
+  let total = 0;
+  return v.map((item) => {
+    const f = obj(item);
+    const name = str(f.name, 260).replace(/[/\\]+/g, '_').replace(/^\.+/, '').trim() || 'datei';
+    const type = opt(f.type, (x) => str(x, 120)) || 'application/octet-stream';
+    const data = str(f.data, MAX_UPLOAD_B64);
+    total += data.length;
+    if (total > MAX_UPLOAD_B64) throw bad('Die Dateien sind zusammen zu groß (höchstens 15 MB).');
+    return { name, type, data };
+  });
+}
+
+export const parseDownload = (v: unknown): BrowserDownloadRequest & { ticket?: string } => {
+  const r = obj(v);
+  const ref = opt(r.ref, (x) => str(x, 12));
+  const url = opt(r.url, (x) => str(x, 4000));
+  if (!ref && !url) throw bad('Für BrowserDownload ist ref oder url nötig.');
+  return { ref, url, tab: opt(r.tab, tabId), ticket: opt(r.ticket, (x) => str(x, 64)) };
+};
+
+export const parseUpload = (v: unknown): BrowserUploadRequest & { ticket?: string } => {
+  const r = obj(v);
+  return { ref: str(r.ref, 12), files: parseTransferFiles(r.files), tab: opt(r.tab, tabId), ticket: opt(r.ticket, (x) => str(x, 64)) };
+};
+
 export const parseCheck = (v: unknown): BrowserCheckRequest => {
   const r = obj(v);
-  const kind = one(r.kind, ['open', 'act', 'write', 'fill'] as const);
-  return kind === 'open' ? { kind, ...parseOpen(r) } : kind === 'act' ? { kind, ...parseAct(r) } : kind === 'fill' ? { kind, ...parseFill(r) } : { kind, ...parseWrite(r) };
+  const kind = one(r.kind, ['open', 'act', 'write', 'fill', 'download', 'upload'] as const);
+  if (kind === 'open') return { kind, ...parseOpen(r) };
+  if (kind === 'act') return { kind, ...parseAct(r) };
+  if (kind === 'fill') return { kind, ...parseFill(r) };
+  if (kind === 'download') return { kind, ...parseDownload(r) };
+  if (kind === 'upload') {
+    const names = Array.isArray(r.fileNames) ? r.fileNames.slice(0, 10).map((x) => str(x, 260)) : [];
+    return { kind, ref: str(r.ref, 12), fileNames: names, tab: opt(r.tab, tabId) };
+  }
+  return { kind, ...parseWrite(r) };
 };

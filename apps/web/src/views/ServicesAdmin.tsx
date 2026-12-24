@@ -73,7 +73,14 @@ export function ServicesAdmin() {
         <SectionHead id="modelle-h" title="Modelle" source={models.list.length || models.source === 'ui' ? models.source : undefined} editable={editable} onReset={() => quick('DELETE', '/models')} />
         <ul className="service-list">
           {models.list.map((m) => (
-            <Row key={m.id} title={m.label} detail={whereOf(m)} mark={m.id === models.defaultModel ? 'Standard' : undefined} action={editable ? 'Bearbeiten' : undefined} onAction={() => setOpen({ type: 'model', model: m })} />
+            <Row
+              key={m.id}
+              title={m.label}
+              detail={[whereOf(m), m.allowedGroups?.length ? `Gruppen: ${m.allowedGroups.join(', ')}` : ''].filter(Boolean).join(' · ')}
+              mark={m.id === models.defaultModel ? 'Standard' : undefined}
+              action={editable ? 'Bearbeiten' : undefined}
+              onAction={() => setOpen({ type: 'model', model: m })}
+            />
           ))}
           {models.plugins.map((m) => (
             <Row key={m.id} title={m.label} detail="Aus einem Plugin" mark={m.id === models.defaultModel ? 'Standard' : undefined} />
@@ -383,18 +390,23 @@ function EditDialog({ title, section, input, onClose, onSave, danger, children }
 function ModelDialog({ model, onClose, onSave, onRemove }: { model?: Shown<ModelSetting>; onClose(): void; onSave(m: WithKey<ModelSetting>): Promise<void>; onRemove(): Promise<void> }) {
   const [m, setM] = useState<ModelSetting>(() => (model ? (({ hasKey: _, ...x }) => x)(model) : NEW_MODEL));
   const [key, setKey] = useState<string>();
+  const [groupsText, setGroupsText] = useState(() => (model?.allowedGroups ?? []).join(', '));
   const [numbers, setNumbers] = useState({ contextWindow: String(m.contextWindow), maxOutputTokens: String(m.maxOutputTokens), temperature: String(m.temperature).replace('.', ','), topP: m.topP === undefined ? '' : String(m.topP).replace('.', ',') });
   const set = (p: Partial<ModelSetting>) => setM((x) => ({ ...x, ...p }));
   const num = (k: keyof typeof numbers) => (v: string) => setNumbers((x) => ({ ...x, [k]: v }));
-  const value = (): WithKey<ModelSetting> => ({
-    ...m,
-    label: m.label.trim() || m.model.split('/').pop()!,
-    contextWindow: parseNumber(numbers.contextWindow),
-    maxOutputTokens: parseNumber(numbers.maxOutputTokens),
-    temperature: parseNumber(numbers.temperature),
-    topP: numbers.topP.trim() ? parseNumber(numbers.topP) : undefined,
-    apiKey: key,
-  });
+  const value = (): WithKey<ModelSetting> => {
+    const allowedGroups = [...new Set(groupsText.split(',').map((s) => s.trim()).filter(Boolean))];
+    return {
+      ...m,
+      label: m.label.trim() || m.model.split('/').pop()!,
+      contextWindow: parseNumber(numbers.contextWindow),
+      maxOutputTokens: parseNumber(numbers.maxOutputTokens),
+      temperature: parseNumber(numbers.temperature),
+      topP: numbers.topP.trim() ? parseNumber(numbers.topP) : undefined,
+      allowedGroups: allowedGroups.length ? allowedGroups : undefined,
+      apiKey: key,
+    };
+  };
 
   return (
     <EditDialog
@@ -418,6 +430,7 @@ function ModelDialog({ model, onClose, onSave, onRemove }: { model?: Shown<Model
         }}
       />
       <Field label="Name in der Auswahl" value={m.label} placeholder={m.model.split('/').pop() || undefined} onChange={(label) => set({ label })} />
+      <Field label="Freigegeben für Gruppen oder Abteilungen (optional, durch Kommas getrennt)" value={groupsText} placeholder="Leer = alle Nutzer, z. B. Vertrieb, Einkauf" onChange={setGroupsText} />
       <div className="service-pair">
         <Field label="Kontextfenster (Token)" value={numbers.contextWindow} inputMode="numeric" onChange={num('contextWindow')} />
         <Field label="Längste Antwort (Token)" value={numbers.maxOutputTokens} inputMode="numeric" onChange={num('maxOutputTokens')} />

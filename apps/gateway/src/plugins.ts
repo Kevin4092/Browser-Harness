@@ -277,8 +277,19 @@ export async function loadPlugins(config: ResolvedConfig, env: NodeJS.ProcessEnv
 
 // ───────────── Seiten ─────────────
 
-/** Darf der Nutzer das Modell sehen und nutzen? Ein Fehler im Plugin heißt nein. */
+/** Darf der Nutzer das Modell sehen und nutzen? Prüft Gruppen-/Abteilungsfreigabe und ggf. Plugin-Regel. */
 export function modelAllowed(model: ModelEntry, user: GatewayUser | null): boolean {
+  if (model.allowedGroups?.length) {
+    if (!user) return false;
+    if (!user.roles.includes('admin')) {
+      const wanted = new Set(model.allowedGroups.map((g) => g.trim().toLowerCase()).filter(Boolean));
+      const memberOf = [
+        ...(user.groups ?? []),
+        ...(user.department ? [user.department] : []),
+      ].map((g) => g.trim().toLowerCase());
+      if (!memberOf.some((g) => wanted.has(g))) return false;
+    }
+  }
   if (!model.allowed) return true;
   try {
     return !!user && model.allowed(user) === true;

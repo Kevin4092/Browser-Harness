@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { type BrowserDialog, type BrowserEvent, type BrowserPointer, type BrowserInput, type BrowserInputResult, type BrowserTab, encodeEvent, encodeFrame, FRAME_IMAGE, FRAME_PING } from '@bh/model-client';
+import { type BrowserDialog, type BrowserEvent, type BrowserPointer, type BrowserInput, type BrowserInputResult, type BrowserTab, type BrowserTransferFile, encodeEvent, encodeFrame, FRAME_IMAGE, FRAME_PING } from '@bh/model-client';
 import type { Cdp } from './cdp.js';
 import type { ServerBrowserConfig } from './config.js';
 import { clipboardKey, keyEvent } from './keys.js';
@@ -13,8 +13,30 @@ import { decide, makePolicy, normalizeHost, type Policy, portOf } from './policy
 import { EgressProxy } from './proxy.js';
 
 export const MAX_TABS = 8;
+export const MAX_TRANSFER_BYTES = 15 * 1024 * 1024;
+const MAX_CACHED_DOWNLOADS = 5;
 const PING_MS = 15_000;
 const MAX_FRAMES_PER_TAB = 50;
+
+export interface CachedDownload {
+  id: string;
+  filename: string;
+  mime: string;
+  data: Buffer;
+  createdAt: number;
+}
+
+export interface DownloadBegin {
+  url: string;
+  suggestedFilename: string;
+  frameId: string;
+  guid: string;
+}
+
+export function sanitizeFilename(name: string, fallback = 'download'): string {
+  const cleaned = name.replace(/[\r\n\0]+/g, '').replace(/[/\\]+/g, '_').replace(/^\.+/, '').trim();
+  return (cleaned || fallback).slice(0, 200);
+}
 
 export class BrowserError extends Error {
   constructor(
@@ -220,6 +242,12 @@ export class Session {
   /** Hosts, die der Nutzer dem Agenten bestätigt hat */
   readonly agentHosts = new Set<string>();
   readonly tickets = new Map<string, { fingerprint: string; expires: number }>();
+  /** Heruntergeladene Dateien dieser Sitzung (nur im Speicher, beim Beenden weg) */
+  readonly downloads = new Map<string, CachedDownload>();
+  /** Wartende Agenten-Downloads, die Browser.downloadWillBegin selbst übernehmen */
+  readonly downloadWaiters = new Set<(info: DownloadBegin) => void>();
+  /** Offene Dateiauswahl, die der Nutzer im Reiter „Browser“ ausgelöst hat */
+  pendingFileChooser: { tab: Tab; backendNodeId: number; multiple: boolean } | null = null;
   agentBusy = false;
   ended = false;
   /**
@@ -250,6 +278,10 @@ export class Session {
 
   touch(): void {
     this.lastUsed = Date.now();
+  }
+
+  get cdpClient(): Cdp {
+    return this.cdp;
   }
 
   get active(): Tab | undefined {
@@ -320,6 +352,7 @@ export class Session {
     if (i < 0) return;
     this.tabs.splice(i, 1);
     this.ready.delete(tab.targetId);
+    if (this.pendingFileChooser?.tab === tab) this.pendingFileChooser = null;
     this.cdp.drop(tab.sid);
     if (this.casting === tab.sid) this.casting = undefined;
     if (this.activeId === tab.id) {
@@ -399,6 +432,7 @@ export class Session {
         const f = params.frame;
         if (f.parentId) return;
         tab.resetWorlds();
+        if (this.pendingFileChooser?.tab === tab) this.pendingFileChooser = null;
         const url: string = f.unreachableUrl || `${f.url}${f.urlFragment ?? ''}`;
         // file:, data:, chrome: … sperrt Chromium für Seiten selbst; das hier ist die zweite Sicherung
         if (!/^(https?:|about:blank|chrome-error:|blob:https?:)/i.test(url)) {
@@ -434,7 +468,13 @@ export class Session {
         this.changed();
         return;
       case 'Page.fileChooserOpened':
-        this.hint('Dateien hochladen geht im Browser auf dem Server noch nicht.');
+        if (typeof params.backendNodeId === 'number') {
+          const multiple = params.mode === 'selectMultiple';
+          this.pendingFileChooser = { tab, backendNodeId: params.backendNodeId, multiple };
+          this.event({ type: 'fileChooser', tab: tab.id, multiple });
+        } else {
+          this.hint('Diese Dateiauswahl konnte im Browser auf dem Server nicht übernommen werden.');
+        }
         return;
       case 'Page.screencastFrame':
         this.onImage(tab, params);
@@ -469,6 +509,87 @@ export class Session {
   async paste(tab: Tab, text: string, html = ''): Promise<void> {
     const r = await tab.unlessDialog(tab.call<{ inserted: boolean }>('paste', html, text));
     if (r && !r.inserted) await tab.unlessDialog(tab.send('Input.insertText', { text }));
+  }
+
+  // ───────────── Dateien (Upload & Download) ─────────────
+
+  cacheDownload(filename: string, mime: string, data: Buffer): CachedDownload {
+    while (this.downloads.size >= MAX_CACHED_DOWNLOADS) {
+      const oldest = this.downloads.keys().next().value;
+      if (!oldest) break;
+      this.downloads.delete(oldest);
+    }
+    const item: CachedDownload = {
+      id: randomUUID(),
+      filename: sanitizeFilename(filename),
+      mime: mime || 'application/octet-stream',
+      data,
+      createdAt: Date.now(),
+    };
+    this.downloads.set(item.id, item);
+    return item;
+  }
+
+  async captureManualDownload(tab: Tab, url: string, suggestedFilename: string): Promise<void> {
+    if (!url || !this.tabs.includes(tab)) return;
+    const r = await tab.call<{ ok?: boolean; data?: string; mime?: string; filename?: string; size?: number; error?: string }>('fetchBlob', url, MAX_TRANSFER_BYTES);
+    if (!r?.ok || typeof r.data !== 'string') {
+      if (r?.error === 'too-large') this.hint('Die Datei ist größer als 15 MB und kann nicht über den Browser übertragen werden.');
+      else this.hint('Die Datei konnte im Browser nicht direkt abgerufen werden. Bitte den Agenten, sie mit BrowserDownload zu speichern.');
+      return;
+    }
+    const data = Buffer.from(r.data, 'base64');
+    if (data.length > MAX_TRANSFER_BYTES) {
+      this.hint('Die Datei ist größer als 15 MB und kann nicht über den Browser übertragen werden.');
+      return;
+    }
+    const name = suggestedFilename || r.filename || 'download';
+    const item = this.cacheDownload(name, r.mime || 'application/octet-stream', data);
+    this.event({ type: 'download', id: item.id, filename: item.filename, size: item.data.length, mime: item.mime });
+  }
+
+  /** Vom Nutzer im Reiter „Browser“ gewählte Dateien an die offene Dateiauswahl übergeben */
+  async fulfillFileChooser(files: BrowserTransferFile[]): Promise<{ count: number; names: string[] }> {
+    const pending = this.pendingFileChooser;
+    this.pendingFileChooser = null;
+    if (!pending || !this.tabs.includes(pending.tab)) {
+      throw new BrowserError('Es ist keine Dateiauswahl mehr offen. Klicke das Dateifeld auf der Seite noch einmal an.', 409);
+    }
+    const { tab, backendNodeId } = pending;
+    const { object } = await tab.send<{ object?: { objectId?: string } }>('DOM.resolveNode', { backendNodeId }, 5000);
+    if (!object?.objectId) throw new BrowserError('Das Dateifeld ist nicht mehr auf der Seite.', 409);
+    try {
+      const res = await tab.send<{ result?: { value?: { ok?: boolean; count?: number; names?: string[]; error?: string } } }>(
+        'Runtime.callFunctionOn',
+        {
+          objectId: object.objectId,
+          returnByValue: true,
+          functionDeclaration: `function(files) {
+            if (!this || this.tagName !== 'INPUT' || this.type !== 'file') return { error: 'noinput' };
+            const dt = new DataTransfer();
+            const list = this.multiple ? files : files.slice(0, 1);
+            for (const f of list) {
+              const raw = atob(f.data);
+              const bytes = new Uint8Array(raw.length);
+              for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+              dt.items.add(new File([bytes], f.name, { type: f.type || 'application/octet-stream' }));
+            }
+            this.files = dt.files;
+            this.dispatchEvent(new Event('input', { bubbles: true }));
+            this.dispatchEvent(new Event('change', { bubbles: true }));
+            return { ok: true, count: dt.files.length, names: Array.from(dt.files, (f) => f.name) };
+          }`,
+          arguments: [{ value: files }],
+        },
+        15_000,
+      );
+      const val = res.result?.value;
+      if (!val?.ok) throw new BrowserError('Die Datei konnte nicht in das Feld übernommen werden.', 409);
+      this.touch();
+      return { count: val.count ?? files.length, names: val.names ?? files.map((f) => f.name) };
+    } finally {
+      void tab.send('Runtime.releaseObject', { objectId: object.objectId }).catch(() => undefined);
+    }
   }
 
   // ───────────── Bild- und Zustandsstrom ─────────────
@@ -878,7 +999,32 @@ export class ServerBrowser {
       return;
     }
     if (method === 'Browser.downloadWillBegin') {
-      for (const s of this.sessions.values()) if (s.tabs.some((t) => t.targetId === params.frameId)) s.hint('Herunterladen ist im Browser auf dem Server noch nicht möglich.');
+      const info: DownloadBegin = {
+        url: String(params.url ?? ''),
+        suggestedFilename: String(params.suggestedFilename ?? ''),
+        frameId: String(params.frameId ?? ''),
+        guid: String(params.guid ?? ''),
+      };
+      let handled = false;
+      for (const s of this.sessions.values()) {
+        const tab = s.tabs.find((t) => t.targetId === info.frameId);
+        if (!tab) continue;
+        handled = true;
+        if (s.downloadWaiters.size) {
+          for (const w of s.downloadWaiters) w(info);
+        } else {
+          void s.captureManualDownload(tab, info.url, info.suggestedFilename).catch(() =>
+            s.hint('Die Datei konnte im Browser nicht direkt abgerufen werden. Bitte den Agenten, sie mit BrowserDownload zu speichern.'),
+          );
+        }
+      }
+      if (!handled) {
+        for (const s of this.sessions.values()) {
+          if (s.downloadWaiters.size) {
+            for (const w of s.downloadWaiters) w(info);
+          }
+        }
+      }
       return;
     }
     if (sid) {
@@ -946,6 +1092,9 @@ export class ServerBrowser {
   async end(s: Session, reason: Extract<BrowserEvent, { type: 'end' }>['reason'], message: string): Promise<void> {
     if (s.ended) return;
     s.ended = true;
+    s.downloads.clear();
+    s.downloadWaiters.clear();
+    s.pendingFileChooser = null;
     s.endStream(reason, message);
     this.sessions.delete(s.id);
     this.byUser.delete(s.userId);

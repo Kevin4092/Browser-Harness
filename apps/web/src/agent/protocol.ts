@@ -249,6 +249,7 @@ export interface WorkerApi {
   searchSessions(arg: { query: string }): Promise<SessionSearchHit[]>;
   loadSession(arg: { id: string }): Promise<SessionSnapshot>;
   deleteSession(arg: { id: string }): Promise<SessionMeta[]>;
+  pruneSessions(arg: { days: number }): Promise<{ deleted: number; sessions: SessionMeta[] }>;
   renameSession(arg: { id: string; title: string }): Promise<SessionMeta[]>;
   listSessions(arg: Record<string, never>): Promise<SessionMeta[]>;
   rewindPreview(arg: { turn: number }): Promise<{ paths: string[]; conversationExact: boolean }>;
@@ -259,6 +260,8 @@ export interface WorkerApi {
   previewPdfPages(arg: { path: string; from: number; to: number }): Promise<{ page: number; dataUrl: string }[]>;
   extractText(arg: { path: string }): Promise<{ text: string; kind: string }>;
   readFile(arg: { path: string }): Promise<ArrayBuffer>;
+  /** Datei im Arbeitsordner sichern (z. B. Download aus dem Server-Browser); liefert den tatsächlichen Pfad */
+  saveFile(arg: { path: string; data: ArrayBuffer }): Promise<string>;
   exportPdf(arg: { path: string }): Promise<ArrayBuffer>;
   buildIndex(arg: Record<string, never>): Promise<{ indexed: number; pending: number; removed: number }>;
   memoryList(arg: Record<string, never>): Promise<MemoryEntry[]>;

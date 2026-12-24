@@ -18,6 +18,29 @@
   gap: 0.6rem;
 }
 
+.scroll-bottom {
+  position: sticky;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--pop);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  box-shadow: var(--shadow);
+  z-index: 2;
+}
+
+.scroll-bottom:hover {
+  background: var(--wash-2);
+}
+
 /* Nutzer: rechtsbündig auf --wash-2 */
 .msg-user {
   align-self: flex-end;
@@ -645,6 +668,22 @@
   align-items: center;
   gap: 0.45rem;
   white-space: nowrap;
+}
+
+.status-btn {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0.15rem 0.35rem;
+  margin: -0.15rem -0.35rem;
+  border-radius: var(--r-s);
+  cursor: pointer;
+}
+
+.status-btn:hover {
+  background: var(--wash-1);
+  color: var(--ink);
 }
 
 .status-spacer {

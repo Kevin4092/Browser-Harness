@@ -248,3 +248,71 @@ describe('Wechsel des Embedding-Modells', () => {
     expect(s.calls.length).toBe(before + 2);
   });
 });
+
+describe('Modelle je Gruppe freigeben', () => {
+  it('zeigt und erlaubt eingeschränkte Modelle nur für passende Gruppen, Abteilungen und Admins', async () => {
+    const t = makeApp(
+      {
+        serviceTokens: [
+          { name: 'admin', token: 'admin-token-1234567890', roles: ['admin'], department: 'IT' },
+          { name: 'vertrieb', token: 'sales-token-1234567890', roles: [], department: 'Vertrieb', groups: ['team-sales'] },
+          { name: 'einkauf', token: 'buy-token-123456789012', roles: [], department: 'Einkauf', groups: ['team-buy'] },
+        ],
+        models: [
+          { id: 'alle', label: 'Für alle', baseUrl: 'http://llm.test/v1', model: 'a' },
+          { id: 'nur-vertrieb', label: 'Vertrieb-Modell', baseUrl: 'http://llm.test/v1', model: 'v', allowedGroups: ['team-sales', 'Einkauf-Sonder'] },
+          { id: 'nur-einkauf', label: 'Einkauf-Modell', baseUrl: 'http://llm.test/v1', model: 'e', allowedGroups: ['Einkauf'] },
+        ],
+        defaultModel: 'nur-vertrieb',
+        smallModel: 'nur-einkauf',
+        testModel: { enabled: false },
+      },
+      { fetch: server().fetchFn },
+    );
+    const as = (token: string, p: string, init?: RequestInit) =>
+      t.app.request(`${BASE}${p}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) } });
+
+    // Admin sieht alle 3 Modelle
+    const adminCfg = (await (await as('admin-token-1234567890', '/api/config')).json()) as any;
+    expect(adminCfg.models.map((m: any) => m.id)).toEqual(['alle', 'nur-vertrieb', 'nur-einkauf']);
+
+    // Vertrieb (Gruppe team-sales) sieht "alle" und "nur-vertrieb", aber nicht "nur-einkauf" (auch nicht als smallModel)
+    const salesCfg = (await (await as('sales-token-1234567890', '/api/config')).json()) as any;
+    expect(salesCfg.models.map((m: any) => m.id)).toEqual(['alle', 'nur-vertrieb']);
+    expect(salesCfg.defaultModel).toBe('nur-vertrieb');
+    expect(salesCfg.smallModel).toBeUndefined();
+
+    // Einkauf (Abteilung Einkauf) sieht "alle" und "nur-einkauf"; defaultModel fällt auf "alle" zurück
+    const buyCfg = (await (await as('buy-token-123456789012', '/api/config')).json()) as any;
+    expect(buyCfg.models.map((m: any) => m.id)).toEqual(['alle', 'nur-einkauf']);
+    expect(buyCfg.defaultModel).toBe('alle');
+    expect(buyCfg.smallModel).toBe('nur-einkauf');
+
+    // Direkter Chat-Aufruf mit nicht freigegebenem Modell wird mit 404 abgewiesen
+    const blocked = await as('buy-token-123456789012', '/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'nur-vertrieb', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    expect(blocked.status).toBe(404);
+
+    // Über die Verwaltung gespeichert: allowedGroups bleibt erhalten und wirkt sofort
+    const put = await as('admin-token-1234567890', '/api/admin/services/models', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        list: [
+          { ...model({ id: 'alle', label: 'Für alle' }) },
+          { ...model({ id: 'nur-vertrieb', label: 'Vertrieb-Modell' }), allowedGroups: ['Einkauf'] },
+        ],
+        defaultModel: 'alle',
+        testModel: false,
+      }),
+    });
+    expect(put.status).toBe(200);
+    const salesAfter = (await (await as('sales-token-1234567890', '/api/config')).json()) as any;
+    expect(salesAfter.models.map((m: any) => m.id)).toEqual(['alle']);
+    const buyAfter = (await (await as('buy-token-123456789012', '/api/config')).json()) as any;
+    expect(buyAfter.models.map((m: any) => m.id)).toEqual(['alle', 'nur-vertrieb']);
+  });
+});

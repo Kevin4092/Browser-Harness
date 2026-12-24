@@ -161,6 +161,12 @@ export function describeTool(entry: ToolEntry): ToolDescription {
       return { icon: 'web', verb: 'Speichert die Tabelle aus dem Browser in', object: str(i.path).split('/').pop() };
     case 'BrowserWrite':
       return { icon: 'edit', verb: 'Schreibt in die Seite im Browser' };
+    case 'BrowserDownload':
+      return { icon: 'web', verb: 'Lädt aus dem Browser herunter:', object: str(i.path).split('/').pop() || str(i.url).replace(/^https?:\/\//, '').slice(0, 60) || undefined };
+    case 'BrowserUpload': {
+      const list = Array.isArray(i.paths) ? i.paths : i.path ? [i.path] : [];
+      return { icon: 'write', verb: 'Lädt im Browser hoch:', object: list.length === 1 ? base(list[0]) : list.length > 1 ? plural(list.length, 'Datei', 'Dateien') : undefined };
+    }
     case 'KnowledgeSearch':
       return { icon: 'knowledge', verb: 'Durchsucht das Wissen nach', object: str(i.query) };
     case 'KnowledgeRead':

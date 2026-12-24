@@ -75,7 +75,7 @@ describe('Zitadel', () => {
     const r = await login(app, { onNonce: (n) => (z.state.nonce = n) });
     expect(r.loc.searchParams.get('scope')).toBe(`openid profile email ${META} urn:zitadel:iam:org:project:role:ki-admin`);
     expect(r.res.headers.get('location')).toBe('/x');
-    expect(await r.me()).toEqual({ id: '2811', name: 'Erika Muster', email: 'erika@firma.test', department: 'Einkauf & Qualität', roles: ['admin'] });
+    expect(await r.me()).toEqual({ id: '2811', name: 'Erika Muster', email: 'erika@firma.test', department: 'Einkauf & Qualität', groups: ['ki-admin', 'ki-nutzer'], roles: ['admin'] });
 
     const out = await app.request(`${BASE}/auth/logout`, { headers: { Cookie: cookie(r.res, 'bh_session') } });
     expect(out.headers.get('location')).toMatch(/^https:\/\/firma\.zitadel\.test\/oidc\/v1\/end_session\?client_id=harness&/);
@@ -150,7 +150,7 @@ describe('Mehrere Anbieter und GitHub', () => {
     const r = await login(app, { provider: 'github' });
     expect(r.loc.origin).toBe('https://github.com');
     expect(r.loc.searchParams.has('nonce')).toBe(false);
-    expect(await r.me()).toEqual({ id: 'github:77', name: 'erika', email: 'erika@privat.test', roles: ['extern'] }); // Zusatzanbieter ohne companyAccess
+    expect(await r.me()).toEqual({ id: 'github:77', name: 'erika', email: 'erika@privat.test', groups: ['firma'], roles: ['extern'] }); // Zusatzanbieter ohne companyAccess
     expect((await app.request(`${BASE}/auth/logout`, { headers: { Cookie: cookie(r.res, 'bh_session') } })).headers.get('location')).toBe('/');
   });
 

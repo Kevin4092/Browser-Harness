@@ -354,6 +354,7 @@ export class AppController {
     void this.loadSessionFolders();
     void this.refreshQuota();
     void this.startScheduler();
+    if (settings.sessionRetentionDays > 0) void this.pruneOldSessions(settings.sessionRetentionDays, true);
   }
 
   /**
@@ -640,9 +641,29 @@ export class AppController {
       browserEndSession: (id) => this.gateway.browserEndSession(id),
       browserStream: (id, signal) => this.gateway.browserStream(id, signal),
       browserInput: (id, events) => this.gateway.browserInput(id, events),
+      browserDownload: (id, downloadId) => this.gateway.browserDownload(id, downloadId),
+      browserUpload: (id, files) => this.gateway.browserUpload(id, files),
     },
     changed: (browser) => this.set({ browser }),
   });
+
+  async saveBrowserDownload(item: { id: string; filename: string }, toWorkspace: boolean): Promise<void> {
+    const buf = await this.serverBrowser.fetchDownload(item.id);
+    if (!buf) return;
+    if (toWorkspace && this.state.folders.length) {
+      try {
+        const saved = await this.call('saveFile', { path: item.filename, data: buf }, [buf]);
+        this.markChanged([saved]);
+        this.serverBrowser.dismissDownload(item.id);
+        this.toast(`Im Arbeitsordner gespeichert: ${saved}`);
+      } catch (e) {
+        this.toast((e as Error).message, 'error');
+      }
+      return;
+    }
+    this.offerDownload(buf, item.filename);
+    this.serverBrowser.dismissDownload(item.id);
+  }
 
   /** Live mitlaufen: den Reiter zeigen, wenn der Agent im Browser arbeitet */
   private followBrowser(e: AgentEvent): void {
@@ -1306,6 +1327,19 @@ export class AppController {
     }
   }
 
+  async pruneOldSessions(days: number, silent = false): Promise<number> {
+    if (days <= 0) return 0;
+    try {
+      const { deleted, sessions } = await this.call('pruneSessions', { days });
+      if (deleted > 0) this.set({ sessions });
+      if (!silent) this.toast(deleted === 0 ? 'Es gab keine abgelaufenen Gespräche.' : deleted === 1 ? '1 altes Gespräch gelöscht.' : `${deleted} alte Gespräche gelöscht.`);
+      return deleted;
+    } catch (e) {
+      if (!silent) this.toast((e as Error).message, 'error');
+      return 0;
+    }
+  }
+
   // ───────────────────────── Gespräch ─────────────────────────
 
   /** Slash-Befehl (bekannt), #-Notiz oder nichts davon */
@@ -1723,6 +1757,21 @@ export class AppController {
 
   // ───────────────────────── Slash-Befehle ─────────────────────────
 
+  async compact(instructions?: string): Promise<void> {
+    if (this.state.live.running) {
+      this.toast('Bitte warte, bis die aktuelle Aufgabe fertig ist.', 'warning');
+      return;
+    }
+    this.set((st) => ({ live: { ...st.live, status: 'Gesprächsverlauf wird zusammengefasst …' } }));
+    try {
+      const snap = await this.call('compact', { instructions: instructions || undefined });
+      this.set({ session: sessionFromSnapshot(snap), live: { ...IDLE } });
+    } catch (e) {
+      this.set({ live: { ...IDLE } });
+      this.notice((e as Error).message, 'warning');
+    }
+  }
+
   async runCommand(cmd: NonNullable<ReturnType<typeof parseSlashCommand>>): Promise<void> {
     if (cmd.kind === 'skill' || cmd.kind === 'command') {
       const name = cmd.kind === 'skill' ? cmd.skill : cmd.command;
@@ -1760,18 +1809,7 @@ export class AppController {
         return;
       }
       case 'komprimieren':
-        if (s.live.running) {
-          this.toast('Bitte warte, bis die aktuelle Aufgabe fertig ist.', 'warning');
-          return;
-        }
-        this.set((st) => ({ live: { ...st.live, status: 'Gesprächsverlauf wird zusammengefasst …' } }));
-        try {
-          const snap = await this.call('compact', { instructions: cmd.args || undefined });
-          this.set({ session: sessionFromSnapshot(snap), live: { ...IDLE } });
-        } catch (e) {
-          this.set({ live: { ...IDLE } });
-          this.notice((e as Error).message, 'warning');
-        }
+        await this.compact(cmd.args || undefined);
         return;
       case 'zurück':
         if (!s.session.turns.length) {

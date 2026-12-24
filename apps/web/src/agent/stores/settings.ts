@@ -36,6 +36,8 @@ export interface Settings {
   liveView: boolean;
   /** Rundgang erledigt oder abgelehnt (ein Wahrheitswert, kein Inhalt) */
   onboardingDone: boolean;
+  /** Alte, nicht angeheftete Gespräche nach so vielen Tagen automatisch löschen (0 = nie) */
+  sessionRetentionDays: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -57,6 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidePanelOpen: true,
   liveView: true,
   onboardingDone: false,
+  sessionRetentionDays: 0,
 };
 
 /** Schnittstelle zum Gateway (Ausschnitt von GatewayClient) */
@@ -108,6 +111,7 @@ export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Set
     : [];
   s.sidePanelOpen = s.sidePanelOpen !== false;
   s.onboardingDone = s.onboardingDone === true;
+  s.sessionRetentionDays = typeof s.sessionRetentionDays === 'number' && Number.isFinite(s.sessionRetentionDays) && s.sessionRetentionDays > 0 ? Math.min(3650, Math.round(s.sessionRetentionDays)) : 0;
   return s;
 }
 

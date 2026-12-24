@@ -526,12 +526,68 @@ li:focus-within > .row-action {
 }
 
 .chat-title {
+  flex: 1;
   font-size: var(--fs-18);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   letter-spacing: -0.01em;
+  min-width: 0;
+}
+
+.chat-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 0.15rem 0.45rem;
+  margin: -0.15rem 0 -0.15rem -0.45rem;
+  border-radius: var(--r-s);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-title-btn:hover {
+  background: var(--wash-1);
+}
+
+.chat-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-title-edit {
+  flex: none;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--t-fast) ease;
+}
+
+.chat-title-btn:hover .chat-title-edit,
+.chat-title-btn:focus-visible .chat-title-edit {
+  opacity: 1;
+}
+
+.chat-title-input {
+  font-size: var(--fs-18);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  background: var(--bg);
+  color: var(--ink);
+  min-width: 14rem;
+  max-width: 100%;
+  flex: 1;
 }
 
 .chat-bottom {

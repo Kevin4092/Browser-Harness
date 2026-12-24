@@ -44,6 +44,8 @@ export function permissionHeading(req: PermissionRequest): { node: ReactNode; da
       if (req.toolName === 'BrowserFill') return { node: <>Darf ich diese Felder im Browser ausfüllen?</>, danger };
       if (req.toolName === 'BrowserWrite') return { node: <>Darf ich diesen Text in die Seite schreiben?</>, danger };
       if (req.toolName === 'BrowserOpen') return { node: <>Darf ich {b(req.title)} im Browser öffnen?</>, danger: danger || !!req.always };
+      if (req.toolName === 'BrowserDownload') return { node: <>Darf ich {b(req.title)} aus dem Browser herunterladen?</>, danger: danger || !!req.always };
+      if (req.toolName === 'BrowserUpload') return { node: <>Darf ich {b(req.title)} im Browser hochladen?</>, danger: true };
       if (req.toolName === 'MailMerge') return { node: <>Darf ich diese Dokumente aus {b(req.title)} erstellen?</>, danger };
       if (req.toolName === 'Batch') return { node: <>Darf ich diese Dateien nacheinander bearbeiten?</>, danger };
       if (req.toolName === 'PdfOcr') return { node: <>Darf ich diese Scans durchsuchbar machen?</>, danger };

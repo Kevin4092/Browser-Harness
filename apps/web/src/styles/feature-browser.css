@@ -85,6 +85,27 @@
   color: var(--ink-3);
 }
 
+.browser-transfer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  background: var(--wash-2);
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+
+.browser-transfer-text {
+  flex: 1;
+  min-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .browser-stage {
   position: relative;
   flex: 1;

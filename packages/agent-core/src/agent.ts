@@ -328,6 +328,7 @@ export class Agent {
 
   private isDeferred(t: Tool, all: Tool[]): boolean {
     if (this.state.activatedTools!.includes(t.name)) return false;
+    if (!this.opts.isSubagent && this.opts.context?.assistant?.tools?.includes(t.name)) return false;
     if (t.deferred) return true;
     const mcpCount = all.filter((x) => x.name.startsWith('mcp__')).length;
     return t.name.startsWith('mcp__') && mcpCount > (this.opts.deferMcpAbove ?? 12);
@@ -388,7 +389,7 @@ export class Agent {
       hostContext: ctx.hostContext,
       knowledgeBases: ctx.knowledgeBases,
       agents: this.opts.isSubagent ? undefined : this.opts.extensions?.agents.map((a) => ({ name: a.name, description: a.description })),
-      deferredTools: this.deferredTools().map((t) => ({ name: t.name, description: t.description })),
+      deferredTools: this.deferredTools().map((t) => ({ name: t.name, label: t.label, description: t.description })),
       agentRole: ctx.agentRole,
       assistant: this.opts.isSubagent ? undefined : ctx.assistant,
     });

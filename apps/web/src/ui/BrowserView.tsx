@@ -2,7 +2,7 @@
  * Reiter „Browser“: Livebild auf einer Zeichenfläche, Maus und Tastatur gehen an den Browser auf dem
  * Server. Text kommt über ein verstecktes Eingabefeld, damit Umlaute, Tottasten und IME funktionieren.
  */
-import { ArrowClockwise, ArrowLeft, ArrowRight, Plus, Power, X } from '@phosphor-icons/react';
+import { ArrowClockwise, ArrowLeft, ArrowRight, DownloadSimple, FolderPlus, Plus, Power, UploadSimple, X } from '@phosphor-icons/react';
 import type { BrowserInput } from '@bh/model-client';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { app } from '../state/app';
@@ -20,10 +20,12 @@ const BUTTONS = ['left', 'middle', 'right'] as const;
 export function BrowserView() {
   const browser = app.serverBrowser;
   const state = useApp((s) => s.browser);
+  const hasFolder = useApp((s) => s.folders.length > 0);
   const running = useApp((s) => s.live.running);
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
+  const uploadInput = useRef<HTMLInputElement>(null);
   const escapedAt = useRef(0);
   const composing = useRef(false);
   const [size, setSize] = useState({ width: 0, scale: 1, height: 0 });
@@ -235,6 +237,49 @@ export function BrowserView() {
           {tab.shared && tab.paused && <span className="browser-paused">pausiert, solange ein Anmeldefeld zu sehen ist</span>}
         </label>
       )}
+      {state.fileChooser && (
+        <div className="browser-transfer" role="region" aria-label="Datei hochladen">
+          <UploadSimple size={15} aria-hidden />
+          <span className="browser-transfer-text">
+            Die Seite erwartet {state.fileChooser.multiple ? 'Dateien' : 'eine Datei'} (max. 15 MB).
+          </span>
+          <input
+            ref={uploadInput}
+            type="file"
+            hidden
+            multiple={state.fileChooser.multiple}
+            onChange={(e) => {
+              if (e.target.files?.length) void browser.uploadFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <button type="button" className="btn btn-sm" onClick={() => uploadInput.current?.click()}>
+            Datei auswählen
+          </button>
+          <button type="button" className="icon-btn" aria-label="Schließen" onClick={() => browser.dismissFileChooser()}>
+            <X size={13} />
+          </button>
+        </div>
+      )}
+      {state.downloads[0] && (
+        <div className="browser-transfer" role="region" aria-label="Heruntergeladene Datei">
+          <DownloadSimple size={15} aria-hidden />
+          <span className="browser-transfer-text" title={state.downloads[0].filename}>
+            <strong>{state.downloads[0].filename}</strong> ({formatTransferSize(state.downloads[0].size)})
+          </span>
+          <button type="button" className="btn btn-sm" onClick={() => void app.saveBrowserDownload(state.downloads[0]!, false)}>
+            Herunterladen
+          </button>
+          {hasFolder && (
+            <button type="button" className="btn btn-sm" onClick={() => void app.saveBrowserDownload(state.downloads[0]!, true)}>
+              <FolderPlus size={14} aria-hidden /> In Ordner
+            </button>
+          )}
+          <button type="button" className="icon-btn" aria-label="Schließen" onClick={() => browser.dismissDownload(state.downloads[0]!.id)}>
+            <X size={13} />
+          </button>
+        </div>
+      )}
       <div className={`browser-stage${running && tab?.shared ? ' is-agent' : ''}`} ref={stage}>
         <canvas
           ref={canvas}
@@ -304,6 +349,8 @@ export function BrowserView() {
     </div>
   );
 }
+
+const formatTransferSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1).replace('.', ',')} KB` : `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`);
 
 function Address({ url, onGo }: { url: string; onGo(url: string): void }) {
   const shown = url === 'about:blank' ? '' : url;

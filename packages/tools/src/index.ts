@@ -62,7 +62,27 @@ export interface ToolFeatures {
   images?: boolean;
   /** Browser auf dem Server (Gateway meldet features.serverBrowser) */
   serverBrowser?: boolean;
+  /** Seltene Spezialwerkzeuge erst über ToolSearch nachladen (spart Prompt-Tokens bei lokalen Modellen) */
+  deferSpecialists?: boolean;
 }
+
+/** Seltene Spezialwerkzeuge, die bei deferSpecialists erst über ToolSearch geladen werden */
+export const SPECIALIST_TOOL_NAMES = new Set([
+  'NotebookEdit',
+  'PdfFormFields',
+  'PdfFormFill',
+  'PdfPages',
+  'PdfOcr',
+  'PdfExport',
+  'MailMerge',
+  'InvoiceRead',
+  'InvoiceExport',
+  'Calendar',
+  'Compare',
+  'Unpack',
+  'Zip',
+  'Batch',
+]);
 
 /**
  * Standard-Werkzeugsatz. Werkzeuge, deren Dienste fehlen, blenden sich über
@@ -121,5 +141,8 @@ export function createDefaultTools(features: ToolFeatures = {}): Tool[] {
   if (f.knowledge) tools.push(KnowledgeSearchTool, KnowledgeReadTool, KnowledgeSaveTool);
   if (features.images) tools.push(GenerateImageTool);
   if (features.serverBrowser) tools.push(...BROWSER_TOOLS);
+  if (features.deferSpecialists) {
+    return tools.map((t) => (SPECIALIST_TOOL_NAMES.has(t.name) ? { ...t, deferred: true } : t));
+  }
   return tools;
 }

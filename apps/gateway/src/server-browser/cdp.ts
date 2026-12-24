@@ -49,6 +49,10 @@ export class Cdp {
     this.listeners.add(listener);
   }
 
+  off(listener: CdpListener): void {
+    this.listeners.delete(listener);
+  }
+
   onClose(listener: () => void): void {
     this.closeListeners.add(listener);
   }

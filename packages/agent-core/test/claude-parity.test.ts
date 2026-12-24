@@ -242,6 +242,44 @@ describe('ToolSearch', () => {
     expect(model.calls[1]!.tools!.map((t) => t.function.name)).toContain('mcp__crm__tool7');
     expect(toolResults(agent)[1]).toBe('Ergebnis 7');
   });
+
+  it('stellt Spezialwerkzeuge mit deferSpecialists zurück, nennt ihr Label und lädt sie nach', async () => {
+    const deferredSet = createDefaultTools({ webSearch: false, webFetch: false, knowledge: false, semanticSearch: false, deferSpecialists: true });
+    const model = new ScriptedModel([
+      { tools: [{ name: 'ToolSearch', arguments: { query: 'select:Calendar,Compare' } }] },
+      'fertig',
+    ]);
+    const agent = new Agent({ model, profile, fs: new MemoryFs('P'), tools: deferredSet, host: autoHost });
+    await agent.send('Erstelle Termine');
+    const firstNames = model.calls[0]!.tools!.map((t) => t.function.name);
+    expect(firstNames).toContain('ToolSearch');
+    expect(firstNames).toContain('Read');
+    expect(firstNames).not.toContain('Calendar');
+    expect(firstNames).not.toContain('Compare');
+    const sys = String(model.calls[0]!.messages[0]!.content);
+    expect(sys).toContain('- Calendar (');
+    expect(sys).toContain('- Compare (');
+    const secondNames = model.calls[1]!.tools!.map((t) => t.function.name);
+    expect(secondNames).toContain('Calendar');
+    expect(secondNames).toContain('Compare');
+  });
+
+  it('lädt Werkzeuge eines gewählten Assistenten sofort ohne Zurückstellen', async () => {
+    const deferredSet = createDefaultTools({ webSearch: false, webFetch: false, knowledge: false, semanticSearch: false, deferSpecialists: true });
+    const model = new ScriptedModel(['bereit']);
+    const agent = new Agent({
+      model,
+      profile,
+      fs: new MemoryFs('P'),
+      tools: deferredSet,
+      host: autoHost,
+      context: { assistant: { name: 'Vergleicher', systemPrompt: 'Vergleiche Dokumente.', tools: ['Read', 'Compare'] } },
+    });
+    await agent.send('Vergleiche');
+    const firstNames = model.calls[0]!.tools!.map((t) => t.function.name);
+    expect(firstNames).toContain('Compare');
+    expect(firstNames).not.toContain('ToolSearch');
+  });
 });
 
 describe('Hintergrundaufgaben', () => {

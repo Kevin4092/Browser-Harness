@@ -79,7 +79,7 @@ describe('OIDC mit PKCE', () => {
 
     const me = await app.request(`${BASE}/api/me`, { headers: { Cookie: sess.split(';')[0]! } });
     expect(me.status).toBe(200);
-    expect((await me.json()).user).toEqual({ id: 'user-42', name: 'Erika Muster', email: 'erika@firma.test', department: 'Buchhaltung', roles: ['admin'] });
+    expect((await me.json()).user).toEqual({ id: 'user-42', name: 'Erika Muster', email: 'erika@firma.test', department: 'Buchhaltung', groups: ['alle', 'ki-admins'], roles: ['admin'] });
 
     // manipuliertes Cookie
     const tampered = sess.split(';')[0]!.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'));

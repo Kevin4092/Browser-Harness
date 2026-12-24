@@ -6,9 +6,9 @@ import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { stream } from 'hono/streaming';
 import { type AppEnv, type Ctx, errorBody } from '../context.js';
-import { act, check, collect, fill, open, read, write } from './agent.js';
+import { act, check, collect, download, fill, open, read, upload, write } from './agent.js';
 import { CdpError } from './cdp.js';
-import { parseAct, parseCheck, parseCollect, parseFill, parseInputs, parseOpen, parseRead, parseWrite } from './input.js';
+import { parseAct, parseCheck, parseCollect, parseDownload, parseFill, parseInputs, parseOpen, parseRead, parseTransferFiles, parseUpload, parseWrite } from './input.js';
 import { BrowserError, clampViewport, ServerBrowser, type Session } from './session.js';
 
 const NOT_FOUND = 'Diese Browser-Sitzung gibt es nicht mehr.';
@@ -24,7 +24,12 @@ export function serverBrowserRoutes(ctx: Ctx): { api: Hono<AppEnv>; browser: Ser
     if (!browser) return c.json(errorBody('Der Browser auf dem Server ist nicht eingerichtet.', 'not_found'), 404);
     await next();
   });
-  api.use('*', bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json(errorBody('Die Eingabe ist zu groß.'), 413) }));
+  const smallBody = bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json(errorBody('Die Eingabe ist zu groß.'), 413) });
+  const uploadBody = bodyLimit({ maxSize: 24 * 1024 * 1024, onError: (c) => c.json(errorBody('Die Dateien sind zusammen zu groß (höchstens 15 MB).'), 413) });
+  api.use('*', async (c, next) => {
+    if (c.req.path.endsWith('/upload')) return uploadBody(c, next);
+    return smallBody(c, next);
+  });
   api.onError((e, c) => {
     if (e instanceof BrowserError) return c.json(errorBody(e.message), e.status);
     if (e instanceof CdpError) return c.json(errorBody(e.message), 502);
@@ -71,6 +76,25 @@ export function serverBrowserRoutes(ctx: Ctx): { api: Hono<AppEnv>; browser: Ser
     return c.json(await s.input(parseInputs(await json(c))));
   });
 
+  api.get('/session/:id/download/:downloadId', (c) => {
+    const s = own(c);
+    const item = s.downloads.get(c.req.param('downloadId') ?? '');
+    if (!item) throw new BrowserError('Diese Datei steht nicht mehr zum Herunterladen bereit.', 404);
+    const encoded = encodeURIComponent(item.filename);
+    return c.body(new Uint8Array(item.data), 200, {
+      'Content-Type': item.mime,
+      'Content-Disposition': `attachment; filename="${item.filename.replace(/"/g, '')}"; filename*=UTF-8''${encoded}`,
+      'Cache-Control': 'no-store',
+    });
+  });
+
+  api.post('/session/:id/upload', async (c) => {
+    const s = own(c);
+    const body = (await json(c)) as Record<string, unknown>;
+    const files = parseTransferFiles(body?.files);
+    return c.json(await s.fulfillFileChooser(files));
+  });
+
   // ---- Werkzeuge des Agenten: immer die eigene Sitzung des Nutzers
   const agent = (path: string, needsSession: boolean, run: (s: Session, body: unknown) => Promise<unknown>) =>
     api.post(path, async (c) => {
@@ -98,6 +122,8 @@ export function serverBrowserRoutes(ctx: Ctx): { api: Hono<AppEnv>; browser: Ser
   agent('/agent/act', false, (s, b) => act(browser!, s, parseAct(b)));
   agent('/agent/write', false, (s, b) => write(s, parseWrite(b)));
   agent('/agent/fill', false, (s, b) => fill(browser!, s, parseFill(b)));
+  agent('/agent/download', false, (s, b) => download(browser!, s, parseDownload(b)));
+  agent('/agent/upload', false, (s, b) => upload(s, parseUpload(b)));
   // Hunderte Seiten dauern Minuten: Leerzeichen halten die Verbindung durch Proxys offen und stören JSON nicht
   api.post('/agent/collect', async (c) => {
     const req = parseCollect(await json(c));

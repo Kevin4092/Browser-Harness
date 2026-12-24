@@ -255,6 +255,7 @@ export class AgentRuntime {
       skills: true,
       images: !!(f as { images?: boolean }).images,
       serverBrowser: !!f.serverBrowser,
+      deferSpecialists: true,
     });
     if (f.mcp && this.config.mcpServers.length) {
       try {
@@ -948,6 +949,13 @@ export class AgentRuntime {
     return list;
   }
 
+  async pruneSessions(days: number): Promise<{ deleted: number; sessions: SessionMeta[] }> {
+    const { deleted, sessions } = await this.deps.sessions.pruneOlderThan(days, this.agent.state.id);
+    for (const id of deleted) await this.deps.checkpoints(id).destroy?.().catch(() => undefined);
+    if (deleted.length) this.emit({ type: 'sessions', sessions });
+    return { deleted: deleted.length, sessions };
+  }
+
   async renameSession(id: string, title: string): Promise<SessionMeta[]> {
     const t = title.trim().slice(0, 120) || 'Ohne Titel';
     if (id === this.agent.state.id) this.agent.state.title = t;
@@ -1169,6 +1177,18 @@ export class AgentRuntime {
 
   async readFile(path: string): Promise<Uint8Array> {
     return this.mount.readFile(path);
+  }
+
+  /** Datei im Arbeitsordner sichern; bei Namenskonflikt wird (2), (3) … angehängt */
+  async saveFile(name: string, bytes: Uint8Array): Promise<string> {
+    const clean = name.replace(/[/\\]+/g, '_').replace(/^\.+/, '').trim() || 'download';
+    const dot = clean.lastIndexOf('.');
+    const stem = dot > 0 ? clean.slice(0, dot) : clean;
+    const ext = dot > 0 ? clean.slice(dot) : '';
+    let target = clean;
+    for (let n = 2; n < 100 && (await this.mount.stat(target)); n++) target = `${stem} (${n})${ext}`;
+    await this.mount.writeFile(target, bytes);
+    return target;
   }
 
   /** Office-Datei als PDF zum Herunterladen; im Ordner ändert sich nichts */

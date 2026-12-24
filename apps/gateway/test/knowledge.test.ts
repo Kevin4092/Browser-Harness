@@ -149,4 +149,20 @@ describe('Hochgeladene Dateien', () => {
     for (const input of [{ name: '', entries: parts(1) }, { name: 'x.pdf', entries: [] }, { name: 'a\nb.pdf', entries: parts(1) }]) await expect(anna.saveKnowledgeFile(kb.id, input)).rejects.toMatchObject({ status: 400 });
     expect((await anna.knowledgeFiles(kb.id)).files).toMatchObject([{ name: 'A.pdf', entries: 2 }]);
   });
+
+  it('ignoriert Füllwörter bei Suchfragen und trifft die passende Textstelle', async () => {
+    const { anna, kb } = await setup();
+    const spacer = 'Die allgemeine Einleitung ist kurz gehalten. '.repeat(25);
+    await anna.saveKnowledgeEntry(kb.id, {
+      title: 'Arbeitsvertrag',
+      content: `${spacer}Die Kündigungsfrist im Arbeitsvertrag beträgt 3 Monate zum Quartalsende.`,
+    });
+    await anna.saveKnowledgeEntry(kb.id, {
+      title: 'Kaffeeküche',
+      content: 'Die Kaffeemaschine ist morgens ab 7 Uhr eingeschaltet und wie gewohnt zu reinigen.',
+    });
+    const res = await anna.searchKnowledge('Wie hoch ist die Kündigungsfrist im Arbeitsvertrag?');
+    expect(res.results.map((r) => r.title)).toEqual(['Arbeitsvertrag']);
+    expect(res.results[0]!.snippet).toContain('Kündigungsfrist');
+  });
 });

@@ -2,7 +2,7 @@
  * Vertrag zwischen Clients (Web, Office-Add-in, Evals) und dem Gateway.
  * Das Gateway (apps/gateway) implementiert genau diese Endpunkte.
  */
-import type { BrowserInput, BrowserInputResult, BrowserReply } from './server-browser.js';
+import type { BrowserInput, BrowserInputResult, BrowserReply, BrowserTransferFile } from './server-browser.js';
 import type { ModelProfile } from './types.js';
 
 export interface GatewayUser {
@@ -10,6 +10,8 @@ export interface GatewayUser {
   name: string;
   email?: string;
   department?: string;
+  /** Gruppen aus der Anmeldung (z. B. OIDC-Claim "groups") */
+  groups?: string[];
   roles: string[]; // z. B. ["admin"]
 }
 
@@ -556,8 +558,18 @@ export class GatewayClient {
     return (await this.browserFetch('POST', `/session/${encodeURIComponent(id)}/input`, { events })).json();
   }
 
+  /** Heruntergeladene Datei aus einer Browser-Sitzung abholen */
+  async browserDownload(id: string, downloadId: string): Promise<ArrayBuffer> {
+    return (await this.browserFetch('GET', `/session/${encodeURIComponent(id)}/download/${encodeURIComponent(downloadId)}`)).arrayBuffer();
+  }
+
+  /** Vom Nutzer gewählte Dateien in die offene Dateiauswahl der Browser-Sitzung übergeben */
+  async browserUpload(id: string, files: BrowserTransferFile[]): Promise<{ names: string[] }> {
+    return (await this.browserFetch('POST', `/session/${encodeURIComponent(id)}/upload`, { files })).json();
+  }
+
   /** Aufrufe für die Werkzeuge des Agenten */
-  async browserAgent<T = BrowserReply>(op: 'open' | 'read' | 'check' | 'act' | 'write' | 'fill' | 'collect', body: unknown, signal?: AbortSignal): Promise<T> {
+  async browserAgent<T = BrowserReply>(op: 'open' | 'read' | 'check' | 'act' | 'write' | 'fill' | 'collect' | 'download' | 'upload', body: unknown, signal?: AbortSignal): Promise<T> {
     return (await this.browserFetch('POST', `/agent/${op}`, body, signal)).json() as Promise<T>;
   }
 

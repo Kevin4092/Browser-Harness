@@ -303,4 +303,151 @@ export const BrowserWriteTool: Tool<WriteInput> = {
   },
 };
 
-export const BROWSER_TOOLS: Tool[] = [BrowserOpenTool, BrowserReadTool, BrowserActTool, BrowserFillTool, BrowserTableTool, BrowserWriteTool];
+const MAX_TRANSFER_BYTES = 15 * 1024 * 1024;
+
+const MIME_BY_EXT: Record<string, string> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  csv: 'text/csv',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  json: 'application/json',
+  xml: 'application/xml',
+  html: 'text/html',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  zip: 'application/zip',
+};
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1).replace('.', ',')} KB` : `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`);
+
+type DownloadInput = { ref?: string; url?: string; path?: string; tab?: string };
+
+export const BrowserDownloadTool: Tool<DownloadInput> = {
+  name: 'BrowserDownload',
+  label: 'Datei aus dem Browser herunterladen',
+  kind: 'write',
+  description: `Lädt eine Datei aus dem Browser neben dem Chat (bis 15 MB) herunter und speichert sie im Arbeitsordner, damit du sie mit Read oder anderen Werkzeugen weiterverarbeiten kannst. Gib entweder ref (Kennung des Download-Links oder -Knopfs aus BrowserOpen/BrowserRead) oder url (direkte Adresse) an. Ohne path wird der Dateiname der Website verwendet.`,
+  parameters: {
+    type: 'object',
+    properties: {
+      ref: { type: 'string', description: 'Kennung eines Download-Links oder -Knopfs, z. B. "e18"' },
+      url: { type: 'string', description: 'Direkte Adresse der Datei (alternativ zu ref)' },
+      path: { type: 'string', description: 'Zielpfad im Arbeitsordner, z. B. "Rechnung.pdf" oder "Downloads/"' },
+      tab: { type: 'string', description: 'z. B. "t2"' },
+    },
+  },
+  isEnabled: ({ services, isSubagent }) => !!services.browser?.download && !isSubagent,
+  paths: (i) => (i.path ? [i.path] : []),
+  title: (i) => (i.path ? basename(i.path) : i.url ? short(i.url, 60) : checks.get(i)?.element || i.ref || 'Datei'),
+  validate: (i) => (!i.ref && !i.url ? 'Für BrowserDownload ist ref (Kennung aus BrowserRead) oder url nötig.' : null),
+  async mustConfirm(i, ctx) {
+    return (await prepare(i, { kind: 'download', ref: i.ref, url: i.url, tab: i.tab }, ctx)).confirm?.reason ?? null;
+  },
+  async preview(i, ctx) {
+    const c = await prepare(i, { kind: 'download', ref: i.ref, url: i.url, tab: i.tab }, ctx);
+    const dest = i.path ? normalizePath(i.path) : 'Dateiname der Website';
+    return { type: 'text', text: `Seite: ${c.page}\nQuelle: ${c.element}\nZiel im Arbeitsordner: ${dest}` };
+  },
+  async run(i, ctx) {
+    const r = await ctx.services.browser!.download!({ ref: i.ref, url: i.url, tab: i.tab, ticket: checks.get(i)?.confirm?.ticket }, ctx.signal);
+    if (r.isError || !r.download) return errorResult(r.content);
+    const bytes = base64ToBytes(r.download.data);
+    let target = i.path ? normalizePath(i.path) : normalizePath(r.download.filename);
+    if (i.path && (i.path.endsWith('/') || (await ctx.fs.stat(target))?.kind === 'directory')) {
+      target = normalizePath(`${target}/${r.download.filename}`);
+    }
+    await ctx.workspace.write(target, bytes);
+    const ext = extname(target);
+    return {
+      content: `${target} aus dem Browser gespeichert (${formatBytes(bytes.length)}). Du kannst die Datei jetzt im Arbeitsordner lesen oder weiterverarbeiten.`,
+      ...(ext ? { display: { type: 'document' as const, path: target, format: ext } } : {}),
+    };
+  },
+};
+
+type UploadInput = { ref: string; path?: string; paths?: string[]; tab?: string };
+
+function uploadPaths(i: UploadInput): string[] {
+  const raw = [...(Array.isArray(i.paths) ? i.paths : []), ...(i.path ? [i.path] : [])];
+  return [...new Set(raw.filter((p) => typeof p === 'string' && p.trim()).map((p) => normalizePath(p)))];
+}
+
+export const BrowserUploadTool: Tool<UploadInput> = {
+  name: 'BrowserUpload',
+  label: 'Datei im Browser hochladen',
+  kind: 'write',
+  description: `Setzt eine oder mehrere Dateien aus dem Arbeitsordner (zusammen höchstens 15 MB) in ein Dateifeld (role="datei") der Seite im Browser ein. Fragt den Nutzer immer vor der Übergabe an die Website. Ein anschließendes Formular-Absenden passiert dadurch noch nicht.`,
+  parameters: {
+    type: 'object',
+    properties: {
+      ref: { type: 'string', description: 'Kennung des Dateifelds aus BrowserRead, z. B. "e9"' },
+      path: { type: 'string', description: 'Pfad einer Datei im Arbeitsordner' },
+      paths: { type: 'array', items: { type: 'string' }, description: 'Mehrere Dateipfade im Arbeitsordner (falls das Feld mehrere Dateien zulässt)' },
+      tab: { type: 'string', description: 'z. B. "t2"' },
+    },
+    required: ['ref'],
+  },
+  isEnabled: ({ services, isSubagent }) => !!services.browser?.upload && !isSubagent,
+  paths: (i) => uploadPaths(i),
+  title: (i) => {
+    const list = uploadPaths(i);
+    return list.length === 1 ? basename(list[0]!) : `${list.length} Dateien`;
+  },
+  validate(i) {
+    const list = uploadPaths(i);
+    if (!i.ref) return 'ref (Kennung des Dateifelds aus BrowserRead) fehlt.';
+    if (!list.length) return 'path oder paths (Datei im Arbeitsordner) fehlt.';
+    if (list.length > 10) return 'Höchstens 10 Dateien auf einmal.';
+    return null;
+  },
+  async mustConfirm(i, ctx) {
+    const list = uploadPaths(i);
+    let total = 0;
+    for (const p of list) {
+      const st = await ctx.fs.stat(p);
+      if (!st || st.kind !== 'file') throw new Error(`Die Datei „${p}“ gibt es im Arbeitsordner nicht.`);
+      total += st.size;
+    }
+    if (total > MAX_TRANSFER_BYTES) throw new Error(`Die gewählten Dateien sind zusammen größer als 15 MB (${formatBytes(total)}).`);
+    const c = await prepare(i, { kind: 'upload', ref: i.ref, fileNames: list.map((p) => basename(p)), tab: i.tab }, ctx);
+    return c.confirm?.reason ?? 'Dabei werden Dateien aus deinem Arbeitsordner an die Website übergeben.';
+  },
+  async preview(i, ctx) {
+    const list = uploadPaths(i);
+    const c = await prepare(i, { kind: 'upload', ref: i.ref, fileNames: list.map((p) => basename(p)), tab: i.tab }, ctx);
+    return { type: 'text', text: `Seite: ${c.page}\nElement: ${c.element}\nDateien:\n${list.join('\n')}` };
+  },
+  async run(i, ctx) {
+    const list = uploadPaths(i);
+    const files = [];
+    let total = 0;
+    for (const p of list) {
+      const bytes = await ctx.fs.readFile(p);
+      total += bytes.length;
+      if (total > MAX_TRANSFER_BYTES) return errorResult('Die Dateien sind zusammen größer als 15 MB.');
+      files.push({ name: basename(p), type: MIME_BY_EXT[extname(p)] ?? 'application/octet-stream', data: bytesToBase64(bytes) });
+    }
+    return result(await ctx.services.browser!.upload!({ ref: i.ref, files, tab: i.tab, ticket: checks.get(i)?.confirm?.ticket }, ctx.signal));
+  },
+};
+
+export const BROWSER_TOOLS: Tool[] = [BrowserOpenTool, BrowserReadTool, BrowserActTool, BrowserFillTool, BrowserTableTool, BrowserWriteTool, BrowserDownloadTool, BrowserUploadTool];

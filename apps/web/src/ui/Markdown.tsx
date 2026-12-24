@@ -3,6 +3,7 @@ import 'katex/dist/katex.min.css';
 import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 import markedKatex from 'marked-katex-extension';
 import { memo, type MouseEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { rowsToCsv, rowsToTsv, tableRows, triggerTextDownload } from '../state/features/markdown-copy';
 
 /** Zitat im Text ([[pfad]], [[wissen:…]], [[https://…]]) → Nummer und ob anklickbar */
 export type CiteResolver = (raw: string) => { n: number; clickable: boolean; title: string } | null;
@@ -195,7 +196,74 @@ export const Markdown = memo(function Markdown({ text, className, cite, onCite }
 
 function MdPart({ text, cite }: { text: string; cite?: CiteResolver }) {
   const html = useMemo(() => renderMarkdown(text, cite), [text, cite]);
-  return <div className="md-part" dangerouslySetInnerHTML={{ __html: html }} />;
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    // Vorherige Werkzeugleisten entfernen, bevor wir sie sauber neu anhängen
+    for (const old of root.querySelectorAll('.md-code-bar, .md-table-bar')) old.remove();
+
+    for (const pre of root.querySelectorAll('pre')) {
+      const code = pre.querySelector('code');
+      const raw = (code?.textContent ?? pre.textContent ?? '').replace(/\n$/, '');
+      if (!raw.trim()) continue;
+      const lang = /language-([a-z0-9_+-]+)/i.exec(code?.className ?? '')?.[1] ?? '';
+      const bar = document.createElement('div');
+      bar.className = 'md-code-bar';
+      const tag = document.createElement('span');
+      tag.className = 'md-code-lang';
+      tag.textContent = lang || 'Code';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'quiet-btn md-bar-btn';
+      btn.textContent = 'Kopieren';
+      btn.addEventListener('click', () => {
+        void navigator.clipboard?.writeText(raw).then(() => {
+          btn.textContent = 'Kopiert';
+          setTimeout(() => {
+            btn.textContent = 'Kopieren';
+          }, 1500);
+        });
+      });
+      bar.append(tag, btn);
+      pre.parentNode?.insertBefore(bar, pre);
+    }
+
+    let tableIdx = 0;
+    for (const table of root.querySelectorAll('table')) {
+      const rows = tableRows(table);
+      if (rows.length < 2) continue;
+      tableIdx++;
+      const bar = document.createElement('div');
+      bar.className = 'md-table-bar';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'quiet-btn md-bar-btn';
+      copyBtn.textContent = 'Für Excel kopieren';
+      copyBtn.addEventListener('click', () => {
+        void navigator.clipboard?.writeText(rowsToTsv(rows)).then(() => {
+          copyBtn.textContent = 'Für Excel kopiert';
+          setTimeout(() => {
+            copyBtn.textContent = 'Für Excel kopieren';
+          }, 1500);
+        });
+      });
+
+      const csvBtn = document.createElement('button');
+      csvBtn.type = 'button';
+      csvBtn.className = 'quiet-btn md-bar-btn';
+      csvBtn.textContent = 'Als CSV';
+      const name = `tabelle${tableIdx > 1 ? `-${tableIdx}` : ''}.csv`;
+      csvBtn.addEventListener('click', () => triggerTextDownload(name, rowsToCsv(rows)));
+
+      bar.append(copyBtn, csvBtn);
+      table.parentNode?.insertBefore(bar, table.nextSibling);
+    }
+  }, [html]);
+
+  return <div ref={ref} className="md-part" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 // ───────────────────────── Mermaid ─────────────────────────

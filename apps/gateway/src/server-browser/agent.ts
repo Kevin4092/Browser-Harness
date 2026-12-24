@@ -4,12 +4,12 @@
  * (Ticket) für alles, was absendet, speichert, löscht oder bestätigt.
  */
 import { randomUUID } from 'node:crypto';
-import type { BrowserActRequest, BrowserCheck, BrowserCheckRequest, BrowserCollectRequest, BrowserFillRequest, BrowserOpenRequest, BrowserReadRequest, BrowserReply, BrowserWriteRequest } from '@bh/model-client';
+import type { BrowserActRequest, BrowserCheck, BrowserCheckRequest, BrowserCollectRequest, BrowserDownloadRequest, BrowserFillRequest, BrowserOpenRequest, BrowserReadRequest, BrowserReply, BrowserUploadRequest, BrowserWriteRequest } from '@bh/model-client';
 import { clickReason, criticalLabel, type ElementInfo, elementLabel, type KeyPress, keyReason, urlReason } from './classify.js';
 import { clipboardKey, keyEvent, MOD } from './keys.js';
 import { htmlToText, markdownToHtml } from './markdown.js';
 import { isListed, normalizeHost, portOf } from './policy.js';
-import { BrowserError, CRASHED, type ServerBrowser, type Session, sleep, type Tab } from './session.js';
+import { BrowserError, CRASHED, type DownloadBegin, MAX_TRANSFER_BYTES, sanitizeFilename, type ServerBrowser, type Session, sleep, type Tab } from './session.js';
 
 const TEXT_CHUNK = 12_000;
 const ELEMENT_CHUNK = 120;
@@ -308,7 +308,7 @@ async function planAct(browser: ServerBrowser, session: Session, req: BrowserAct
   switch (req.action) {
     case 'click': {
       const { x, y, info, hit } = await locate(tab, need('ref'));
-      if (info.role === 'datei') throw new BrowserError('Dateien hochladen geht im Browser auf dem Server noch nicht. Bitte den Nutzer, das anders zu erledigen.');
+      if (info.role === 'datei') throw new BrowserError('Dateien wählst du nicht mit BrowserAct aus, sondern mit BrowserUpload (ref und Dateipfad im Arbeitsordner).');
       let reason = clickReason(info) ?? (hit ? clickReason(hit) : null);
       const href = hit?.href || info.href;
       if (!reason && /^https?:/i.test(href)) {
@@ -385,8 +385,82 @@ async function planFill(session: Session, req: BrowserFillRequest): Promise<Plan
   return { tab, page: pageLabel(tab), element: req.fields.map((f, i) => `${elementLabel(infos[i]!)}: ${clean(f.value, 300)}`).join('\n'), reason: null, fingerprint: '', infos };
 }
 
+async function planDownload(browser: ServerBrowser, session: Session, req: BrowserDownloadRequest): Promise<Plan> {
+  if (req.ref) {
+    const tab = await pick(session, req.tab, req.ref);
+    await guard(tab);
+    const { x, y, info, hit } = await locate(tab, req.ref);
+    let reason = clickReason(info) ?? (hit ? clickReason(hit) : null);
+    const href = hit?.href || info.href;
+    if (/^https?:/i.test(href)) {
+      const target = new URL(href);
+      const blocked = session.blockedHost(target.href);
+      if (blocked) throw new BrowserError(`Die Adresse ${clean(blocked, 100)} ist im Browser auf dem Server nicht freigegeben.`);
+      const here = (() => {
+        try {
+          return new URL(tab.url).host;
+        } catch {
+          return '';
+        }
+      })();
+      if (!reason) reason = urlReason(target) ?? (target.host !== here ? newHostReason(browser, session, target) : null);
+    }
+    return {
+      tab,
+      page: pageLabel(tab),
+      element: elementLabel(hit ?? info),
+      reason,
+      fingerprint: JSON.stringify(['download', tab.id, tab.url, 'ref', req.ref, info.role, info.labels, info.href, hit?.labels ?? null]),
+      at: { x, y },
+      info,
+      target: JSON.stringify([(hit ?? info).role, (hit ?? info).labels, (hit ?? info).href, (hit ?? info).submit]),
+    };
+  }
+  const tab = await pick(session, req.tab);
+  await guard(tab);
+  const url = normalizeUrl(req.url!);
+  const blocked = session.blockedHost(url.href);
+  if (blocked) throw new BrowserError(`Die Adresse ${clean(blocked, 100)} ist im Browser auf dem Server nicht freigegeben.`);
+  const reason = urlReason(url) ?? newHostReason(browser, session, url);
+  return {
+    tab,
+    page: pageLabel(tab),
+    element: `Datei von ${clean(url.href, 120)}`,
+    reason,
+    fingerprint: JSON.stringify(['download', tab.id, 'url', url.href]),
+  };
+}
+
+async function planUpload(session: Session, req: { ref: string; fileNames: string[]; tab?: string }): Promise<Plan> {
+  const tab = await pick(session, req.tab, req.ref);
+  await guard(tab);
+  const info = await describe(tab, req.ref);
+  const error = fieldError(info);
+  if (error) throw new BrowserError(error);
+  if (info.role !== 'datei') throw new BrowserError(`${req.ref} ist kein Dateifeld (${elementLabel(info)}). Lies die Seite mit BrowserRead und nimm die Kennung des Dateifelds.`);
+  const names = req.fileNames.map((n) => clean(n, 120)).filter(Boolean);
+  const label = names.length ? names.join(', ') : 'Datei';
+  const host = (() => {
+    try {
+      return new URL(tab.url).host || tab.url;
+    } catch {
+      return tab.url;
+    }
+  })();
+  return {
+    tab,
+    page: pageLabel(tab),
+    element: `${elementLabel(info)} (${label})`,
+    reason: `Datei-Upload auf ${clean(host, 100)}: ${label}. Dabei werden Daten aus deinem Arbeitsordner an die Website übergeben.`,
+    fingerprint: JSON.stringify(['upload', tab.id, tab.url, req.ref, info.labels, names]),
+    info,
+  };
+}
+
 function makePlan(browser: ServerBrowser, session: Session, req: BrowserCheckRequest): Promise<Plan> {
   if (req.kind === 'fill') return planFill(session, req);
+  if (req.kind === 'download') return planDownload(browser, session, req);
+  if (req.kind === 'upload') return planUpload(session, req);
   return req.kind === 'open' ? planOpen(browser, session, req) : req.kind === 'act' ? planAct(browser, session, req) : planWrite(session, req);
 }
 
@@ -980,6 +1054,175 @@ export async function write(session: Session, req: BrowserWriteRequest & { ticke
     return {
       content: `In ${plan.element} geschrieben (${how}). Zurückgelesen: ${state.found} von ${blocks.length} Abschnitten sind da.${format}${complete ? ' Du musst nicht nachlesen.' : ' Prüfe mit BrowserRead, was fehlt.'}\nEs steht jetzt nur im Editor. Speichern oder veröffentlichen darfst du es nur, wenn der Nutzer das verlangt hat; sonst sag ihm, dass das noch offen ist.`,
       ...(complete ? {} : { isError: true }),
+    };
+  });
+}
+
+// ───────────── Dateien herunterladen & hochladen ─────────────
+
+function headerValue(headers: { name: string; value: string }[] | undefined, key: string): string {
+  if (!headers) return '';
+  const low = key.toLowerCase();
+  return headers.find((h) => h.name.toLowerCase() === low)?.value ?? '';
+}
+
+function filenameFromHeaders(cd: string, url: string): string {
+  const utf8 = /filename\*\s*=\s*(?:utf-8''|UTF-8'')([^;]+)/i.exec(cd);
+  if (utf8?.[1]) {
+    try {
+      return sanitizeFilename(decodeURIComponent(utf8[1].trim().replace(/^["']|["']$/g, '')));
+    } catch {
+      /* Rückfall */
+    }
+  }
+  const plain = /filename\s*=\s*(?:"([^"]+)"|'([^']+)'|([^;\s]+))/i.exec(cd);
+  const hit = plain?.[1] ?? plain?.[2] ?? plain?.[3];
+  if (hit) return sanitizeFilename(hit);
+  try {
+    const last = new URL(url).pathname.split('/').filter(Boolean).pop();
+    if (last) return sanitizeFilename(decodeURIComponent(last));
+  } catch {
+    /* Rückfall */
+  }
+  return 'download';
+}
+
+const NON_PAGE_MIME = /^application\/(pdf|octet-stream|zip|x-zip|gzip|vnd\.|msword|rtf)|^text\/csv\b/i;
+
+export async function download(browser: ServerBrowser, session: Session, req: BrowserDownloadRequest & { ticket?: string }): Promise<BrowserReply> {
+  const plan = await planDownload(browser, session, req);
+  consume(session, plan, req.ticket);
+  const tab = plan.tab!;
+  return busy(session, async () => {
+    // Direkter Abruf per Adresse (z. B. mit Cookies der aktuellen Sitzung)
+    if (!req.ref && req.url) {
+      const url = normalizeUrl(req.url);
+      if (req.ticket) session.agentHosts.add(normalizeHost(url.hostname));
+      const r = await tab.call<{ ok?: boolean; data?: string; mime?: string; filename?: string; size?: number; error?: string }>('fetchBlob', url.href, MAX_TRANSFER_BYTES);
+      if (r?.ok && typeof r.data === 'string') {
+        const size = Buffer.from(r.data, 'base64').length;
+        if (size > MAX_TRANSFER_BYTES) return { content: 'Die Datei ist größer als 15 MB und kann nicht über den Browser übertragen werden.', isError: true };
+        const filename = sanitizeFilename(r.filename || filenameFromHeaders('', url.href));
+        const mime = r.mime || 'application/octet-stream';
+        return { content: `Datei heruntergeladen: ${filename} (${size} Bytes).`, download: { filename, mime, data: r.data, size } };
+      }
+      if (r?.error === 'too-large') return { content: 'Die Datei ist größer als 15 MB und kann nicht über den Browser übertragen werden.', isError: true };
+      return { content: `Die Adresse konnte nicht direkt geladen werden (${r?.error ?? 'unbekannt'}). Öffne die Seite und klicke den Download-Link über BrowserDownload mit ref.`, isError: true };
+    }
+
+    // Klick auf Download-Link oder -Knopf: CDP-Fetch fängt GET/POST-Anhänge ab, downloadWillBegin fängt blob:/<a download>
+    type Captured = { filename: string; mime: string; data: string; size: number } | { error: string };
+    let resolveCaptured!: (v: Captured) => void;
+    const captured = new Promise<Captured>((r) => (resolveCaptured = r));
+    let done = false;
+    const finish = (v: Captured) => {
+      if (done) return;
+      done = true;
+      resolveCaptured(v);
+    };
+
+    const onBegin = (info: DownloadBegin) => {
+      void tab
+        .call<{ ok?: boolean; data?: string; mime?: string; filename?: string; size?: number; error?: string }>('fetchBlob', info.url, MAX_TRANSFER_BYTES)
+        .then((r) => {
+          if (r?.ok && typeof r.data === 'string') {
+            const size = Buffer.from(r.data, 'base64').length;
+            if (size > MAX_TRANSFER_BYTES) finish({ error: 'Die Datei ist größer als 15 MB und kann nicht über den Browser übertragen werden.' });
+            else finish({ filename: sanitizeFilename(info.suggestedFilename || r.filename || filenameFromHeaders('', info.url)), mime: r.mime || 'application/octet-stream', data: r.data, size });
+          } else if (r?.error === 'too-large') {
+            finish({ error: 'Die Datei ist größer als 15 MB und kann nicht über den Browser übertragen werden.' });
+          } else {
+            finish({ error: `Die Datei konnte nicht aus dem Browser gelesen werden (${r?.error ?? 'unbekannt'}).` });
+          }
+        })
+        .catch((e) => finish({ error: `Die Datei konnte nicht aus dem Browser gelesen werden (${(e as Error).message}).` }));
+    };
+
+    const onCdp = (method: string, params: any, sid?: string) => {
+      if (method !== 'Fetch.requestPaused' || sid !== tab.sid) return;
+      const requestId: string = params.requestId;
+      const status: number = params.responseStatusCode ?? 0;
+      const headers = params.responseHeaders as { name: string; value: string }[] | undefined;
+      const cd = headerValue(headers, 'content-disposition');
+      const ct = headerValue(headers, 'content-type').split(';')[0]!.trim();
+      const resourceType: string = params.resourceType ?? '';
+      const isAttachment = /\battachment\b/i.test(cd);
+      const isDocBinary = resourceType === 'Document' && NON_PAGE_MIME.test(ct);
+      const shouldCapture = !done && status >= 200 && status < 300 && (isAttachment || isDocBinary) && resourceType !== 'XHR' && resourceType !== 'Fetch';
+
+      if (!shouldCapture) {
+        void tab.send('Fetch.continueResponse', { requestId }).catch(() => undefined);
+        return;
+      }
+
+      void (async () => {
+        try {
+          const body = await tab.send<{ body: string; base64Encoded: boolean }>('Fetch.getResponseBody', { requestId }, 15_000);
+          const buf = body.base64Encoded ? Buffer.from(body.body, 'base64') : Buffer.from(body.body, 'utf8');
+          if (buf.length > MAX_TRANSFER_BYTES) {
+            finish({ error: 'Die Datei ist größer als 15 MB und kann nicht über den Browser übertragen werden.' });
+          } else {
+            finish({
+              filename: filenameFromHeaders(cd, String(params.request?.url ?? '')),
+              mime: ct || 'application/octet-stream',
+              data: body.base64Encoded ? body.body : buf.toString('base64'),
+              size: buf.length,
+            });
+          }
+        } catch {
+          finish({ error: 'Die heruntergeladene Datei konnte nicht aus dem Browser gelesen werden.' });
+        } finally {
+          void tab.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => undefined);
+        }
+      })();
+    };
+
+    session.downloadWaiters.add(onBegin);
+    session.cdpClient.on(onCdp);
+    await tab.send('Fetch.enable', { patterns: [{ requestStage: 'Response' }] }, 5000);
+    try {
+      await show(session, tab, 'click', req.ref, plan.at);
+      let { x, y } = plan.at!;
+      const mouse = (type: string, buttons: number) => tab.unlessDialog(tab.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 }));
+      await mouse('mouseMoved', 0);
+      const now = await locate(tab, req.ref!);
+      const same = (i: ElementInfo | null) => (i ? JSON.stringify([i.role, i.labels, i.href, i.submit]) : '');
+      if (same(now.hit ?? now.info) !== plan.target) throw new BrowserError('Unter dem Mauszeiger liegt jetzt etwas anderes als geprüft, deshalb habe ich nicht geklickt. Lies die Seite mit BrowserRead neu.');
+      ({ x, y } = now);
+      await mouse('mousePressed', 1);
+      await mouse('mouseReleased', 0);
+
+      const timer = new Promise<Captured>((r) =>
+        setTimeout(() => r({ error: 'Nach dem Klick wurde innerhalb von 15 Sekunden kein Download ausgelöst. Prüfe mit BrowserRead, ob sich stattdessen eine Ansicht oder ein Dialog geöffnet hat.' }), 15_000),
+      );
+      const res = await Promise.race([captured, timer]);
+      if ('error' in res) return { content: res.error, isError: true };
+      return { content: `Datei heruntergeladen: ${res.filename} (${res.size} Bytes).`, download: res };
+    } finally {
+      session.downloadWaiters.delete(onBegin);
+      session.cdpClient.off(onCdp);
+      await tab.send('Fetch.disable').catch(() => undefined);
+    }
+  });
+}
+
+export async function upload(session: Session, req: BrowserUploadRequest & { ticket?: string }): Promise<BrowserReply> {
+  const plan = await planUpload(session, { ref: req.ref, fileNames: req.files.map((f) => f.name), tab: req.tab });
+  consume(session, plan, req.ticket);
+  const tab = plan.tab!;
+  return busy(session, async () => {
+    const before = await takeSnapshot(session, tab);
+    const url = tab.url;
+    const tabs = new Set(session.tabs.map((t) => t.id));
+    await show(session, tab, 'click', req.ref);
+    const r = await tab.call<{ ok?: boolean; error?: string; count?: number; names?: string[] }>('upload', req.ref, req.files);
+    if (r?.error === 'stale') throw new BrowserError(STALE(req.ref));
+    if (r?.error === 'disabled') throw new BrowserError('Dieses Dateifeld ist gesperrt.');
+    if (!r?.ok) throw new BrowserError(`In ${req.ref} konnten keine Dateien eingesetzt werden.`);
+    await settle(session, tab);
+    const names = (r.names?.length ? r.names : req.files.map((f) => f.name)).join(', ');
+    return {
+      content: `Dateien in ${plan.element} eingesetzt: ${names}.\n${await report(session, tab, before, url, tabs)}\nFalls ein Formular noch abgeschickt werden muss, klicke den Absende-Knopf nur mit BrowserAct, wenn der Nutzer das wollte.`,
     };
   });
 }

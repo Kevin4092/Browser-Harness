@@ -2,6 +2,7 @@ import { parseCitations, type SessionState, type SourceRef, sourcesForTurn } fro
 import {
   ArrowBendDownRight,
   ArrowCounterClockwise,
+  ArrowDown,
   ArrowsClockwise,
   BookmarkSimple,
   Books,
@@ -21,8 +22,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../state/app';
 import { buildConversation, type ConvItem } from '../state/conversation';
+import { copyRichText, stripCitations } from '../state/features/markdown-copy';
 import { useApp } from './hooks';
-import { type CiteResolver, Markdown } from './Markdown';
+import { type CiteResolver, Markdown, renderMarkdown } from './Markdown';
 import { numberSources, sourceKey as keyOf } from '../state/sources';
 import { speak, stopSpeaking, useSpeakingId, useSpeechMode } from './speech';
 import { ToolGroup } from './ToolRows';
@@ -39,16 +41,21 @@ export function Conversation() {
   const items = useMemo(() => buildConversation(session, live, notices), [session, live, notices]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const [farUp, setFarUp] = useState(false);
   /** Nur Scrollen durch den Nutzer entscheidet, ob wir unten „kleben“ (nicht Layoutänderungen) */
   const userInput = useRef(0);
 
   useEffect(() => {
     const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    if (el && stick.current) {
+      el.scrollTop = el.scrollHeight;
+      setFarUp(false);
+    }
   }, [items]);
 
   useEffect(() => {
     stick.current = true;
+    setFarUp(false);
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [session.id]);
@@ -65,6 +72,12 @@ export function Conversation() {
   }, []);
 
   const markInput = () => (userInput.current = Date.now());
+  const jumpBottom = () => {
+    const el = scroller.current;
+    stick.current = true;
+    setFarUp(false);
+    el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
 
   return (
     <div
@@ -77,7 +90,9 @@ export function Conversation() {
       onScroll={(e) => {
         if (Date.now() - userInput.current > 1000) return;
         const el = e.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        stick.current = dist < 80;
+        setFarUp(dist > 220);
       }}
     >
       <div className="conversation-inner" role="log" aria-live="polite" aria-relevant="additions">
@@ -86,6 +101,11 @@ export function Conversation() {
         ))}
         {live.running && !live.streamText && !live.streamReasoning && <Working />}
       </div>
+      {farUp && (
+        <button type="button" className="scroll-bottom" onClick={jumpBottom} aria-label="Zum Ende des Gesprächs springen">
+          <ArrowDown size={14} aria-hidden /> Nach unten
+        </button>
+      )}
     </div>
   );
 }
@@ -310,8 +330,10 @@ function AssistantMessage({ item, knowledgeOk, running }: { item: Extract<ConvIt
           <button
             type="button"
             className="quiet-btn"
+            title="Formatiert kopieren (für Word, E-Mail und Textfelder)"
             onClick={() => {
-              void navigator.clipboard?.writeText(text).then(() => {
+              const clean = stripCitations(text);
+              void copyRichText(clean, renderMarkdown(clean)).then(() => {
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               });

@@ -23,6 +23,8 @@ function setup(steps: ConstructorParameters<typeof ScriptedModel>[0], opts: { mo
     write: async (req) => (calls.push(['write', req]), { content: 'geschrieben' }),
     fill: async (req) => (calls.push(['fill', req]), { content: 'ausgefüllt' }),
     collect: async (req) => (calls.push(['collect', req]), opts.table ? { content: '', table: opts.table } : { content: 'keine Tabelle', isError: true }),
+    download: async (req) => (calls.push(['download', req]), { content: 'heruntergeladen', download: { filename: 'bericht.csv', mime: 'text/csv', data: btoa('A;B\n1;2\n'), size: 8 } }),
+    upload: async (req) => (calls.push(['upload', req]), { content: `eingesetzt: ${req.files.map((f) => f.name).join(', ')}` }),
   };
   const host: HostCallbacks = opts.host ?? { ...autoHost, requestPermission: async (req) => (asked.push(req), opts.decision ?? { decision: 'allow' }) };
   const model = new ScriptedModel(steps);
@@ -117,6 +119,37 @@ describe('Browser-Werkzeuge', () => {
     await t.agent.send('los');
     expect(t.results()[0]).toContain('keine Bilder sehen');
     expect(t.ops()).toEqual([]);
+  });
+
+  it('lädt eine Datei per BrowserDownload in den Arbeitsordner herunter', async () => {
+    const t = setup([{ tools: [{ name: 'BrowserDownload', arguments: { ref: 'e7', path: 'Downloads/' } }] }, 'fertig']);
+    await t.agent.send('herunterladen');
+    expect(t.ops()).toEqual(['check', 'download']);
+    expect(await t.fs.readText('Downloads/bericht.csv')).toBe('A;B\n1;2\n');
+    expect(t.results()[0]).toContain('Downloads/bericht.csv aus dem Browser gespeichert');
+  });
+
+  it('fragt bei BrowserUpload immer nach und übergibt Base64-Dateien aus dem Arbeitsordner', async () => {
+    const t = setup([{ tools: [{ name: 'BrowserUpload', arguments: { ref: 'e9', path: 'brief.txt' } }] }, 'fertig'], { risky: true });
+    await t.fs.writeFile('brief.txt', 'Hallo Portal');
+    await t.agent.send('hochladen');
+    expect(t.asked).toHaveLength(1);
+    expect(t.asked[0]!.always).toBe(true);
+    expect(t.asked[0]!.toolName).toBe('BrowserUpload');
+    const up = t.calls.find((c) => c[0] === 'upload');
+    expect(up).toBeTruthy();
+    expect(up![1].ticket).toBe('T-1');
+    expect(up![1].files).toHaveLength(1);
+    expect(up![1].files[0].name).toBe('brief.txt');
+    expect(atob(up![1].files[0].data)).toBe('Hallo Portal');
+  });
+
+  it('lehnt BrowserUpload im automatischen Modus ohne Nutzer ab', async () => {
+    const t = setup([{ tools: [{ name: 'BrowserUpload', arguments: { ref: 'e9', path: 'brief.txt' } }] }, 'fertig'], { risky: true });
+    await t.fs.writeFile('brief.txt', 'Geheim');
+    await t.agent.send('hochladen', { unattended: true });
+    expect(t.ops()).not.toContain('upload');
+    expect(t.results()[0]).toContain('muss der Nutzer zustimmen');
   });
 });
 
