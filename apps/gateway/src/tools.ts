@@ -46,7 +46,7 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
   // ------------------------------------------------------------------ Websuche
   const gate = new SearchGate<{ results: WebSearchResult[]; unresponsive?: string[] }>({ cacheMs: cfg.webSearch.cacheMinutes * 60_000, minIntervalMs: cfg.webSearch.minIntervalMs });
   r.post('/web-search', json, async (c) => {
-    if (!cfg.searxngUrl) return c.json(errorBody('Die Websuche ist nicht eingerichtet (searxngUrl fehlt in der Konfiguration).'), 501);
+    if (!cfg.searxngUrl) return c.json(errorBody('Die Websuche ist nicht eingerichtet (Verwaltung, Modelle und Dienste).'), 501);
     const b = await readBody(c);
     const query = typeof b?.query === 'string' ? b.query.trim() : '';
     if (!query) return c.json(errorBody('"query" fehlt.'), 400);
@@ -125,7 +125,7 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
   // ------------------------------------------------------------------ OCR
   r.post('/ocr', files, async (c) => {
     const ocr = cfg.ocr;
-    if (!ocr) return c.json(errorBody('OCR ist nicht eingerichtet (ocr fehlt in der Konfiguration).'), 501);
+    if (!ocr) return c.json(errorBody('OCR ist nicht eingerichtet (Verwaltung, Modelle und Dienste).'), 501);
     const b = await readBody(c);
     const data = typeof b?.data === 'string' ? b.data : '';
     const mimeType = typeof b?.mimeType === 'string' ? b.mimeType : '';
@@ -183,7 +183,7 @@ export function toolRoutes(ctx: Ctx): Hono<AppEnv> {
   // ------------------------------------------------------------------ Embeddings
   r.post('/embed', bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json(errorBody('Die Anfrage ist zu groß.'), 413) }), async (c) => {
     const emb = cfg.embedding;
-    if (!emb) return c.json(errorBody('Embeddings sind nicht eingerichtet (embedding fehlt in der Konfiguration).'), 501);
+    if (!emb) return c.json(errorBody('Embeddings sind nicht eingerichtet (Verwaltung, Modelle und Dienste).'), 501);
     const b = await readBody(c);
     const input: unknown = b?.input;
     if (!Array.isArray(input) || !input.length || input.length > 256 || input.some((s) => typeof s !== 'string' || s.length > 32_000)) {

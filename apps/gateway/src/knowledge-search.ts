@@ -4,7 +4,7 @@
  * Die Rechteprüfung geschieht vor dem Aufruf: es werden nur die übergebenen Sammlungs-IDs durchsucht.
  */
 import type { Ctx } from './context.js';
-import type { Db, Sql } from './db.js';
+import { kvGet, kvSet, type Db, type Sql } from './db.js';
 
 /** Faltet Groß-/Kleinschreibung und Umlaute (ä→ae, ß→ss, Akzente entfernen). */
 export function fold(s: string): string {
@@ -214,38 +214,93 @@ export async function embedTexts(ctx: Ctx, texts: string[]): Promise<Float32Arra
   }
 }
 
-async function indexVectors(ctx: Ctx, e: IndexedEntry): Promise<void> {
+/** Modell, mit dem die gespeicherten Vektoren berechnet sind. Vektoren verschiedener Modelle sind nicht vergleichbar. */
+const VECTOR_MODEL = 'embedding_model';
+
+/** false = der Dienst hat keine Vektoren geliefert */
+async function indexVectors(ctx: Ctx, e: IndexedEntry): Promise<boolean> {
+  const model = ctx.config.embedding?.model;
   const chunks = chunkText(e.content);
   const vecs = await embedTexts(ctx, chunks.map((c) => `${e.title}\n${e.content.slice(c.start, c.start + c.len)}`));
-  // Eintrag inzwischen gelöscht oder geändert? Dann nicht schreiben.
-  if (!vecs) return;
+  if (!vecs) return false;
   await ctx.db.tx(async (t) => {
+    // Eintrag inzwischen gelöscht oder geändert, oder ein anderes Modell eingestellt? Dann nicht schreiben.
     const cur = await t.get<{ content: string }>('SELECT content FROM kb_entries WHERE id = ?', e.id);
     if (!cur || cur.content !== e.content) return;
+    const valid = await kvGet<string>(t, VECTOR_MODEL);
+    if (valid !== undefined && valid !== model) return;
     await removeVectors(t, e.id);
     for (const [i, c] of chunks.entries()) {
       await t.run('INSERT INTO kb_chunks(entry_id, base_id, idx, start, len, vec) VALUES(?,?,?,?,?,?)', e.id, e.base_id, i, c.start, c.len, Buffer.from(vecs[i]!.buffer));
     }
   }, `kb:${e.base_id}`);
+  return true;
+}
+
+/**
+ * Nach einem Wechsel des Embedding-Modells alle Vektoren neu berechnen. Die Sperre sorgt dafür, dass bei mehreren
+ * Instanzen nur eine damit anfängt. force: auf Wunsch auch ohne Wechsel.
+ */
+export async function syncVectorModel(ctx: Ctx, force = false): Promise<void> {
+  const model = ctx.config.embedding?.model;
+  if (!model) return;
+  const stale = await ctx.db.tx(async (t) => {
+    const known = await kvGet<string>(t, VECTOR_MODEL);
+    if (known === model && !force) return false;
+    await kvSet(t, VECTOR_MODEL, model);
+    // Beim ersten Mal ist nichts vermerkt: Die vorhandenen Vektoren stammen vom bisher eingestellten Modell
+    if (known === undefined && !force) return false;
+    await t.run('DELETE FROM kb_chunks');
+    return true;
+  }, VECTOR_MODEL);
+  if (stale) backfillVectors(ctx);
+}
+
+export async function vectorProgress(ctx: Ctx): Promise<{ done: number; total: number }> {
+  const row = await ctx.db.get<{ done: number; total: number }>('SELECT (SELECT COUNT(DISTINCT entry_id) FROM kb_chunks) AS done, (SELECT COUNT(*) FROM kb_entries) AS total');
+  return { done: Number(row?.done ?? 0), total: Number(row?.total ?? 0) };
 }
 
 export async function removeVectors(db: Sql, entryId: string): Promise<void> {
   await db.run('DELETE FROM kb_chunks WHERE entry_id = ?', entryId);
 }
 
-/** Nach dem Speichern: neue Vektoren im Hintergrund berechnen (die alten entfernt die Speicher-Transaktion). */
-export function scheduleIndexing(ctx: Ctx, e: IndexedEntry): void {
-  if (ctx.config.embedding) track(ctx, indexVectors(ctx, e));
-}
-
-/** Beim Start: fehlende Vektoren nachziehen, begrenzt und nacheinander. */
-export function backfillVectors(ctx: Ctx, limit = 200): void {
-  if (!ctx.config.embedding) return;
+/** Nach dem Speichern: neue Vektoren im Hintergrund berechnen, nacheinander (die alten entfernt die Speicher-Transaktion). */
+export function scheduleIndexing(ctx: Ctx, entries: IndexedEntry[]): void {
+  if (!ctx.config.embedding || !entries.length) return;
   track(
     ctx,
     (async () => {
-      const rows = await ctx.db.all<IndexedEntry>('SELECT id, base_id, title, content, tags FROM kb_entries WHERE id NOT IN (SELECT entry_id FROM kb_chunks) LIMIT ?', limit);
-      for (const e of rows) await indexVectors(ctx, e);
+      let failed = 0;
+      for (const e of entries) {
+        failed = (await indexVectors(ctx, e)) ? 0 : failed + 1;
+        if (failed >= 3) return;
+      }
+    })(),
+  );
+}
+
+const PAGE = 200;
+
+/** Fehlende Vektoren nacheinander nachziehen. Antwortet der Dienst mehrmals nicht, ist beim nächsten Start wieder Zeit. */
+export function backfillVectors(ctx: Ctx): void {
+  const model = ctx.config.embedding?.model;
+  if (!model) return;
+  track(
+    ctx,
+    (async () => {
+      let after = '';
+      let failed = 0;
+      for (;;) {
+        const rows = await ctx.db.all<IndexedEntry>('SELECT id, base_id, title, content, tags FROM kb_entries WHERE id > ? AND id NOT IN (SELECT entry_id FROM kb_chunks) ORDER BY id LIMIT ?', after, PAGE);
+        for (const e of rows) {
+          if (ctx.config.embedding?.model !== model) return;
+          failed = (await indexVectors(ctx, e)) ? 0 : failed + 1;
+          if (failed >= 3) return;
+        }
+        if (rows.length < PAGE) return;
+        after = rows[rows.length - 1]!.id;
+      }
     })(),
   );
 }

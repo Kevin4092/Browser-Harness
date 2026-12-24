@@ -34,6 +34,9 @@ import { USER_CHANNEL } from '../agent/protocol';
 import type { ExtensionsInfo, SessionFolder, SessionSearchHit, HostApi, IndexProgressInfo, MountedFolder, Overview, SessionMeta, SessionSnapshot, UploadedFile, WorkerApi, WorkerEvent } from '../agent/protocol';
 import { type ArgOf, type RpcEndpoint, RpcPeer } from '../agent/rpc';
 import { RecentFolderStore, type RecentFolder, newFolderId } from '../agent/stores/folders';
+import { currentProject, foldersToClose } from './features/projects';
+import { KNOWLEDGE_FILE_LIMITS } from './features/knowledge-files';
+import { KnowledgeUploader, type KnowledgeUpload } from './features/knowledge-upload';
 import { DB, lazyKV, openKV, type UserStorage, userStorage } from '../agent/stores/kv';
 import { isMissed, nextRunAfter, ScheduleStore, type ScheduledTask, newScheduleId } from '../agent/stores/schedules';
 import { DEFAULT_SETTINGS, type Settings, SettingsStore } from '../agent/stores/settings';
@@ -64,7 +67,7 @@ export type Dialog =
   | { type: 'rewind'; turn: number; text: string }
   | { type: 'knowledge-save'; title: string; content: string; source?: string; loading?: boolean; error?: string }
   | { type: 'skills' }
-  | { type: 'upload' }
+  | { type: 'upload'; add?: boolean }
   | { type: 'overview'; what: OverviewKind }
   | { type: 'revert'; paths: string[]; action: string; resolve(revert: boolean | null): void }
   | { type: 'image'; src: string; title?: string }
@@ -126,11 +129,15 @@ export interface AppState {
   /** Sprungziel im Wissen (aus Quellenangaben) */
   knowledgeTarget: { base: string; entry: string } | null;
   sessionFolders: SessionFolder[];
+  /** Sitzungen in der Seitenleiste: nur die des offenen Projekts oder alle */
+  sessionScope: 'project' | 'all';
   assistants: AssistantDef[];
   dismissedAnnouncements: string[];
   /** zählt hoch, wenn sich Dateien ändern (Vorschau/Änderungen neu laden) */
   filesVersion: number;
   knowledge: { bases: KnowledgeBase[]; status: KnowledgeStatus; error?: string };
+  /** Dateien auf dem Weg in Wissenssammlungen */
+  knowledgeUploads: KnowledgeUpload[];
   index: IndexProgressInfo | null;
   outbox: OutboxItem[];
   /** Eingesteuerte Nachrichten, die noch nicht im Verlauf angekommen sind */
@@ -241,9 +248,11 @@ export class AppController {
       previewPath: null,
       filesVersion: 0,
       knowledge: { bases: [], status: 'idle' },
+      knowledgeUploads: [],
       previewTarget: null,
       knowledgeTarget: null,
       sessionFolders: [],
+      sessionScope: 'project',
       assistants: [],
       dismissedAnnouncements: typeof localStorage !== 'undefined' ? loadDismissed() : [],
       index: null,
@@ -534,6 +543,9 @@ export class AppController {
       case 'office_changed':
         this.officeEditors.fileChanged(e.path);
         return;
+      case 'knowledge_ocr':
+        this.knowledgeUploader.progress(e.id, e.done, e.total);
+        return;
       case 'index':
         this.set({ index: e.progress });
         if (e.progress.finished) {
@@ -688,9 +700,10 @@ export class AppController {
 
   // ───────────────────────── Ordner ─────────────────────────
 
-  async pickFolder(): Promise<void> {
+  /** Ordner wählen und dorthin wechseln; add nimmt ihn zum offenen dazu */
+  async pickFolder(opts: { add?: boolean } = {}): Promise<void> {
     if (!this.state.fsSupported) {
-      this.openDialog({ type: 'upload' });
+      this.openDialog({ type: 'upload', add: opts.add });
       return;
     }
     let handle: FileSystemDirectoryHandle;
@@ -702,10 +715,11 @@ export class AppController {
       return;
     }
     const entry = await this.folderStore.remember(handle);
-    await this.mountNative(entry);
+    if (opts.add || (await this.leaveFolders([entry.id]))) await this.mountNative(entry);
   }
 
-  async openRecent(f: RecentFolder): Promise<void> {
+  /** Zu einem bekannten Ordner wechseln; add nimmt ihn zum offenen dazu */
+  async openRecent(f: RecentFolder, opts: { add?: boolean } = {}): Promise<void> {
     try {
       const { BrowserFs } = await import('@bh/fs/browser');
       const ok = await BrowserFs.ensurePermission(f.handle, 'readwrite', true);
@@ -718,7 +732,35 @@ export class AppController {
       return;
     }
     await this.folderStore.touch(f.id);
-    await this.mountNative(f);
+    if (opts.add || (await this.leaveFolders([f.id]))) await this.mountNative(f);
+  }
+
+  /**
+   * Projektwechsel: alle anderen Ordner lösen. Ein begonnenes Gespräch gehört zum bisherigen Projekt, deshalb geht es
+   * danach mit einer neuen Sitzung weiter. false = es bleibt alles, wie es ist.
+   */
+  async leaveFolders(keep: string[] = []): Promise<boolean> {
+    const s = this.state;
+    const other = currentProject(s.folders, s.session.folders).some((f) => !keep.includes(f.id));
+    const rest = s.folders.filter((f) => !keep.includes(f.id));
+    if (!other && !rest.length) return true;
+    if (s.live.running) {
+      this.toast('Bitte warte, bis die aktuelle Aufgabe fertig ist, oder brich sie ab.', 'warning');
+      return false;
+    }
+    const upload = rest.find((f) => f.kind === 'upload');
+    if (upload && !confirm(`„${upload.name}“ ist nur hochgeladen. Änderungen, die du nicht heruntergeladen hast, gehen beim Wechsel verloren. Trotzdem wechseln?`)) return false;
+    try {
+      await this.saveDocuments();
+      await this.closeViews();
+      for (const f of rest) this.set({ folders: await this.call('unmountFolder', { id: f.id }) });
+      if (s.session.messages.length) this.applySnapshot(await this.call('newSession', {}));
+      this.set({ expanded: {}, sessionScope: 'project' });
+      return true;
+    } catch (e) {
+      this.toast((e as Error).message, 'error');
+      return false;
+    }
   }
 
   async forgetRecent(id: string): Promise<void> {
@@ -737,7 +779,7 @@ export class AppController {
   }
 
   /** Eingeschränkter Modus (Firefox/Safari): Ordner hochladen, Änderungen herunterladen */
-  async uploadFolder(files: FileList | File[]): Promise<void> {
+  async uploadFolder(files: FileList | File[], opts: { add?: boolean } = {}): Promise<void> {
     const list = [...files];
     if (!list.length) return;
     const total = list.reduce((n, f) => n + f.size, 0);
@@ -753,6 +795,7 @@ export class AppController {
       if (!rel) continue;
       uploaded.push({ path: rel, data: await f.arrayBuffer(), mtime: f.lastModified });
     }
+    if (!opts.add && !(await this.leaveFolders())) return;
     try {
       const folders = await this.call('mountFolder', { id: newFolderId(), name, kind: 'upload', files: uploaded }, uploaded.map((u) => u.data));
       this.set({ folders, dialog: null, view: 'work' });
@@ -762,6 +805,7 @@ export class AppController {
   }
 
   async startDemo(): Promise<void> {
+    if (!(await this.leaveFolders(['demo']))) return;
     try {
       const folders = await this.call('mountFolder', { id: 'demo', name: 'Beispielordner', kind: 'demo' });
       this.set({ folders });
@@ -845,6 +889,10 @@ export class AppController {
         return { tree };
       });
     }
+  }
+
+  setSessionScope(sessionScope: AppState['sessionScope']): void {
+    this.set({ sessionScope });
   }
 
   toggleDir(path: string): void {
@@ -1184,7 +1232,24 @@ export class AppController {
     this.set({ session: sessionFromSnapshot(snap), live: { ...IDLE, running: snap.running }, notices: [], changed: {}, outbox: [], filesVersion: this.state.filesVersion + 1 });
   }
 
+  private sessionLoad: { id: string; done: Promise<void> } | null = null;
+
+  /** Nacheinander: Ein Doppelklick lädt nur einmal, und bei schnellen Klicks gewinnt der letzte */
   async loadSession(id: string): Promise<void> {
+    if (this.sessionLoad?.id === id) return this.sessionLoad.done;
+    const before = this.sessionLoad?.done;
+    const load: { id: string; done: Promise<void> } = { id, done: Promise.resolve() };
+    this.sessionLoad = load;
+    load.done = (async () => {
+      await before;
+      if (this.sessionLoad === load) await this.loadSessionNow(id);
+    })().finally(() => {
+      if (this.sessionLoad === load) this.sessionLoad = null;
+    });
+    return load.done;
+  }
+
+  private async loadSessionNow(id: string): Promise<void> {
     if (id === this.state.session.id) {
       this.go('work');
       return;
@@ -1195,6 +1260,9 @@ export class AppController {
     }
     try {
       await this.saveDocuments();
+      // Ordner anderer Projekte lösen, sonst sammeln sie sich an und die Pfade verschieben sich
+      const own = this.state.sessions.find((m) => m.id === id)?.folders ?? [];
+      for (const f of foldersToClose(this.state.folders, own)) this.set({ folders: await this.call('unmountFolder', { id: f.id }) });
       const snap = await this.call('loadSession', { id });
       this.applySnapshot(snap);
       await this.closeViews();
@@ -1216,14 +1284,6 @@ export class AppController {
     } catch (e) {
       this.toast((e as Error).message, 'error');
     }
-  }
-
-  /** Ordner, mit denen die Sitzung gearbeitet hat, die aber nicht eingebunden sind */
-  missingSessionFolders(): { id: string; name: string; recent?: RecentFolder }[] {
-    const s = this.state;
-    return s.session.folders
-      .filter((f) => f.kind === 'native' && !s.folders.some((m) => m.id === f.id))
-      .map((f) => ({ id: f.id, name: f.name, recent: s.recent.find((r) => r.id === f.id) }));
   }
 
   async deleteSession(id: string): Promise<void> {
@@ -1899,6 +1959,35 @@ export class AppController {
         },
       });
     }
+  }
+
+  readonly knowledgeUploader = new KnowledgeUploader({
+    get: () => this.state.knowledgeUploads,
+    set: (knowledgeUploads) => this.set({ knowledgeUploads }),
+    existing: async (baseId) => (await this.gateway.knowledgeFiles(baseId)).files.map((f) => f.name),
+    read: async (id, file, signal) => {
+      // Vor dem Laden in den Arbeitsspeicher prüfen
+      if (file.size > KNOWLEDGE_FILE_LIMITS.maxBytes) throw new Error(`Die Datei ist zu groß (höchstens ${KNOWLEDGE_FILE_LIMITS.maxBytes / 1024 / 1024} MB).`);
+      const data = await file.arrayBuffer().catch(() => {
+        throw new Error('Die Datei lässt sich nicht öffnen. Wurde sie verschoben oder geändert?');
+      });
+      if (!this.peer) throw new Error('Der Agent ist nicht gestartet.');
+      return this.peer.call('readKnowledgeFile', { id, name: file.name, data }, { transfer: [data], signal });
+    },
+    save: async (baseId, input, signal) => {
+      try {
+        await this.gateway.saveKnowledgeFile(baseId, input, signal);
+        return 'saved';
+      } catch (e) {
+        if (e instanceof GatewayError && e.type === 'file_exists') return 'exists';
+        throw e;
+      }
+    },
+    saved: () => void this.loadKnowledge(),
+  });
+
+  uploadKnowledge(baseId: string, files: File[], rejected?: { name: string; reason: string }[]): Promise<void> {
+    return this.knowledgeUploader.add(baseId, files, rejected);
   }
 
   /** „Als Wissen speichern“ (aus dem Chat oder dem Dateibaum) */

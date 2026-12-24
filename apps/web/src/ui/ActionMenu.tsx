@@ -13,18 +13,19 @@ export interface ActionItem {
 
 export type ActionEntry = ActionItem | { heading: string };
 
-/** Rechter und linker Rand des sichtbaren Bereichs: Fenster, enger durch Vorfahren, die seitlich abschneiden */
-function visibleBounds(el: HTMLElement): { left: number; right: number } {
-  let left = 0;
-  let right = window.innerWidth;
-  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
-    const o = getComputedStyle(p).overflowX;
-    if (o === 'visible') continue;
-    const r = p.getBoundingClientRect();
-    left = Math.max(left, r.left);
-    right = Math.min(right, r.right);
-  }
-  return { left, right };
+const GAP = 4;
+const EDGE = 8;
+
+/** Lage am Knopf: darunter, wenn es passt, sonst darüber; bleibt immer im Fenster */
+export function menuPosition(anchor: { left: number; right: number; top: number; bottom: number }, menu: { width: number; height: number }, win: { width: number; height: number }): { left: number; top: number; maxHeight: number } {
+  const below = win.height - EDGE - anchor.bottom - GAP;
+  const above = anchor.top - GAP - EDGE;
+  const down = menu.height <= below || below >= above;
+  const maxHeight = Math.max(0, down ? below : above);
+  const height = Math.min(menu.height, maxHeight);
+  // Linksbündig am Knopf; reicht der Platz nicht, rechtsbündig
+  const left = anchor.left + menu.width <= win.width - EDGE ? anchor.left : anchor.right - menu.width;
+  return { left: Math.max(EDGE, left), top: down ? anchor.bottom + GAP : anchor.top - GAP - height, maxHeight };
 }
 
 /** Kleines Aktionsmenü (⋯) mit Tastaturbedienung */
@@ -33,28 +34,23 @@ export function ActionMenu({ label, items }: { label: string; items: ActionEntry
   const root = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
-  // Liste zur anderen Seite aufklappen, wenn sie sonst abgeschnitten würde (z. B. von der Seitenleiste)
   useLayoutEffect(() => {
     const el = list.current;
-    if (!open || !el) return;
-    el.style.left = '';
-    el.style.right = '';
-    const b = visibleBounds(el);
-    const r = el.getBoundingClientRect();
-    if (r.right > b.right) {
-      el.style.left = 'auto';
-      el.style.right = '0';
-    } else if (r.left < b.left) {
-      el.style.left = '0';
-      el.style.right = 'auto';
-    }
-    const after = el.getBoundingClientRect();
-    // Auch umgeklappt zu breit: an den sichtbaren Rand schieben
-    if (after.left < b.left || after.right > b.right) {
-      const anchor = root.current!.getBoundingClientRect();
-      el.style.right = 'auto';
-      el.style.left = `${Math.round(b.left - anchor.left + Math.max(0, (b.right - b.left - after.width) / 2))}px`;
-    }
+    if (!open || !el || !root.current) return;
+    const p = menuPosition(root.current.getBoundingClientRect(), { width: el.offsetWidth, height: el.scrollHeight }, { width: window.innerWidth, height: window.innerHeight });
+    el.style.left = `${p.left}px`;
+    el.style.top = `${p.top}px`;
+    el.style.maxHeight = `${p.maxHeight}px`;
+    // Rollt der Bereich mit dem Knopf, stünde das Menü daneben
+    const close = (e: Event) => {
+      if (e.type === 'resize' || (e.target as Node).contains(root.current)) setOpen(false);
+    };
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
   }, [open]);
 
   useEffect(() => {

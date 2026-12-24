@@ -62,7 +62,9 @@ import {
 import { createDemoFs, DEMO_FOLDER_NAME } from './demo';
 import { renderDocument } from './features/render';
 import { importSessionRecord, toSessionFile } from './features/session-file';
+import { readKnowledgeFile } from './features/knowledge-file';
 import { extractUpload, type UploadResult } from './features/upload';
+import type { ReadDocument } from '../state/features/knowledge-files';
 import { attachmentBlocks } from '../state/features/attachment-format';
 import type {
   CommandEntry,
@@ -240,6 +242,7 @@ export class AgentRuntime {
       gateway: this.deps.gateway,
       textCache: this.sessionTextCache(new IdbTextCache(this.deps.textCacheKV, { scope: () => this.workspaceKey() })),
       vectors: f.embeddings ? new IdbVectorStore(this.deps.vectorsKV, () => this.workspaceKey()) : undefined,
+      embeddingModel: this.config.embeddingModel,
     };
     this.personal.skills = this.settings.personalSkills;
     this.skills = new SkillRegistry([gatewaySkillSource(this.deps.gateway, this.config.skills), workspaceSkillSource(this.mount), this.personal]);
@@ -597,7 +600,8 @@ export class AgentRuntime {
 
   async send(input: string | ContentPart[], opts: import('@bh/agent-core').SendOptions = {}): Promise<void> {
     this.ensureIdle();
-    this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
+    // Wartet der Ordner noch auf die Freigabe, bleibt die Sitzung trotzdem seinem Projekt zugeordnet
+    if (this.folders.length) this.sessionFolders = this.folders.map(({ id, name, kind }) => ({ id, name, kind }));
     this.hostAbort = new AbortController();
     void this.deps.gateway.track({ type: 'message' });
     // Geplante Aufgabe mit /recherche: derselbe Weg wie beim Tippen, ohne Umweg über das Modell
@@ -1187,6 +1191,12 @@ export class AgentRuntime {
     const gateway = this.deps.gateway;
     const ocr = this.config.features.ocr ? (b64: string, mime: string) => gateway.ocr(b64, mime) : undefined;
     return extractUpload({ documents: this.deps.documents, ocr }, arg);
+  }
+
+  readKnowledgeFile(arg: { id: string; name: string; data: ArrayBuffer }, signal?: AbortSignal): Promise<ReadDocument> {
+    const gateway = this.deps.gateway;
+    const ocr = this.config.features.ocr ? (b64: string, mime: string, s?: AbortSignal) => gateway.ocr(b64, mime, s) : undefined;
+    return readKnowledgeFile({ documents: this.deps.documents, ocr }, arg, { signal, onPage: (done, total) => this.emit({ type: 'knowledge_ocr', id: arg.id, done, total }) });
   }
 
   renderDocument(arg: { format: 'docx' | 'pdf'; markdown: string; title?: string }): Promise<ArrayBuffer> {

@@ -58,7 +58,7 @@ but it triggers real tool calls. Try:
 In development mode everyone is signed in as an administrator, and the gateway only listens on `127.0.0.1`. Never expose
 this mode to a network.
 
-To use a real model, copy `apps/gateway/config.example.json` to `apps/gateway/config.json` and adjust it. The example is a
+To use a real model, open **Verwaltung → Modelle und Dienste** (administration) in the app, or copy `apps/gateway/config.example.json` to `apps/gateway/config.json` and adjust it. The example is a
 production configuration: for local use set `auth.mode` to `dev`, remove `publicUrl`, and remove the services you do not run.
 
 ## Running it for your organization

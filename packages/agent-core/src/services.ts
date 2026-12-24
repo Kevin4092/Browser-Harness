@@ -611,4 +611,6 @@ export interface Services {
   gateway?: GatewayClient;
   textCache?: TextCache;
   vectors?: VectorStore;
+  /** Embedding-Modell der gespeicherten Vektoren; wechselt es, werden sie neu berechnet */
+  embeddingModel?: string;
 }

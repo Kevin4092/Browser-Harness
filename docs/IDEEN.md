@@ -2,6 +2,24 @@
 
 Festgehalten, aber weder beschlossen noch eingeplant. Was umgesetzt wird, wandert in [PLAN.md](../PLAN.md).
 
+## Was sich Leute von solchen Werkzeugen wünschen
+
+Stand: 24.12.2026 · Status: Sammlung. Quellen sind vor allem die GitHub-Seiten von Open WebUI, LibreChat, OpenCode und Claude Code; die
+Zahlen dort sind zwischen Projekten nicht vergleichbar, Reddit war nicht erreichbar. Vieles Gewünschte ist schon da: Recherche mit
+Quellen, Rückfragen vor Änderungen, Office-Dateien, Skills, Kontingente.
+
+| Wunsch | Beleg | Stand hier |
+|---|---|---|
+| Projekte mit eigenen Anweisungen und Dateien | [LibreChat 4848](https://github.com/LibreChat-AI/LibreChat/issues/4848) | Projektauswahl in der Seitenleiste gebaut, Anweisungen über `ANWEISUNGEN.md` im Ordner |
+| Modelle vom Server erkennen | [OpenCode 6231](https://github.com/anomalyco/opencode/issues/6231) | gebaut („Modelle abrufen“ in der Verwaltung) |
+| MCP mit Anmeldung je Nutzer | [Open WebUI 14121](https://github.com/open-webui/open-webui/discussions/14121) | offen: Zugang gilt je Server für alle |
+| Rechte je Gruppe, auch für Modelle | [LibreChat 3137](https://github.com/LibreChat-AI/LibreChat/issues/3137) | offen, nur bei Modellen aus Plugins |
+| Bessere Suche in Dokumenten | [Open WebUI 1293](https://github.com/open-webui/open-webui/issues/1293) | teilweise; Dateien in Wissenssammlungen hochladen ist gebaut, offen ist ein Reranker |
+| Datenquellen wie SharePoint und Nextcloud | [Open WebUI 5872](https://github.com/open-webui/open-webui/issues/5872) | offen, nur Ordner und Netzlaufwerke |
+| Alte Gespräche automatisch löschen | [Open WebUI 4580](https://github.com/open-webui/open-webui/discussions/4580) | offen; Gespräche liegen nur im Browser |
+
+**Empfehlung:** als Nächstes Modelle je Gruppe freigeben.
+
 ## Eigener Browser neben dem Chat (z. B. für Confluence)
 
 Stand: 22.12.2026 · Status: Version 1 gebaut (Zweig `feature/server-browser`), Einrichtung in

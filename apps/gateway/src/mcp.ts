@@ -114,13 +114,13 @@ class McpConnection {
 
 export function mcpRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
-  const conns = new Map<string, McpConnection>();
-  const servers = new Map(ctx.config.mcpServers.map((s) => [s.name, s]));
+  // An den Eintrag gebunden: Ändert ihn die Verwaltung, entsteht eine neue Verbindung
+  const conns = new WeakMap<McpServerConfig, McpConnection>();
   const conn = (name: string): McpConnection | undefined => {
-    const s = servers.get(name);
+    const s = ctx.config.mcpServers.find((x) => x.name === name);
     if (!s) return undefined;
-    let c = conns.get(name);
-    if (!c) conns.set(name, (c = new McpConnection(s, ctx.fetch)));
+    let c = conns.get(s);
+    if (!c) conns.set(s, (c = new McpConnection(s, ctx.fetch)));
     return c;
   };
   const limit = bodyLimit({ maxSize: ctx.config.limits.jsonBodyBytes, onError: (c) => c.json(errorBody('Die Anfrage ist zu groß.'), 413) });

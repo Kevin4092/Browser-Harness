@@ -20,7 +20,7 @@ export function newFolderId(): string {
 export class RecentFolderStore {
   constructor(
     private kv: KV,
-    private max = 12,
+    private max = 40,
   ) {}
 
   async list(): Promise<RecentFolder[]> {

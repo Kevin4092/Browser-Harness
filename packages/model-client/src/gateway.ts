@@ -221,6 +221,8 @@ export interface GatewayConfig {
   permissions?: PermissionRuleSet;
   /** Modell für den Planmodus (z. B. größeres Modell), optional */
   planModel?: string;
+  /** Embedding-Modell; mit einem anderen berechnete Vektoren sind nicht vergleichbar */
+  embeddingModel?: string;
   /** Tiefe Recherche: gleichzeitige Modellanfragen je Lauf */
   research?: { parallel: number };
   /** Domains, die WebFetch abrufen darf (leer = alle öffentlichen) */
@@ -290,6 +292,21 @@ export interface KnowledgeEntrySummary {
   tags: string[];
   snippet: string;
   author: { id: string; name: string };
+  updated: number;
+}
+
+/** Herkunft der Einträge aus einer hochgeladenen Datei; der Dateiname folgt */
+export const UPLOADED_SOURCE = 'Hochgeladene Datei: ';
+
+export function uploadedFileName(source: string | undefined): string | null {
+  return source?.startsWith(UPLOADED_SOURCE) ? source.slice(UPLOADED_SOURCE.length) : null;
+}
+
+/** Hochgeladene Datei in einer Sammlung */
+export interface KnowledgeFile {
+  name: string;
+  /** Zahl der Einträge */
+  entries: number;
   updated: number;
 }
 
@@ -364,6 +381,8 @@ export class GatewayError extends Error {
   constructor(
     message: string,
     public status: number,
+    /** Art des Fehlers laut Gateway, z. B. "file_exists" */
+    public type?: string,
   ) {
     super(message);
     this.name = 'GatewayError';
@@ -406,8 +425,9 @@ export class GatewayClient {
   }
 
   private failure(message: string, status: number, data: unknown): GatewayError {
-    if (status === 409 && (data as any)?.error?.type === 'user_changed') this.onUserChanged?.();
-    return new GatewayError(message, status);
+    const type = (data as any)?.error?.type;
+    if (status === 409 && type === 'user_changed') this.onUserChanged?.();
+    return new GatewayError(message, status, typeof type === 'string' ? type : undefined);
   }
 
   private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
@@ -729,6 +749,20 @@ export class GatewayClient {
 
   deleteKnowledgeEntry(baseId: string, entryId: string): Promise<{ ok: true }> {
     return this.request('DELETE', `/api/knowledge/${encodeURIComponent(baseId)}/entries/${encodeURIComponent(entryId)}`);
+  }
+
+  /** Hochgeladene Dateien einer Sammlung */
+  knowledgeFiles(baseId: string): Promise<{ files: KnowledgeFile[] }> {
+    return this.request('GET', `/api/knowledge/${encodeURIComponent(baseId)}/files`);
+  }
+
+  /** Alle Einträge einer Datei auf einmal speichern. Gibt es sie schon, antwortet das Gateway ohne `replace` mit 409 (file_exists). */
+  saveKnowledgeFile(baseId: string, input: { name: string; entries: { title: string; content: string }[]; replace?: boolean }, signal?: AbortSignal): Promise<KnowledgeFile> {
+    return this.request('PUT', `/api/knowledge/${encodeURIComponent(baseId)}/files`, input, signal);
+  }
+
+  deleteKnowledgeFile(baseId: string, name: string): Promise<{ ok: true }> {
+    return this.request('DELETE', `/api/knowledge/${encodeURIComponent(baseId)}/files?name=${encodeURIComponent(name)}`);
   }
 
   searchKnowledge(query: string, opts: { baseIds?: string[]; limit?: number } = {}, signal?: AbortSignal): Promise<{ results: KnowledgeSearchResult[] }> {

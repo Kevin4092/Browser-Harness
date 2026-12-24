@@ -10,6 +10,7 @@ import { Composer } from '../ui/Composer';
 import { QuotaBanner } from '../ui/features/QuotaMeter';
 import { Conversation } from '../ui/Conversation';
 import { useApp } from '../ui/hooks';
+import { MissingFolders } from '../ui/ProjectMenu';
 import { PromptPanel } from '../ui/Prompts';
 import { SidePanel } from '../ui/SidePanel';
 import { StatusBar } from '../ui/StatusBar';
@@ -56,6 +57,7 @@ export function WorkView() {
         {empty ? <EmptyChat /> : <Conversation />}
         <div className="chat-bottom">
           <QuotaBanner />
+          <MissingFolders />
           {pending[0] ? <PromptPanel request={pending[0]} queued={pending.length - 1} /> : <Composer />}
           <StatusBar />
         </div>

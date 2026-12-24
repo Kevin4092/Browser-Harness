@@ -45,6 +45,8 @@ die wichtigsten Regeln, wie Kreide eingebaut ist und was für dieses Werkzeug da
   Umriss in Textfarbe, das Kästchen gefüllt.
 - **„Arbeitet …“** hat einen Punkt in Warnrot („läuft“), ebenso laufende Hintergrundaufgaben
   und das Mikrofon während der Aufnahme.
+- **Seitenleiste**: oben die Projektauswahl, darunter die Ziele, dann „Sitzungen“ oder „Dateien“ mit eigenem Rollbereich,
+  unten eine Zeile aus Wörtern. Ein Klick genügt überall; der zweite Klick eines Doppelklicks tut nichts.
 - **Verwaltung**: Kennzahlen frei ohne Kachel, im Verlauf ist nur der jüngste Tag gefüllt.
 
 ## Ton

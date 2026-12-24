@@ -23,7 +23,7 @@ export function Dialogs() {
     case 'skills':
       return <SkillsDialog onClose={close} />;
     case 'upload':
-      return <UploadDialog onClose={close} />;
+      return <UploadDialog add={dialog.add} onClose={close} />;
     case 'overview':
       return <OverviewDialog what={dialog.what} onClose={close} />;
     case 'revert':
@@ -311,7 +311,7 @@ function SkillsDialog({ onClose }: { onClose(): void }) {
   );
 }
 
-function UploadDialog({ onClose }: { onClose(): void }) {
+function UploadDialog({ add, onClose }: { add?: boolean; onClose(): void }) {
   const [busy, setBusy] = useState(false);
   return (
     <Dialog title="Ordner hochladen" onClose={onClose}>
@@ -330,7 +330,7 @@ function UploadDialog({ onClose }: { onClose(): void }) {
           onChange={async (e) => {
             const files = [...(e.target.files ?? [])];
             setBusy(true);
-            await app.uploadFolder(files);
+            await app.uploadFolder(files, { add });
             setBusy(false);
           }}
         />

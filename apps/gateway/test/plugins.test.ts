@@ -46,7 +46,7 @@ describe('Plugins', () => {
     const config = resolveConfig({}, GATEWAY_DIR, {});
     expect(await loadPlugins(config, {})).toEqual([]);
     const t = makeApp();
-    expect(t.ctx.config).toBe(t.config);
+    expect(t.ctx.config.models).toEqual(t.config.models);
   });
 
   it('überspringt fehlerhafte Plugins mit Meldung', async () => {

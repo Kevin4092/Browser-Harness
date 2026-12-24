@@ -86,7 +86,6 @@ function meterStream(src: ReadableStream<Uint8Array>, onEnd: (usage: Usage | und
 export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const cfg = ctx.config;
-  const byId = new Map(cfg.models.map((m) => [m.id, m]));
 
   r.get('/models', (c) =>
     c.json({
@@ -240,7 +239,7 @@ export function chatRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!body || !Array.isArray(body.messages)) return c.json(errorBody('"messages" fehlt.', 'invalid_request_error'), 400);
 
     const requested = typeof body.model === 'string' && body.model ? body.model : cfg.defaultModel;
-    const model = byId.get(requested);
+    const model = cfg.models.find((m) => m.id === requested);
     if (!model || !modelAllowed(model, user)) return c.json(errorBody(`Das Modell „${requested}“ ist nicht konfiguriert.`, 'invalid_request_error', 'model_not_found'), 404);
 
     const priority: Priority = c.req.header('x-bh-priority') === 'background' ? 'background' : 'interactive';

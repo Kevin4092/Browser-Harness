@@ -1,9 +1,10 @@
-import type { DirectoryUser, KnowledgeBase, KnowledgeEntry, KnowledgeMember, KnowledgeVisibility } from '@bh/model-client';
-import { ArrowLeft, Books, Buildings, Lock, MagnifyingGlass, PencilSimple, Plus, ShareNetwork, Trash, Users, UsersThree } from '@phosphor-icons/react';
-import { useEffect, useMemo, useState } from 'react';
+import { uploadedFileName, type DirectoryUser, type KnowledgeBase, type KnowledgeEntry, type KnowledgeMember, type KnowledgeVisibility } from '@bh/model-client';
+import { ArrowLeft, Books, Buildings, Lock, MagnifyingGlass, PencilSimple, Plus, ShareNetwork, Trash, UploadSimple, Users, UsersThree } from '@phosphor-icons/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { relativeTime } from '../agent/stores/folders';
 import { app } from '../state/app';
 import { Dialog } from '../ui/Dialog';
+import { UPLOAD_ACCEPT, UploadArea, UploadList } from '../ui/features/KnowledgeUploads';
 import { useApp, useAsync, useDebounced } from '../ui/hooks';
 import { Markdown } from '../ui/Markdown';
 
@@ -207,8 +208,9 @@ function BaseView({ base, onOpen, onNew, onEdit, onShare }: { base: KnowledgeBas
   const { data, error, loading, reload } = useAsync(() => app.gateway.knowledgeEntries(base.id, dq || undefined), [base.id, dq, base.updated]);
   const canWrite = base.myRole !== 'reader';
   const isOwner = base.myRole === 'owner';
+  const picker = useRef<HTMLInputElement>(null);
   return (
-    <section>
+    <UploadArea base={base} enabled={canWrite}>
       <header className="kb-head">
         <h2 className="page-title">{base.name}</h2>
         {base.description && <p className="kb-desc">{base.description}</p>}
@@ -221,6 +223,24 @@ function BaseView({ base, onOpen, onNew, onEdit, onShare }: { base: KnowledgeBas
             <button type="button" className="btn btn-primary" onClick={onNew}>
               <Plus size={16} aria-hidden /> Neuer Eintrag
             </button>
+          )}
+          {canWrite && (
+            <>
+              <button type="button" className="btn" onClick={() => picker.current?.click()}>
+                <UploadSimple size={16} aria-hidden /> Dateien hochladen
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                accept={UPLOAD_ACCEPT}
+                onChange={(e) => {
+                  void app.uploadKnowledge(base.id, [...(e.target.files ?? [])]);
+                  e.target.value = '';
+                }}
+              />
+            </>
           )}
           {isOwner && (
             <button type="button" className="btn" onClick={onShare}>
@@ -252,6 +272,7 @@ function BaseView({ base, onOpen, onNew, onEdit, onShare }: { base: KnowledgeBas
           )}
         </div>
       </header>
+      <UploadList baseId={base.id} />
       <label className="side-search kb-search">
         <MagnifyingGlass size={14} aria-hidden />
         <input type="search" placeholder={`In „${base.name}“ suchen`} aria-label={`In ${base.name} suchen`} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -265,7 +286,7 @@ function BaseView({ base, onOpen, onNew, onEdit, onShare }: { base: KnowledgeBas
           </button>
         </p>
       )}
-      {data && !data.entries.length && <p className="quiet">{dq ? 'Nichts gefunden.' : canWrite ? 'Noch leer.' : 'Noch leer.'}</p>}
+      {data && !data.entries.length && <p className="quiet">{dq ? 'Nichts gefunden.' : canWrite ? 'Noch leer. Leg einen Eintrag an oder zieh Dateien hierher.' : 'Noch leer.'}</p>}
       <ul className="entries">
         {data?.entries.map((e) => (
           <li key={e.id}>
@@ -280,7 +301,7 @@ function BaseView({ base, onOpen, onNew, onEdit, onShare }: { base: KnowledgeBas
           </li>
         ))}
       </ul>
-    </section>
+    </UploadArea>
   );
 }
 
@@ -333,10 +354,37 @@ function EntryView({ base, entryId, onBack, onEdit }: { base: KnowledgeBase; ent
                 <Trash size={16} aria-hidden /> Löschen
               </button>
             )}
+            {canWrite && <DeleteFile base={base} source={data.source} onDone={onBack} />}
           </div>
         </>
       )}
     </article>
+  );
+}
+
+/** Eine Datei kann viele Einträge haben: alle auf einmal löschen */
+function DeleteFile({ base, source, onDone }: { base: KnowledgeBase; source?: string; onDone(): void }) {
+  const name = uploadedFileName(source);
+  const { data } = useAsync(() => (name === null ? Promise.resolve(null) : app.gateway.knowledgeFiles(base.id)), [base.id, name]);
+  const count = data?.files.find((f) => f.name === name)?.entries ?? 0;
+  if (name === null || count < 2) return null;
+  return (
+    <button
+      type="button"
+      className="btn btn-quiet is-danger"
+      onClick={async () => {
+        if (!confirm(`„${name}“ mit allen ${count} Einträgen löschen?`)) return;
+        try {
+          await app.gateway.deleteKnowledgeFile(base.id, name);
+          void app.loadKnowledge();
+          onDone();
+        } catch (e) {
+          app.toast((e as Error).message, 'error');
+        }
+      }}
+    >
+      <Trash size={16} aria-hidden /> Ganze Datei löschen
+    </button>
   );
 }
 

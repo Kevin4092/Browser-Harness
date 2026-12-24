@@ -9,7 +9,7 @@ import { ATTACH_LIMITS } from '../../state/features/attachments';
 export interface UploadDeps {
   documents?: DocumentService;
   /** Texterkennung für Bilder; fehlt, wenn auf dem Server keine OCR eingerichtet ist */
-  ocr?: (base64: string, mime: string) => Promise<{ text: string }>;
+  ocr?: (base64: string, mime: string, signal?: AbortSignal) => Promise<{ text: string }>;
 }
 
 export interface UploadResult {
@@ -19,11 +19,11 @@ export interface UploadResult {
   pages?: number;
 }
 
-function looksBinary(bytes: Uint8Array): boolean {
+export function looksBinary(bytes: Uint8Array): boolean {
   return bytes.subarray(0, 8000).includes(0);
 }
 
-function decodeText(bytes: Uint8Array): string {
+export function decodeText(bytes: Uint8Array): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, '');
   } catch {
@@ -31,13 +31,13 @@ function decodeText(bytes: Uint8Array): string {
   }
 }
 
-function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
 
-function imageMime(name: string, head: Uint8Array): string {
+export function imageMime(name: string, head: Uint8Array): string {
   if (head[0] === 0x89 && head[1] === 0x50) return 'image/png';
   if (head[0] === 0xff && head[1] === 0xd8) return 'image/jpeg';
   if (head[0] === 0x47 && head[1] === 0x49) return 'image/gif';

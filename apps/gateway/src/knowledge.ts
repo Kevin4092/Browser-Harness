@@ -6,23 +6,30 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import type {
-  DirectoryUser,
-  GatewayUser,
-  KnowledgeBase,
-  KnowledgeEntry,
-  KnowledgeEntrySummary,
-  KnowledgeMember,
-  KnowledgeRole,
-  KnowledgeSearchResult,
-  KnowledgeVisibility,
+import {
+  uploadedFileName,
+  UPLOADED_SOURCE,
+  type DirectoryUser,
+  type GatewayUser,
+  type KnowledgeBase,
+  type KnowledgeEntry,
+  type KnowledgeEntrySummary,
+  type KnowledgeFile,
+  type KnowledgeMember,
+  type KnowledgeRole,
+  type KnowledgeSearchResult,
+  type KnowledgeVisibility,
 } from '@bh/model-client';
 import type { AppEnv, Ctx } from './context.js';
 import { errorBody } from './context.js';
 import type { Sql } from './db.js';
 import { hasCompanyAccess } from './auth.js';
-import { backfillVectors, findHit, fold, ftsIndex, ftsRemove, ftsSearch, ftsSync, removeVectors, rrf, scheduleIndexing, searchTerms, snippetAt, vectorSearch } from './knowledge-search.js';
+import { findHit, fold, ftsIndex, ftsRemove, ftsSearch, ftsSync, removeVectors, rrf, scheduleIndexing, searchTerms, snippetAt, vectorSearch } from './knowledge-search.js';
 
+/** Höchstzahl der Einträge je Sammlung und je hochgeladener Datei */
+const MAX_ENTRIES = 5000;
+const MAX_FILE_ENTRIES = 1000;
+const FULL = `Die Sammlung ist voll (höchstens ${MAX_ENTRIES} Einträge).`;
 const NO_COMPANY = 'Mit deinem Konto kannst du nichts firmenweit freigeben.';
 const VIS: KnowledgeVisibility[] = ['private', 'shared', 'department', 'company'];
 const RANK: Record<KnowledgeRole, number> = { reader: 1, editor: 2, owner: 3 };
@@ -125,7 +132,6 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     await abgeglichen();
     await next();
   });
-  setTimeout(() => backfillVectors(ctx), 500).unref(); // fehlende Vektoren im Hintergrund nachziehen
   /** Volltext neu, alte Vektoren weg; gehört in die Transaktion, die den Eintrag schreibt */
   const reindex = async (t: Sql, id: string): Promise<EntryRow> => {
     const row = (await t.get<EntryRow>('SELECT * FROM kb_entries WHERE id = ?', id))!;
@@ -378,6 +384,22 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
     return { title, content: b.content, tags, ...(typeof b.source === 'string' && b.source ? { source: b.source.slice(0, 300) } : {}) };
   }
 
+  const countEntries = async (t: Sql, baseId: string) => (await t.get<{ n: number }>('SELECT COUNT(*) AS n FROM kb_entries WHERE base_id = ?', baseId))!.n;
+
+  const insertEntry = async (t: Sql, baseId: string, id: string, e: Exclude<ReturnType<typeof cleanEntry>, string>, u: GatewayUser, at: number): Promise<EntryRow> => {
+    await t.run(
+      'INSERT INTO kb_entries(id,base_id,title,content,tags,source,author_id,author_name,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      id, baseId, e.title, e.content, JSON.stringify(e.tags), e.source ?? null, u.id, u.name, at, at,
+    );
+    return reindex(t, id);
+  };
+
+  const removeEntry = async (t: Sql, id: string): Promise<void> => {
+    await t.run('DELETE FROM kb_entries WHERE id = ?', id);
+    await ftsRemove(t, id);
+    await removeVectors(t, id);
+  };
+
   r.post('/:id/entries', json, async (c) => {
     const early = await access(c, db, 'editor');
     if (early instanceof Response) return early;
@@ -391,16 +413,11 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
       // Unter der Sperre erneut: die Sammlung kann inzwischen gelöscht sein, sonst bliebe ein verwaister Eintrag
       const a = await access(c, t, 'editor');
       if (a instanceof Response) return a;
-      const { n } = (await t.get<{ n: number }>('SELECT COUNT(*) AS n FROM kb_entries WHERE base_id = ?', a.b.id))!;
-      if (n >= 5000) return c.json(errorBody('Die Sammlung enthält bereits 5000 Einträge.'), 413);
-      await t.run(
-        'INSERT INTO kb_entries(id,base_id,title,content,tags,source,author_id,author_name,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)',
-        id, a.b.id, e.title, e.content, JSON.stringify(e.tags), e.source ?? null, u.id, u.name, now, now,
-      );
-      row = await reindex(t, id);
+      if ((await countEntries(t, a.b.id)) >= MAX_ENTRIES) return c.json(errorBody(FULL), 413);
+      row = await insertEntry(t, a.b.id, id, e, u, now);
       return c.json(fullEntry(row), 201);
     });
-    if (row) scheduleIndexing(ctx, row);
+    if (row) scheduleIndexing(ctx, [row]);
     return res;
   });
 
@@ -420,7 +437,7 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
       row = await reindex(t, old.id);
       return c.json(fullEntry(row));
     });
-    if (row) scheduleIndexing(ctx, row);
+    if (row) scheduleIndexing(ctx, [row]);
     return res;
   });
 
@@ -430,9 +447,76 @@ export function knowledgeRoutes(ctx: Ctx): Hono<AppEnv> {
       if (a instanceof Response) return a;
       const old = await entryOf(c, t, a.b.id);
       if (!old) return c.json(errorBody('Eintrag nicht gefunden.'), 404);
-      await t.run('DELETE FROM kb_entries WHERE id = ?', old.id);
-      await ftsRemove(t, old.id);
-      await removeVectors(t, old.id);
+      await removeEntry(t, old.id);
+      return c.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------- Hochgeladene Dateien
+  // Eine Datei ist die Gruppe der Einträge mit derselben Herkunft. Sie wird immer ganz gespeichert, ersetzt oder gelöscht.
+  // Den Text liest der Browser aus; die Datei selbst kommt nie hier an.
+  const fileName = (v: unknown): string | null => {
+    const name = typeof v === 'string' ? v.normalize('NFC').trim() : '';
+    return name && name.length <= 255 && !/[\u0000-\u001f]/.test(name) ? name : null;
+  };
+  const BAD_NAME = '"name" fehlt oder ist kein gültiger Dateiname.';
+  const fileEntries = async (t: Sql, baseId: string, name: string) => (await t.all<{ id: string }>('SELECT id FROM kb_entries WHERE base_id = ? AND source = ?', baseId, UPLOADED_SOURCE + name)).map((e) => e.id);
+
+  r.get('/:id/files', async (c) => {
+    const a = await access(c, db, 'reader');
+    if (a instanceof Response) return a;
+    const rows = await db.all<{ source: string; n: number; u: number }>('SELECT source, COUNT(*) AS n, MAX(updated) AS u FROM kb_entries WHERE base_id = ? AND source IS NOT NULL GROUP BY source ORDER BY source', a.b.id);
+    const files: KnowledgeFile[] = [];
+    for (const row of rows) {
+      const name = uploadedFileName(row.source);
+      if (name !== null) files.push({ name, entries: row.n, updated: row.u });
+    }
+    return c.json({ files });
+  });
+
+  const text = bodyLimit({ maxSize: ctx.config.limits.fileBodyBytes, onError: (c) => c.json(errorBody('Der Text der Datei ist zu groß.'), 413) });
+  r.put('/:id/files', text, async (c) => {
+    const early = await access(c, db, 'editor');
+    if (early instanceof Response) return early;
+    const u = c.get('user')!;
+    const b = await readJson(c);
+    const name = fileName(b?.name);
+    if (!name) return c.json(errorBody(BAD_NAME), 400);
+    if (!Array.isArray(b.entries) || !b.entries.length || b.entries.length > MAX_FILE_ENTRIES) return c.json(errorBody(`"entries" muss 1 bis ${MAX_FILE_ENTRIES} Einträge enthalten.`), 400);
+    const list: Exclude<ReturnType<typeof cleanEntry>, string>[] = [];
+    for (const raw of b.entries) {
+      const e = cleanEntry({ title: raw?.title, content: raw?.content, source: UPLOADED_SOURCE + name });
+      if (typeof e === 'string') return c.json(errorBody(e), 400);
+      list.push(e);
+    }
+    const now = Date.now();
+    let rows: EntryRow[] = [];
+    const res = await locked(c, async (t) => {
+      const a = await access(c, t, 'editor');
+      if (a instanceof Response) return a;
+      const old = await fileEntries(t, a.b.id, name);
+      if (old.length && b.replace !== true) return c.json(errorBody(`„${name}“ gibt es in dieser Sammlung schon.`, 'file_exists'), 409);
+      if ((await countEntries(t, a.b.id)) - old.length + list.length > MAX_ENTRIES) return c.json(errorBody(FULL), 413);
+      for (const id of old) await removeEntry(t, id);
+      const added: EntryRow[] = [];
+      // Die Liste zeigt das Neueste zuerst: Mit absteigenden Zeiten steht der erste Teil oben
+      for (const [i, e] of list.entries()) added.push(await insertEntry(t, a.b.id, crypto.randomUUID(), e, u, now - i));
+      rows = added;
+      return c.json({ name, entries: list.length, updated: now } satisfies KnowledgeFile, old.length ? 200 : 201);
+    });
+    scheduleIndexing(ctx, rows);
+    return res;
+  });
+
+  r.delete('/:id/files', (c) =>
+    locked(c, async (t) => {
+      const a = await access(c, t, 'editor');
+      if (a instanceof Response) return a;
+      const name = fileName(c.req.query('name'));
+      if (!name) return c.json(errorBody(BAD_NAME), 400);
+      const old = await fileEntries(t, a.b.id, name);
+      if (!old.length) return c.json(errorBody('Datei nicht gefunden.'), 404);
+      for (const id of old) await removeEntry(t, id);
       return c.json({ ok: true });
     }),
   );

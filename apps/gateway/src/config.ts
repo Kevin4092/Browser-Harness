@@ -103,6 +103,8 @@ export interface ResolvedConfig {
   images?: { baseUrl: string; apiKey?: string; model: string; size: string; tokenCost: number; headers: Record<string, string> };
   stt?: { baseUrl: string; apiKey?: string; model: string; headers: Record<string, string> };
   tts?: { baseUrl: string; apiKey?: string; model: string; voice: string; headers: Record<string, string> };
+  /** Modelle und Dienste dürfen in der Verwaltung geändert werden; false = nur diese Datei gilt */
+  editServices: boolean;
   announcements: Announcement[];
   /**
    * Office-Editor (Euro-Office Document Server): url aus Sicht des Browsers, internalUrl aus Sicht des Gateways,
@@ -177,22 +179,10 @@ function resolvePath(base: string, p: unknown, fallback: string): string {
   return s ? path.resolve(base, s) : fallback;
 }
 
-/** Wandelt die rohe Konfiguration in die geprüfte, vollständige Form um. */
-export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, envIn: NodeJS.ProcessEnv = process.env): ResolvedConfig {
-  const env = envIn;
-  const raw = expandEnv(rawIn, env) as Raw;
+export type ModelSettings = Pick<ResolvedConfig, 'models' | 'defaultModel' | 'smallModel' | 'planModel'> & { testEnabled: boolean };
 
-  const port = Number(env.BH_PORT) || num(raw.port, 8787);
-  const publicUrl = (env.BH_PUBLIC_URL || str(raw.publicUrl) || `http://localhost:${port}`).replace(/\/$/, '');
-  const authRaw: Raw = raw.auth ?? {};
-  const mode = authMode(env.BH_AUTH_MODE || authRaw.mode);
-
-  const sessionSecret = env.BH_SESSION_SECRET || str(raw.sessionSecret) || '';
-  if (mode === 'oidc' && sessionSecret.length < 32) {
-    throw new Error('Für die OIDC-Anmeldung muss BH_SESSION_SECRET (mindestens 32 Zeichen) gesetzt sein, z. B. mit `openssl rand -hex 32`.');
-  }
-
-  // Modelle
+/** Modelle samt Auswahl; auch für die Einstellungen aus der Verwaltung (services.ts) */
+export function resolveModels(raw: Raw): ModelSettings {
   const models: ModelEntry[] = [];
   for (const m of Array.isArray(raw.models) ? (raw.models as Raw[]) : []) {
     const id = str(m.id);
@@ -215,13 +205,60 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     const profile = profileFor(TEST_MODEL_ID, raw.testModel?.profile);
     models.push({ id: TEST_MODEL_ID, label: profile.label, upstreamModel: TEST_MODEL_ID, headers: {}, profile, isTest: true });
   }
-  const ids = new Set(models.map((m) => m.id));
-  const defaultModel = ids.has(str(raw.defaultModel) ?? '') ? str(raw.defaultModel)! : models[0]!.id;
-  const smallRaw = str(raw.smallModel);
-  const smallModel = smallRaw && ids.has(smallRaw) ? smallRaw : undefined;
+  const known = (v: unknown): string | undefined => models.find((m) => m.id === str(v))?.id;
+  return { models, defaultModel: known(raw.defaultModel) ?? models[0]!.id, smallModel: known(raw.smallModel), planModel: known(raw.planModel), testEnabled };
+}
 
+export type ServiceSettings = Pick<ResolvedConfig, 'embedding' | 'ocr' | 'images' | 'stt' | 'tts' | 'searxngUrl' | 'mcpServers'>;
+
+/** Zusatzdienste; auch für die Einstellungen aus der Verwaltung (services.ts) */
+export function resolveServices(raw: Raw): ServiceSettings {
   const ocrRaw: Raw | undefined = raw.ocr && typeof raw.ocr === 'object' ? raw.ocr : undefined;
-  const embRaw: Raw | undefined = raw.embedding && typeof raw.embedding === 'object' ? raw.embedding : undefined;
+  return {
+    mcpServers: (Array.isArray(raw.mcpServers) ? (raw.mcpServers as Raw[]) : [])
+      .filter((s) => str(s.name) && str(s.url))
+      .map((s) => ({ name: str(s.name)!, description: str(s.description) ?? '', url: str(s.url)!, headers: strMap(s.headers) })),
+    searxngUrl: str(raw.searxngUrl)?.replace(/\/$/, ''),
+    embedding:
+      svc(raw.embedding)
+        ? { baseUrl: str(raw.embedding.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.embedding.apiKey), model: str(raw.embedding.model) ?? 'embedding', headers: strMap(raw.embedding.headers) }
+        : undefined,
+    ocr:
+      ocrRaw && (str(ocrRaw.baseUrl) || str(ocrRaw.url))
+        ? {
+            adapter: ocrRaw.adapter === 'http' ? 'http' : 'openai-vision',
+            baseUrl: str(ocrRaw.baseUrl)?.replace(/\/$/, ''),
+            apiKey: str(ocrRaw.apiKey),
+            model: str(ocrRaw.model),
+            prompt:
+              str(ocrRaw.prompt) ??
+              'Lies den gesamten Text im Bild und gib ihn originalgetreu wieder, in natürlicher Lesereihenfolge. Tabellen als Markdown-Tabelle. Keine Erklärungen, nur der Text.',
+            url: str(ocrRaw.url),
+            headers: strMap(ocrRaw.headers),
+          }
+        : undefined,
+    images: svc(raw.images) ? { baseUrl: str(raw.images.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.images.apiKey), model: str(raw.images.model) ?? 'image', size: str(raw.images.size) ?? '1024x1024', tokenCost: num(raw.images.tokenCost, 1000), headers: strMap(raw.images.headers) } : undefined,
+    stt: svc(raw.stt) ? { baseUrl: str(raw.stt.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.stt.apiKey), model: str(raw.stt.model) ?? 'whisper-1', headers: strMap(raw.stt.headers) } : undefined,
+    tts: svc(raw.tts) ? { baseUrl: str(raw.tts.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.tts.apiKey), model: str(raw.tts.model) ?? 'tts-1', voice: str(raw.tts.voice) ?? 'alloy', headers: strMap(raw.tts.headers) } : undefined,
+  };
+}
+
+/** Wandelt die rohe Konfiguration in die geprüfte, vollständige Form um. */
+export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, envIn: NodeJS.ProcessEnv = process.env): ResolvedConfig {
+  const env = envIn;
+  const raw = expandEnv(rawIn, env) as Raw;
+
+  const port = Number(env.BH_PORT) || num(raw.port, 8787);
+  const publicUrl = (env.BH_PUBLIC_URL || str(raw.publicUrl) || `http://localhost:${port}`).replace(/\/$/, '');
+  const authRaw: Raw = raw.auth ?? {};
+  const mode = authMode(env.BH_AUTH_MODE || authRaw.mode);
+
+  const sessionSecret = env.BH_SESSION_SECRET || str(raw.sessionSecret) || '';
+  if (mode === 'oidc' && sessionSecret.length < 32) {
+    throw new Error('Für die OIDC-Anmeldung muss BH_SESSION_SECRET (mindestens 32 Zeichen) gesetzt sein, z. B. mit `openssl rand -hex 32`.');
+  }
+
+  const { models, defaultModel, smallModel, planModel, testEnabled } = resolveModels(raw);
   const q: Raw = raw.quotas ?? {};
   const l: Raw = raw.limits ?? {};
   const wf: Raw = raw.webFetch ?? {};
@@ -257,32 +294,9 @@ export function resolveConfig(rawIn: Raw = {}, baseDir: string = GATEWAY_DIR, en
     extensionsDir: resolvePath(baseDir, raw.extensionsDir, path.join(GATEWAY_DIR, 'extensions')),
     permissions: validatePermissions(raw.permissions),
     hooks: validateHooks(raw.hooks, 'Firma'),
-    planModel: str(raw.planModel) && ids.has(str(raw.planModel)!) ? str(raw.planModel) : undefined,
-    mcpServers: (Array.isArray(raw.mcpServers) ? (raw.mcpServers as Raw[]) : [])
-      .filter((s) => str(s.name) && str(s.url))
-      .map((s) => ({ name: str(s.name)!, description: str(s.description) ?? '', url: str(s.url)!, headers: strMap(s.headers) })),
-    searxngUrl: (env.BH_SEARXNG_URL || str(raw.searxngUrl))?.replace(/\/$/, ''),
-    embedding:
-      embRaw && str(embRaw.baseUrl)
-        ? { baseUrl: str(embRaw.baseUrl)!.replace(/\/$/, ''), apiKey: str(embRaw.apiKey), model: str(embRaw.model) ?? 'embedding', headers: strMap(embRaw.headers) }
-        : undefined,
-    ocr:
-      ocrRaw && (str(ocrRaw.baseUrl) || str(ocrRaw.url))
-        ? {
-            adapter: ocrRaw.adapter === 'http' ? 'http' : 'openai-vision',
-            baseUrl: str(ocrRaw.baseUrl)?.replace(/\/$/, ''),
-            apiKey: str(ocrRaw.apiKey),
-            model: str(ocrRaw.model),
-            prompt:
-              str(ocrRaw.prompt) ??
-              'Lies den gesamten Text im Bild und gib ihn originalgetreu wieder, in natürlicher Lesereihenfolge. Tabellen als Markdown-Tabelle. Keine Erklärungen, nur der Text.',
-            url: str(ocrRaw.url),
-            headers: strMap(ocrRaw.headers),
-          }
-        : undefined,
-    images: svc(raw.images) ? { baseUrl: str(raw.images.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.images.apiKey), model: str(raw.images.model) ?? 'image', size: str(raw.images.size) ?? '1024x1024', tokenCost: num(raw.images.tokenCost, 1000), headers: strMap(raw.images.headers) } : undefined,
-    stt: svc(raw.stt) ? { baseUrl: str(raw.stt.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.stt.apiKey), model: str(raw.stt.model) ?? 'whisper-1', headers: strMap(raw.stt.headers) } : undefined,
-    tts: svc(raw.tts) ? { baseUrl: str(raw.tts.baseUrl)!.replace(/\/$/, ''), apiKey: str(raw.tts.apiKey), model: str(raw.tts.model) ?? 'tts-1', voice: str(raw.tts.voice) ?? 'alloy', headers: strMap(raw.tts.headers) } : undefined,
+    planModel,
+    ...resolveServices({ ...raw, searxngUrl: env.BH_SEARXNG_URL || raw.searxngUrl }),
+    editServices: raw.editServices !== false,
     announcements: validateAnnouncements(raw.announcements) ?? [],
     officeEditor: resolveOfficeEditor(raw.officeEditor, publicUrl, env),
     serverBrowser: resolveServerBrowser(raw.serverBrowser, env),

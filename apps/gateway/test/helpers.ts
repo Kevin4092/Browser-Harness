@@ -45,9 +45,9 @@ export function makeApp(raw: Record<string, any> = {}, deps: Omit<AppOptions, 'c
   );
   const made = createApp({ config, ...deps });
   apps.push(made);
-  const { app, ctx, close } = made;
+  const { app, ctx, services, close } = made;
   const fetchImpl = ((url: any, init?: any) => app.request(url, init)) as typeof fetch;
-  return { app, ctx, config, fetchImpl, close };
+  return { app, ctx, services, config, fetchImpl, close };
 }
 
 export const BASE = 'http://localhost';

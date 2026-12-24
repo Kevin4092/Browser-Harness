@@ -88,6 +88,7 @@ Relative Pfade gelten relativ zur Konfigurationsdatei.
 | `limits` | Größenlimits für Anfragen und Nutzerdaten; `officeHeldBytes`: Dokumente, die das Gateway für den Office-Editor zusammen im Arbeitsspeicher hält (Standard 512 MB) |
 | `static` | `webDir`, `officeDir`, `pyodideDir`, `fontsDir` (Hausschriften) |
 | `officeEditor` | `url` (aus Sicht des Browsers), `internalUrl` (aus Sicht des Gateways), `gatewayUrl` (Gateway aus Sicht des Editors), `secret` (mind. 32 Zeichen). Ohne `url` ist der Editor aus. Siehe Abschnitt „Office-Editor (Euro-Office)“ |
+| `editServices` | `false`: Modelle und Dienste gelten nur aus dieser Datei und lassen sich in der Verwaltung nicht ändern (Standard `true`) |
 | `cors.origins` | Standard leer (kein CORS). Nur füllen, wenn eine andere Herkunft zugreifen muss |
 | `stats` | `minGroupSize` (Abteilungen unter dieser Personenzahl werden zusammengefasst), `retentionDays` (gilt auch für die Zählung der Rückmeldungen) |
 | `feedback` | `casesEnabled`: Nutzer dürfen Fälle (Frage und Antwort) einreichen (Standard `false`; erst nach Freigabe durch Betriebsrat und Datenschutz einschalten, siehe Abschnitt 7). Das anonyme Zählen ist davon unabhängig immer an. `caseRetentionDays`: Tage, nach denen eingereichte Rückmeldefälle gelöscht werden (Standard 180, mindestens 1) |
@@ -98,6 +99,24 @@ Umgebungsvariablen: `BH_CONFIG`, `BH_PORT`, `BH_HOST`, `BH_PUBLIC_URL`, `BH_DATA
 
 Eigene Erweiterungen des Betreibers (`BH_PLUGINS_DIR`, `BH_PLUGINS_KEY`, `BH_PLUGINS_DATA_DIR`): siehe `docs/PLUGINS.md`. Die Werte der
 Plugins liegen unter `<dataDir>/plugins` und gehören zur Sicherung, `BH_PLUGINS_KEY` ebenfalls, aber getrennt davon aufbewahren.
+
+### Modelle und Dienste in der Verwaltung
+
+Modelle, Embedding, Websuche, OCR, Sprache, Bilder und MCP-Server lassen sich auch in der Web-App eintragen und testen: **Verwaltung →
+Modelle und Dienste** (Rolle `admin`). Das gilt sofort, ohne Neustart, bei mehreren Instanzen nach wenigen Sekunden. Offene Fenster
+übernehmen es beim nächsten Laden.
+
+- **Vorrang:** Was in der Verwaltung gespeichert ist, geht vor der Datei (und vor `BH_SEARXNG_URL`), und zwar bereichsweise: alle Modelle
+  zusammen, jeder Dienst einzeln, alle MCP-Server zusammen. Spätere Änderungen an diesem Bereich in der Datei wirken erst wieder nach
+  „Auf Konfigurationsdatei zurücksetzen“ bzw. „Zurücksetzen“. Die Seite zeigt, was aus der Datei kommt.
+- **Schlüssel** liegen in der Datenbank, verschlüsselt mit einem aus `BH_SESSION_SECRET` abgeleiteten Schlüssel, und werden nie wieder
+  angezeigt. Ändert sich `BH_SESSION_SECRET`, müssen sie neu eingetragen werden. Im Entwicklungsmodus ohne dieses Geheimnis liegen sie
+  unverschlüsselt. Zeigt eine Adresse auf einen anderen Server, verlangt die Seite den Schlüssel neu. `${NAME}` wird hier nicht ersetzt.
+- **Testen** schickt eine echte Anfrage, bei Bildern wird also ein Bild erzeugt. Bei Modellen prüft der Test auch Werkzeugaufrufe.
+- **Anderes Embedding-Modell:** Das Gateway berechnet die Vektoren aller Wissenseinträge neu. Den Index freigegebener Ordner erneuert die
+  Web-App bei der nächsten Suche oder mit `/index`.
+- **Nur die Datei:** Wer `admin` ist, kann damit festlegen, an welchen Server Gespräche gehen. Soll das allein der Betrieb entscheiden, setz
+  `"editServices": false`. Dann gilt ausschließlich die Datei, und die Seite zeigt die Werte nur an.
 
 Änderungen an der Konfigurationsdatei werden nach einem Neustart wirksam (`docker compose restart gateway`). Anweisungsdateien und
 Skills werden bei jeder Anfrage neu gelesen.
@@ -140,6 +159,14 @@ schreiben darf, könnte darüber Rückfragen abschalten oder Skripte starten. De
 - MCP-Server liefern zusätzlich Ressourcen und Prompts (`/api/mcp/:server/resources/list|read`, `prompts/list|get`).
 
 ## Assistenten, Ankündigungen, Bilder und Sprache
+
+**Dateien in Wissenssammlungen:** Wer in einer Sammlung schreiben darf, lädt dort PDF-, Office-, OpenDocument-, E-Mail-, Bild- und
+Textdateien hoch (je höchstens 50 MB). Den Text liest der Browser aus; das Gateway bekommt nur ihn, nicht die Datei.
+- Lange Dokumente werden in Einträge von rund 24.000 Zeichen geteilt, bei PDFs nach Seiten. Eine Sammlung fasst 5000 Einträge.
+- Alle Einträge einer Datei tragen die Quelle „Hochgeladene Datei: <Name>“ und werden zusammen gespeichert, ersetzt oder gelöscht. Beim
+  Ersetzen gehen von Hand geänderte Einträge dieser Datei verloren; andere Einträge der Sammlung bleiben.
+- PDF-Seiten ohne Text gehen einzeln durch die Texterkennung (`ocr`), höchstens 500 je Datei. Ohne `ocr` lehnt die App reine Scans ab.
+- Mit `embedding` berechnet das Gateway die Vektoren danach im Hintergrund, einen Eintrag nach dem anderen.
 
 **Assistenten** sind eigene Systemprompts (Rolle, Ton, Vorgehen) mit optionalen Wissenssammlungen, Werkzeugen und Startvorschlägen.
 - Nutzer legen eigene (`private`) oder Abteilungsassistenten (`department`, Abteilung des Besitzers) an; Firmenassistenten (`company`) nur Administratoren.
@@ -516,7 +543,7 @@ Eintrag in `models`:
   "profile": { "contextWindow": 131072, "maxOutputTokens": 8192, "vision": false, "temperature": 0.6, "topP": 0.95, "thinking": false } }
 ```
 
-Danach `defaultModel` auf `qwen` setzen, Gateway neu starten und in der Web-App eine Aufgabe ausprobieren. Der Eintrag `smallModel` kann
+Statt in der Datei geht das auch unter **Verwaltung → Modelle und Dienste**, samt Verbindungstest. In der Datei danach `defaultModel` auf `qwen` setzen, Gateway neu starten und in der Web-App eine Aufgabe ausprobieren. Der Eintrag `smallModel` kann
 auf ein kleineres, schnelleres Modell zeigen. Das Testmodell bleibt wählbar, solange `testModel.enabled` nicht auf `false` steht.
 
 Der Umstieg auf ein neues Modell (z. B. Qwen 4) ist ein neuer Eintrag mit eigenem Profil und danach ein Evaluationslauf (`npm run evals`).
@@ -592,7 +619,8 @@ für mehrere Instanzen hinter einem Verteiler müsste sie ausgelagert werden (de
   enthält nur Methode, Pfad (ohne Query), Statuscode und Dauer.
 - In der Datenbank stehen: persönliche Daten, die Nutzer selbst ablegen (Gedächtnis, Einstellungen), Wissenssammlungen samt Einträgen (von Nutzern
   angelegt, mit Freigaben), ein Verzeichnis von Name und Abteilung für die Kollegensuche, Verbrauchszähler, die Zählung der
-  Rückmeldungen und die freiwillig eingereichten Rückmeldefälle (die einzige Stelle, an der Gesprächsinhalte auf dem Gateway liegen).
+  Rückmeldungen, die in der Verwaltung eingetragenen Modelle und Dienste und die freiwillig eingereichten Rückmeldefälle (die einzige
+  Stelle, an der Gesprächsinhalte auf dem Gateway liegen).
 - Verbrauchszähler je Nutzer und Tag (Token, Anzahl Anfragen) dienen der Kontingentprüfung. Ausgegeben wird davon einzeln nur der eigene
   Wert von heute an den Nutzer selbst (`GET /api/me/usage`), nie an Dritte und nie als Verlauf.
 - Ist der Office-Editor eingeschaltet, laufen geöffnete Dokumente vorübergehend über Gateway und Editor (siehe Abschnitt
@@ -796,7 +824,9 @@ Im Arbeitsspeicher einer Instanz bleibt:
 | `POST /api/mcp/:server/tools/list`, `/tools/call` | MCP-Proxy |
 | `GET/PUT /api/user-data/:key`, `POST /api/events` | Nutzerdaten, Nutzungsereignisse (nur Metadaten) |
 | `/api/knowledge…`, `GET /api/users?q=` | Wissenssammlungen und Kollegensuche |
+| `GET/PUT/DELETE /api/knowledge/:id/files` | Hochgeladene Dateien einer Sammlung: auflisten, speichern (`replace: true` ersetzt, sonst 409 `file_exists`), löschen (`?name=`) |
 | `GET /api/admin/stats`, `GET/PUT /api/admin/config` | Verwaltung (Rolle `admin`) |
+| `GET /api/admin/services`, `PUT/DELETE /api/admin/services/:bereich`, `POST …/:bereich/test`, `POST …/discover`, `POST …/vectors` | Modelle und Dienste: anzeigen, ändern, zurücksetzen, testen, Modelle abrufen, Vektoren neu berechnen (Rolle `admin`) |
 | `GET /api/templates`, `/api/templates/:id/file` | Office-Vorlagen: Liste und Datei |
 | `POST /api/admin/templates?name=`, `PATCH`/`DELETE /api/admin/templates/:id` | Vorlagen verwalten (Rolle `admin`) |
 | `GET /api/admin/feedback/summary`, `/cases`; `PATCH`/`DELETE /api/admin/feedback/cases/:id` | Rückmeldungen (Rolle `admin`) |

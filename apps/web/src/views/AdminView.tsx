@@ -7,7 +7,9 @@ import { useApp } from '../ui/hooks';
 import { formatTokens } from '../state/tool-describe';
 import { useAsync } from '../ui/hooks';
 import { evalDraft, reasonLabel } from '../state/features/feedback';
+import { adminApi } from './admin-api';
 import { OfficeTemplates } from './OfficeTemplates';
+import { ServicesAdmin } from './ServicesAdmin';
 
 interface AdminStats {
   range: { from: string; to: string };
@@ -25,51 +27,57 @@ interface AdminConfig {
   policies: PolicyRule[];
 }
 
-async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    credentials: 'include',
-    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...app.gateway.authHeaders() },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let data: any;
-  try {
-    data = text ? JSON.parse(text) : undefined;
-  } catch {
-    data = text;
-  }
-  if (!res.ok) {
-    if (res.status === 403) throw new Error('Dafür sind Administratorrechte nötig.');
-    if (res.status === 404) throw new Error('Diese Verwaltungsfunktion gibt es auf dem Server noch nicht.');
-    throw new Error(data?.error?.message ?? data?.error ?? `Fehler ${res.status}`);
-  }
-  return data as T;
-}
-
 const fmtDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
 const n = (x: number) => x.toLocaleString('de-DE');
 
+const TABS = [
+  ['dienste', 'Modelle und Dienste'],
+  ['nutzung', 'Nutzung'],
+  ['vorgaben', 'Vorgaben'],
+] as const;
+
 export function AdminView() {
-  const stats = useAsync(() => api<AdminStats>('GET', '/api/admin/stats'), []);
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>('dienste');
   return (
     <main className="page admin" aria-labelledby="verwaltung-h">
       <h1 id="verwaltung-h" className="page-title">
         Verwaltung
       </h1>
-      <section className="settings-section" aria-labelledby="nutzung-h">
-        <h2 id="nutzung-h" className="section-title">
-          Nutzung
-        </h2>
-        {stats.loading && <p className="quiet">Wird geladen …</p>}
-        {stats.error && <p className="error-text">{stats.error}</p>}
-        {stats.data && <Stats s={stats.data} />}
-      </section>
-      <FeedbackSection />
-      <AnnouncementEditor />
-      <ConfigEditor />
-      <OfficeTemplates />
+      <div className="tabs admin-tabs">
+        {TABS.map(([id, label]) => (
+          <button key={id} type="button" className={`tab${tab === id ? ' is-active' : ''}`} aria-pressed={tab === id} onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {/* Alle bleiben eingehängt, damit beim Umschalten keine Eingaben verloren gehen */}
+      <div hidden={tab !== 'dienste'}>
+        <ServicesAdmin />
+      </div>
+      <div hidden={tab !== 'nutzung'}>
+        <UsageSection />
+        <FeedbackSection />
+      </div>
+      <div hidden={tab !== 'vorgaben'}>
+        <AnnouncementEditor />
+        <ConfigEditor />
+        <OfficeTemplates />
+      </div>
     </main>
+  );
+}
+
+function UsageSection() {
+  const stats = useAsync(() => adminApi<AdminStats>('GET', '/api/admin/stats'), []);
+  return (
+    <section className="settings-section" aria-labelledby="nutzung-h">
+      <h2 id="nutzung-h" className="section-title">
+        Nutzung
+      </h2>
+      {stats.loading && <p className="quiet">Wird geladen …</p>}
+      {stats.error && <p className="error-text">{stats.error}</p>}
+      {stats.data && <Stats s={stats.data} />}
+    </section>
   );
 }
 
@@ -348,7 +356,7 @@ const ACTION_LABELS: Record<PolicyRule['action'], string> = { deny: 'Verbieten',
 const KIND_LABELS = { read: 'Lesen', write: 'Ändern', destructive: 'Löschen' } as const;
 
 function ConfigEditor() {
-  const cfg = useAsync(() => api<AdminConfig>('GET', '/api/admin/config'), []);
+  const cfg = useAsync(() => adminApi<AdminConfig>('GET', '/api/admin/config'), []);
   const [company, setCompany] = useState('');
   const [departments, setDepartments] = useState<{ name: string; text: string }[]>([]);
   const [policies, setPolicies] = useState<PolicyRule[]>([]);
@@ -369,7 +377,7 @@ function ConfigEditor() {
         instructions: { company, departments: Object.fromEntries(departments.filter((d) => d.name.trim()).map((d) => [d.name.trim(), d.text])) },
         policies: policies.filter((p) => p.pattern.trim()),
       };
-      await api('PUT', '/api/admin/config', body);
+      await adminApi('PUT', '/api/admin/config', body);
       setState({ ok: true });
     } catch (e) {
       setState({ error: (e as Error).message });

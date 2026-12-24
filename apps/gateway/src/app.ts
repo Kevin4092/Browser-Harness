@@ -24,6 +24,7 @@ import { officeEditorRoutes } from './office-editor.js';
 import { serverBrowserRoutes } from './server-browser/routes.js';
 import { modelAllowed, pluginRoutes, type LoadedPlugin } from './plugins.js';
 import { PriorityLimiter } from './queue.js';
+import { serviceRoutes, Services } from './services.js';
 import { listSkills, loadSkill } from './skills.js';
 import { SANDBOX_CSP, SANDBOX_HTML } from './sandbox-page.js';
 import { serveFile } from './static.js';
@@ -64,11 +65,11 @@ function csp(officeScriptSrc: string[] | null, editor?: string): string {
   ].join('; ');
 }
 
-export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx; close(): Promise<void> } {
+export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx; services: Services; close(): Promise<void> } {
   const base = opts.config ?? loadConfig();
   const plugins = opts.plugins ?? [];
-  // Modelle aus Plugins kommen hinten an: Standard-, Klein- und Planmodell bleiben die aus der Konfiguration
-  const config = plugins.length ? { ...base, models: [...base.models, ...plugins.flatMap((p) => p.models)] } : base;
+  // Eigene Kopie: Modelle und Dienste ändern sich im Betrieb (services.ts)
+  const config = { ...base };
   const metrics = new Metrics();
   const limiter = new PriorityLimiter({
     max: config.quotas.maxConcurrent,
@@ -86,6 +87,9 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     fetch: opts.fetch ?? fetch,
     fetchPage: opts.fetchPage ?? fetchPublic,
   };
+  // Modelle aus Plugins kommen hinten an: Standard-, Klein- und Planmodell bleiben die eingestellten
+  const services = new Services(ctx, plugins.flatMap((p) => p.models));
+  setTimeout(() => void services.start().catch((e) => console.error('Vektoren konnten nicht geprüft werden:', (e as Error).message)), 500).unref();
   const startedAt = Date.now();
   const seenUsers = new Map<string, string>();
   metrics.gauge('bh_chat_active', 'Aktuell laufende Modellanfragen', () => limiter.stats().active);
@@ -199,6 +203,14 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   app.use('/api/*', sameUser);
   app.use('/v1/*', sameUser);
 
+  // Einstellungen aus der Verwaltung gelten sofort, auch wenn eine andere Instanz sie gespeichert hat
+  const current: MiddlewareHandler<AppEnv> = async (_c, next) => {
+    await services.fresh();
+    await next();
+  };
+  app.use('/api/*', current);
+  app.use('/v1/*', current);
+
   // ---- Öffentlich
   app.get('/healthz', async (c) => {
     // Vor dem Zeitlimit der Container-Prüfung (5 s) antworten, auch wenn die Datenbank hängt
@@ -266,6 +278,7 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
       mcpServers: config.mcpServers.map((s) => ({ name: s.name, description: s.description })),
       features: { webSearch: !!config.searxngUrl, webFetch: true, ocr: !!config.ocr, embeddings: !!config.embedding, mcp: config.mcpServers.length > 0, knowledge: true, images: imagesAvailable(config), stt: sttAvailable(config), tts: ttsAvailable(config), feedbackCases: config.feedback.casesEnabled, officeEditor: !!config.officeEditor, serverBrowser: !!config.serverBrowser },
       ...(config.webFetch.allowlist.length ? { fetchAllowlist: config.webFetch.allowlist } : {}),
+      ...(config.embedding ? { embeddingModel: config.embedding.model } : {}),
       research: { parallel: config.research.parallel },
     };
     return c.json(body);
@@ -303,7 +316,9 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
   app.route('/api/tools', mediaRoutes(ctx));
   app.route('/api/assistants', assistantRoutes(ctx));
   app.route('/api/mcp', mcpRoutes(ctx));
-  app.route('/api/admin', adminRoutes(ctx));
+  const admin = adminRoutes(ctx);
+  admin.route('/services', serviceRoutes(ctx, services));
+  app.route('/api/admin', admin);
   // nach /api/admin, damit dessen Rollenprüfung zuerst greift
   app.route('/api/admin/feedback', feedbackAdminRoutes(ctx));
   app.route('/api/admin/templates', templateAdminRoutes(ctx));
@@ -424,5 +439,5 @@ export function createApp(opts: AppOptions = {}): { app: Hono<AppEnv>; ctx: Ctx;
     return c.json(errorBody('Interner Fehler.', 'internal_error'), 500);
   });
 
-  return { app, ctx, close: async () => void (await serverBrowser.browser?.close()) };
+  return { app, ctx, services, close: async () => void (await serverBrowser.browser?.close()) };
 }

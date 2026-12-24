@@ -1,0 +1,112 @@
+/* Dateien in Wissenssammlungen hochladen */
+
+.kb-drop {
+  position: relative;
+  min-height: 60vh;
+}
+
+/* Beim Ziehen: eine Fläche über dem Inhalt, die den Ablageort nennt */
+.kb-drop-hint {
+  position: absolute;
+  inset: -0.75rem;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  border: 1px dashed var(--ink-2);
+  border-radius: var(--r-l);
+  background: var(--bg);
+  font-size: var(--fs-18);
+  font-weight: 500;
+  opacity: 0.94;
+  pointer-events: none;
+}
+
+.kb-uploads {
+  margin: 1.4rem 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--r-m);
+  background: var(--wash-1);
+}
+
+.kb-uploads p {
+  margin: 0;
+}
+
+.kb-uploads-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--h-m);
+}
+
+.kb-uploads-head p {
+  flex: 1;
+  font-weight: 500;
+}
+
+.kb-uploads ul {
+  list-style: none;
+  max-height: 320px;
+  margin: 0.3rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.kb-upload {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 44px;
+  padding: 0.3rem 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-14);
+}
+
+.kb-upload > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.kb-upload.is-failed > svg {
+  color: var(--danger);
+}
+
+.kb-upload-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.kb-upload-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-upload-status {
+  flex: none;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-upload .btn,
+.kb-upload .icon-btn {
+  flex: none;
+}
+
+.kb-upload-spin {
+  animation: kb-upload-spin 1s linear infinite;
+}
+
+@keyframes kb-upload-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-upload-spin {
+    animation: none;
+  }
+}

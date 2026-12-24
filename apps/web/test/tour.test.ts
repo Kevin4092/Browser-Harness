@@ -138,7 +138,7 @@ describe('Schritte', () => {
   });
 
   it('jede Marke gibt es in der Oberfläche', () => {
-    const src = ['Sidebar', 'Composer', 'StatusBar', 'SidePanel'].map((f) => readFileSync(new URL(`../src/ui/${f}.tsx`, import.meta.url), 'utf8')).join('\n');
+    const src = ['Sidebar', 'ProjectMenu', 'Composer', 'StatusBar', 'SidePanel'].map((f) => readFileSync(new URL(`../src/ui/${f}.tsx`, import.meta.url), 'utf8')).join('\n');
     for (const { mark } of TOUR_STEPS) expect(src).toMatch(new RegExp(`(data-)?tour="${mark}"`));
   });
 

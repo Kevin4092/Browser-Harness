@@ -20,6 +20,7 @@ import type {
   ToolResultView,
 } from '@bh/agent-core';
 import type { FileStat } from '@bh/fs';
+import type { ReadDocument } from '../state/features/knowledge-files';
 import type { AgentDef, AssistantDef, CommandDef, ContentPart, GatewayConfig, HookDef, KnowledgeBase, McpResourceInfo, OutputStyleDef, PermissionRuleSet, Skill, SkillInfo } from '@bh/model-client';
 import type { ContextBreakdown, JobView, Services, ThinkingMode } from '@bh/agent-core';
 
@@ -265,6 +266,8 @@ export interface WorkerApi {
   memoryDelete(arg: { name: string }): Promise<MemoryEntry[]>;
   /** Text aus einer angehängten Fremddatei gewinnen (Puffer wird übertragen) */
   extractUpload(arg: { name: string; data: ArrayBuffer }): Promise<{ text: string; kind: string; truncated: boolean; pages?: number }>;
+  /** Datei für eine Wissenssammlung vollständig lesen, Scans mit Texterkennung (Puffer wird übertragen, abbrechbar) */
+  readKnowledgeFile(arg: { id: string; name: string; data: ArrayBuffer }): Promise<ReadDocument>;
   /** Antwort als Word- oder PDF-Datei erzeugen */
   renderDocument(arg: { format: 'docx' | 'pdf'; markdown: string; title?: string }): Promise<ArrayBuffer>;
   /** Inhalt der Sitzungsdatei (ohne id: die aktuelle Sitzung) */
@@ -317,6 +320,8 @@ export type WorkerEvent =
   /** Eine im Office-Editor offene Datei hat jetzt einen anderen Inhalt als der Editor */
   | { type: 'office_changed'; path: string }
   | { type: 'index'; progress: IndexProgressInfo }
+  /** Texterkennung einer Datei fürs Wissen: Seite done von total */
+  | { type: 'knowledge_ocr'; id: string; done: number; total: number }
   | { type: 'skills'; skills: SkillInfo[] }
   | { type: 'extensions'; extensions: ExtensionsInfo }
   | { type: 'warning'; message: string };

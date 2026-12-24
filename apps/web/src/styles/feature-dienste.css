@@ -1,0 +1,123 @@
+/* Verwaltung: Modelle und Dienste. Zeilen mit Trennlinien, Formulare im Dialog. */
+
+.admin-tabs {
+  margin-top: 1rem;
+}
+
+.service-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.service-list {
+  list-style: none;
+  margin: 0 0 0.9rem;
+  padding: 0;
+}
+
+.service-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 60px;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.service-text {
+  min-width: 0;
+}
+
+.service-text p {
+  margin: 0;
+}
+
+.service-name {
+  font-weight: 500;
+}
+
+.service-name.is-off {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.service-mark {
+  margin-left: 0.6rem;
+  padding: 1px 7px;
+  border-radius: var(--r-xs);
+  background: var(--wash-2);
+  font-size: var(--fs-13);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.service-detail,
+.service-extra {
+  font-size: var(--fs-14);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.service-extra .link {
+  margin-left: 0.6rem;
+}
+
+.service-row .btn {
+  flex: none;
+}
+
+.service-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  margin-top: 1.4rem;
+}
+
+.service-choices .toggle {
+  grid-column: 1 / -1;
+}
+
+.service-saved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 1.4rem 0 0;
+  padding: 0.5rem 0.5rem 0.5rem 0.9rem;
+  border-radius: var(--r-m);
+  background: var(--wash-1);
+  font-size: var(--fs-14);
+}
+
+.service-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-4);
+}
+
+.service-toggles {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.service-result {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: var(--fs-14);
+  overflow-wrap: anywhere;
+}
+
+.service-result svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.service-danger {
+  display: flex;
+  margin-left: auto;
+}

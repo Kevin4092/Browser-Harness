@@ -24,48 +24,234 @@
   min-height: 0;
 }
 
-.sidebar-head {
+.sidebar-top {
+  flex: none;
+  display: grid;
+  gap: 1px;
+  padding: 0.6rem 0.5rem 0;
+}
+
+/* Projektauswahl */
+.project {
+  position: relative;
+  margin-bottom: 0.35rem;
+}
+
+.project-btn {
+  width: 100%;
   display: flex;
   align-items: center;
-  padding: 0.85rem 0.5rem 0.4rem;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding: 0.3rem 0.6rem;
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--wash-1);
+  text-align: left;
+  transition: background-color var(--t-fast) ease;
 }
 
-.new-session-btn {
-  width: 100%;
-  justify-content: flex-start;
-  color: var(--ink);
+.project-btn:hover,
+.project-btn[aria-expanded='true'] {
+  background: var(--wash-2);
 }
 
-.sidebar-scroll {
+.project-btn svg {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.project-text {
   flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.project-kicker {
+  font-size: var(--fs-13);
+  line-height: 1.3;
+  color: var(--ink-3);
+}
+
+.project-name {
+  font-weight: 500;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-pop {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 320px;
+  max-height: min(70vh, 520px);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--pop);
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow);
+}
+
+.project-filter {
+  flex: none;
+  margin-bottom: 4px;
+}
+
+.project-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   overflow-y: auto;
-  padding: 0.25rem 0.5rem 1rem;
+  scrollbar-width: thin;
 }
 
-.side-section + .side-section {
-  margin-top: 1.4rem;
+.project-item {
+  display: flex;
+  align-items: center;
+  border-radius: var(--r-s);
 }
 
+.project-item:hover,
+.project-item:focus-within {
+  background: var(--wash-2);
+}
+
+.project-item [data-item],
+.project-actions button {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--h-m);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  text-align: left;
+  font-size: var(--fs-14);
+}
+
+.project-item svg,
+.project-actions svg {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.project-item.is-current .project-item-name {
+  font-weight: 500;
+}
+
+.project-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-item-time {
+  flex: none;
+  font-size: var(--fs-13);
+  color: var(--ink-3);
+}
+
+.project-item .icon-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 4px;
+}
+
+.project-actions {
+  flex: none;
+  display: grid;
+}
+
+.project-list + .project-actions {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.project-actions button:hover:not(:disabled) {
+  background: var(--wash-2);
+}
+
+.project-pop button:disabled {
+  color: var(--ink-3);
+}
+
+/* Umschalter Sitzungen/Dateien, steht fest über der Liste */
+.side-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin: 0.9rem 0.5rem 0;
+  padding: 0 0.3rem 0 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.side-tabs .action-menu {
+  margin-left: auto;
+}
+
+/* Der Rollbereich reicht bis an den Rand; der Balken hat seinen festen Platz und zeigt sich nur bei Bedarf */
+.side-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  padding: 0.35rem 0 0.75rem 0.5rem;
+}
+
+.side-list:hover,
+.side-list:focus-within {
+  scrollbar-color: var(--wash-3) transparent;
+}
+
+.side-empty {
+  color: var(--ink-2);
+  font-size: var(--fs-14);
+  padding: 0.35rem 0.6rem;
+  margin: 0;
+}
+
+.side-more {
+  margin-top: 0.4rem;
+}
+
+/* Hinweis über der Eingabe: Ordner der Sitzung fehlt noch */
+.missing-folder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.5rem 0.5rem 0.9rem;
+  border-radius: var(--r-m);
+  background: var(--wash-1);
+  font-size: var(--fs-14);
+}
+
+.missing-folder .btn {
+  flex: none;
+}
+
+/* Überschrift und Suchfeld schmaler Listen (Wissen, Aufgaben) */
 .side-title {
   font-size: var(--fs-14);
   font-weight: 400;
   color: var(--ink-3);
   padding: 0.4rem 0.6rem;
   margin: 0;
-}
-
-.side-empty {
-  color: var(--ink-2);
-  font-size: var(--fs-14);
-  padding: 0.2rem 0.6rem;
-  margin: 0;
-}
-
-.side-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  padding: 0.35rem 0.3rem 0;
 }
 
 .side-search {
@@ -94,35 +280,6 @@
 .side-search:focus-within {
   outline: 2px solid var(--ink);
   background: var(--wash-2);
-}
-
-.folder-row {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.3rem 0.3rem 0.3rem 0.6rem;
-  font-weight: 500;
-}
-
-.folder-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.missing-folder {
-  margin: 0.2rem 0.3rem 0.5rem;
-  padding: 0.55rem 0.7rem;
-  border-radius: var(--r-s);
-  background: var(--wash-1);
-  color: var(--ink);
-  font-size: var(--fs-14);
-}
-
-.missing-folder p {
-  margin: 0 0 0.2rem;
 }
 
 /* Dateibaum */
@@ -203,7 +360,6 @@
 .tree-row:focus-within .row-actions,
 .session-item:hover .row-actions,
 .session-item:focus-within .row-actions,
-.folder-row .row-action,
 li:hover > .row-action,
 li:focus-within > .row-action {
   display: inline-flex;
@@ -272,20 +428,16 @@ li:focus-within > .row-action {
   color: var(--ink-2);
 }
 
-.sidebar-nav {
-  padding: 0.5rem 0.5rem 0.9rem;
-  display: grid;
-  gap: 0.05rem;
-}
-
 .nav-btn {
   display: flex;
   align-items: center;
   gap: 0.6rem;
   border: 0;
   background: none;
-  padding: 0.45rem 0.6rem;
+  min-height: 34px;
+  padding: 0 0.6rem;
   border-radius: var(--r-s);
+  font-size: var(--fs-14);
   color: var(--ink-2);
   font-weight: 400;
   text-align: left;
@@ -303,11 +455,42 @@ li:focus-within > .row-action {
   font-weight: 500;
 }
 
-.sidebar-user {
-  font-size: var(--fs-13);
-  color: var(--ink-3);
-  padding: 0.6rem 0.6rem 0;
-  margin: 0;
+.nav-btn svg {
+  flex: none;
+}
+
+.nav-btn kbd {
+  margin-left: auto;
+}
+
+/* Fußzeile: eine Zeile aus Wörtern */
+.sidebar-foot {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0.5rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.foot-btn {
+  min-height: var(--h-m);
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  font-size: var(--fs-14);
+  color: var(--ink-2);
+  transition: color var(--t-fast) ease;
+}
+
+.foot-btn:hover {
+  color: var(--ink);
+}
+
+.foot-btn.is-active {
+  color: var(--ink);
+  font-weight: 500;
 }
 
 /* ───────── Arbeitsansicht ───────── */
@@ -830,27 +1013,6 @@ li:focus-within > .row-action {
 
 /* ───────── Sitzungen organisieren ───────── */
 
-.side-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-right: 0.25rem;
-}
-
-.side-title-actions {
-  display: flex;
-  align-items: center;
-}
-
-.side-palette {
-  margin: 0 0.5rem 0.25rem;
-  white-space: nowrap;
-}
-
-.side-palette kbd {
-  margin-left: auto;
-}
-
 .side-subtitle {
   display: flex;
   align-items: center;
@@ -858,12 +1020,12 @@ li:focus-within > .row-action {
   font-size: var(--fs-13);
   font-weight: 400;
   color: var(--ink-3);
-  margin: 0.5rem 0 0.1rem;
+  margin: 0.7rem 0 0.15rem;
   padding: 0.15rem 0.6rem;
   border-radius: var(--r-s);
 }
 
-.side-subtitle.is-drop,
+.side-list .is-drop,
 .session-folder.is-drop {
   background: var(--wash-2);
   border-radius: var(--r-s);
@@ -919,25 +1081,11 @@ li:focus-within > .row-action {
 }
 
 .session-folder .session-list {
-  padding-left: 0.9rem;
+  padding-left: 1.1rem;
 }
 
 .side-empty.is-indent {
   padding-left: 1.6rem;
-}
-
-.session-snippet {
-  display: block;
-  font-size: var(--fs-13);
-  color: var(--ink-2);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.side-archive {
-  margin: 0.6rem 0 0 0.2rem;
 }
 
 /* Aktionsmenü (⋯) */
@@ -947,9 +1095,9 @@ li:focus-within > .row-action {
 }
 
 .action-list {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 0.2rem);
+  /* Lage rechnet ActionMenu aus, damit kein Rollbereich das Menü abschneidet */
+  position: fixed;
+  overflow-y: auto;
   min-width: 220px;
   padding: 4px;
   background: var(--pop);

@@ -131,6 +131,7 @@ peer.handle({
   memorySave: (a) => rt().memorySave(a),
   memoryDelete: (a) => rt().memoryDelete(a.name),
   extractUpload: (a) => rt().extractUpload(a),
+  readKnowledgeFile: (a, ctx) => rt().readKnowledgeFile(a, ctx.signal),
   async renderDocument(a, ctx) {
     const buf = await rt().renderDocument(a);
     ctx.transfer(buf);

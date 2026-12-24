@@ -93,7 +93,6 @@ const EXT: Record<string, string> = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 
 export function mediaRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const cfg = ctx.config;
-  const dummy = useDummies(cfg);
   const files = bodyLimit({ maxSize: cfg.limits.fileBodyBytes, onError: (c) => c.json(errorBody('Die Datei ist zu groß.'), 413) });
   const json = bodyLimit({ maxSize: cfg.limits.jsonBodyBytes, onError: (c) => c.json(errorBody('Die Anfrage ist zu groß.'), 413) });
   const count = (tool: string, ok: boolean) => ctx.metrics.inc('bh_server_tool_calls_total', 'Aufrufe der Server-Werkzeuge', { tool, ok: String(ok) });
@@ -118,7 +117,7 @@ export function mediaRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post('/image', json, async (c) => {
     const user = c.get('user')!;
     const svc = cfg.images;
-    if (!svc && !dummy) return c.json(errorBody('Die Bildgenerierung ist nicht eingerichtet (images fehlt in der Konfiguration).'), 501);
+    if (!svc && !useDummies(cfg)) return c.json(errorBody('Die Bildgenerierung ist nicht eingerichtet (Verwaltung, Modelle und Dienste).'), 501);
     const b = await body(c);
     const prompt = typeof b?.prompt === 'string' ? b.prompt.trim() : '';
     if (!prompt || prompt.length > 4000) return c.json(errorBody('"prompt" fehlt oder ist zu lang (höchstens 4000 Zeichen).'), 400);
@@ -159,7 +158,7 @@ export function mediaRoutes(ctx: Ctx): Hono<AppEnv> {
   // ------------------------------------------------------------ Spracheingabe
   r.post('/transcribe', files, async (c) => {
     const svc = cfg.stt;
-    if (!svc && !dummy) return c.json(errorBody('Die Spracheingabe ist nicht eingerichtet (stt fehlt in der Konfiguration).'), 501);
+    if (!svc && !useDummies(cfg)) return c.json(errorBody('Die Spracheingabe ist nicht eingerichtet (Verwaltung, Modelle und Dienste).'), 501);
     const b = await body(c);
     const mimeType = typeof b?.mimeType === 'string' ? b.mimeType.split(';')[0]!.trim().toLowerCase() : '';
     const data = typeof b?.data === 'string' ? b.data : '';
@@ -199,7 +198,7 @@ export function mediaRoutes(ctx: Ctx): Hono<AppEnv> {
   // ------------------------------------------------------------ Sprachausgabe
   r.post('/speech', json, async (c) => {
     const svc = cfg.tts;
-    if (!svc && !dummy) return c.json(errorBody('Die Sprachausgabe ist nicht eingerichtet (tts fehlt in der Konfiguration).'), 501);
+    if (!svc && !useDummies(cfg)) return c.json(errorBody('Die Sprachausgabe ist nicht eingerichtet (Verwaltung, Modelle und Dienste).'), 501);
     const b = await body(c);
     const text = typeof b?.text === 'string' ? b.text.trim() : '';
     if (!text || text.length > 4000) return c.json(errorBody('"text" fehlt oder ist zu lang (höchstens 4000 Zeichen).'), 400);

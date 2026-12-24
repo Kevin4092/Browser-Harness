@@ -18,7 +18,7 @@ export interface TourStep {
 export const NARROW_QUERY = '(max-width: 760px)';
 
 export const TOUR_STEPS: TourStep[] = [
-  { mark: 'dateien', title: 'Deine Dateien', text: 'Links steht dein Ordner mit seinen Dateien. Ich arbeite direkt darin; nichts verlässt die Firma.', narrowText: 'Ich arbeite direkt in deinem Ordner; nichts verlässt die Firma. Mit @ in der Eingabe findest du seine Dateien. In einem breiteren Fenster stehen sie links.' },
+  { mark: 'dateien', title: 'Dein Projekt', text: 'Hier wählst du den Ordner, in dem ich arbeite. Nichts verlässt die Firma. Darunter stehen seine Sitzungen und Dateien.', narrowText: 'Ich arbeite direkt in deinem Ordner; nichts verlässt die Firma. Mit @ in der Eingabe findest du seine Dateien. In einem breiteren Fenster stehen sie links.' },
   { mark: 'eingabe', title: 'Deine Eingabe', text: 'Schreib hier, was ich tun soll. Mit @ nennst du eine Datei, mit / wählst du einen Befehl, und über „Anhängen“ gibst du mir eine Datei von außerhalb zum Lesen.' },
   { mark: 'modus', title: 'Fragt vor jeder Änderung', text: 'In der Voreinstellung „Vor Änderungen fragen“ zeige ich dir jede Änderung, bevor ich sie mache. Hier stellst du das um.' },
   { mark: 'seitenbereich', title: 'Änderungen und Rückgängig', text: 'Unter „Änderungen“ siehst du, was ich an deinen Dateien geändert habe. Mit „Hierhin zurück“ nimmst du es wieder zurück.' },

@@ -156,6 +156,18 @@ export function HelpView() {
       </section>
 
       <section className="settings-section prose">
+        <h2 className="section-title">Projekte und Sitzungen</h2>
+        <p>Ein Projekt ist der Ordner, in dem ich arbeite. Oben links wechselst du es; darunter stehen seine Sitzungen und Dateien. Ein Gespräch bleibt bei seinem Projekt, beim Wechsel beginnt ein neues.</p>
+        <p>Über das Menü ⋯ neben „Sitzungen“ zeigst du alle Projekte, legst Gruppen an oder öffnest das Archiv.</p>
+      </section>
+
+      <section className="settings-section prose">
+        <h2 className="section-title">Dateien ins Wissen übernehmen</h2>
+        <p>Unter „Wissen“ ziehst du PDF-, Office-, E-Mail- und Textdateien in eine Sammlung oder wählst „Dateien hochladen“. Ich übernehme den Text, nicht die Datei selbst. Lange Dokumente werden zu mehreren Einträgen, bei PDFs mit Seitenangabe.</p>
+        <p>Eine geänderte Datei lädst du einfach noch einmal hoch und wählst „Ersetzen“. Der Tab muss offen bleiben, bis alles übernommen ist.</p>
+      </section>
+
+      <section className="settings-section prose">
         <h2 className="section-title">Anhängen, speichern, weitergeben</h2>
         <ul>
           <li><strong>Anhängen:</strong> Dateien von außerhalb deines Ordners gibst du mir mit „Anhängen“, durch Ziehen oder Einfügen. Ich lese sie nur; zum Bearbeiten lege sie in den Ordner.</li>

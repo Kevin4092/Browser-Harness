@@ -64,6 +64,11 @@ export class SemanticIndex {
     private extractText: (path: string) => Promise<string | null>,
   ) {}
 
+  /** Teil der Fassung einer Datei: Nach einem Modellwechsel gelten alle Vektoren als veraltet */
+  private get model(): string {
+    return this.services.embeddingModel ? `:${this.services.embeddingModel}` : '';
+  }
+
   /** Bringt den Index auf Stand. Liefert, wie viele Dateien noch fehlen (bei maxFiles). */
   async update(opts: { path?: string; maxFiles?: number; signal?: AbortSignal; onProgress?: (p: IndexProgress) => void } = {}): Promise<{ indexed: number; pending: number; removed: number }> {
     const store = this.services.vectors!;
@@ -77,7 +82,7 @@ export class SemanticIndex {
     for await (const f of this.fs.walk(root, { signal: opts.signal })) {
       if (f.size > 30 * 1024 * 1024) continue;
       seen.add(f.path);
-      const version = `${f.size}:${f.mtime}`;
+      const version = `${f.size}:${f.mtime}${this.model}`;
       if (versions.get(f.path) !== version) files.push({ path: f.path, version });
     }
     let removed = 0;
@@ -124,7 +129,8 @@ export class SemanticIndex {
     if (!all.length) return [];
     const [qv] = (await this.services.gateway.embed([query], opts.signal)).embeddings;
     const byVector = all
-      .map((e) => ({ e, s: qv ? cosine(qv, e.vector) : 0 }))
+      .map((e) => ({ e, s: qv && e.version.endsWith(this.model) ? cosine(qv, e.vector) : 0 }))
+      .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s)
       .slice(0, 50);
     const ms = new MiniSearch<{ id: string; text: string; path: string }>({ fields: ['text', 'path'], storeFields: ['id'] });

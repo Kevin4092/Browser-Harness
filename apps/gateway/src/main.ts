@@ -8,7 +8,7 @@ import { loadPlugins } from './plugins.js';
 import { installProcessGuards } from './process-guards.js';
 
 const config = loadConfig();
-const { app, ctx, close } = createApp({ config, plugins: await loadPlugins(config) });
+const { app, ctx, services, close } = createApp({ config, plugins: await loadPlugins(config) });
 
 /** Erst lauschen, wenn die Datenbank erreichbar ist; im Cluster startet sie oft gleichzeitig. */
 async function warteAufDatenbank() {
@@ -26,6 +26,7 @@ async function warteAufDatenbank() {
   }
 }
 await warteAufDatenbank();
+await services.load();
 
 async function purge() {
   try {
@@ -43,7 +44,7 @@ purgeTimer.unref();
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`Browser-Harness-Gateway ${VERSION} läuft auf http://${info.address}:${info.port}`);
   console.log(`  Anmeldung: ${config.auth.mode === 'dev' ? 'Entwicklungsmodus (automatisch als „Entwickler“, Administrator)' : config.auth.providers.map((p) => `${p.label} (${p.type}${p.issuer ? ', ' + p.issuer : ''})`).join(', ')}`);
-  console.log(`  Modelle:   ${ctx.config.models.map((m) => m.id).join(', ')} (Standard: ${config.defaultModel})`);
+  console.log(`  Modelle:   ${ctx.config.models.map((m) => m.id).join(', ')} (Standard: ${ctx.config.defaultModel})`);
   console.log(`  Datenbank: ${ctx.db.art === 'postgres' ? 'PostgreSQL' : 'SQLite'}`);
   console.log(`  Öffentliche URL: ${config.publicUrl}`);
   if (config.auth.mode === 'dev') console.log('  Achtung: Der Entwicklungsmodus ist nur für lokale Tests gedacht.');
