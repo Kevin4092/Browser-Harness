@@ -90,7 +90,26 @@ describe('Assistenten', () => {
     const { anna } = setup();
     await anna.saveAssistant({ ...base, name: 'Eigener' });
     const cfg = await anna.config();
-    expect(cfg.assistants!.map((a) => a.name)).toEqual(expect.arrayContaining(['Vertragsprüfer', 'Briefe & E-Mails', 'Eigener']));
+    expect(cfg.assistants!.map((a) => a.name)).toEqual(
+      expect.arrayContaining([
+        'Vertragsprüfer',
+        'Briefe & E-Mails',
+        'Protokoll & Aufgaben',
+        'Rechnungen & Zahlen',
+        'Präsentationen',
+        'Angebote & Vertrieb',
+        'Übersetzer & Lektor',
+        'Recherche & Wissen',
+        'Eigener',
+      ]),
+    );
+    const builtin = cfg.assistants!.filter((a) => a.id.startsWith('erweiterung:buero-grundlagen:'));
+    expect(builtin).toHaveLength(8);
+    for (const a of builtin) {
+      expect(a.description.length).toBeGreaterThan(10);
+      expect(a.starters?.length).toBe(3);
+      expect(a.systemPrompt.length).toBeGreaterThan(50);
+    }
   });
 });
 

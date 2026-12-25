@@ -117,7 +117,7 @@ export function OfficeTemplates() {
         Office-Vorlagen
       </h2>
       <p className="quiet">
-        Neue Word- und PowerPoint-Dateien, die der Assistent erstellt, sehen aus wie die Standardvorlage. Lade dafür eine Vorlage eurer Firma hoch, zum Beispiel mit Logo, Schrift und Farben. Schon vorhandene Dateien ändern sich nicht.
+        Neue Word- und PowerPoint-Dateien, die der Assistent erstellt, sehen aus wie die Standardvorlage. Lade dafür eine Vorlage eurer Firma hoch, zum Beispiel mit Logo, Schrift und Farben. Ohne zentrale Standardvorlage können alle Nutzer unter Einstellungen → Office-Gestaltung aus 10 modernen Stilen wählen. Schon vorhandene Dateien ändern sich nicht.
       </p>
       <div className="template-drop">
         <button ref={uploadBtn} type="button" className="btn btn-primary" disabled={busy || !list} onClick={() => input.current?.click()}>

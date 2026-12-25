@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
-import { createXlsx } from '../src/create-xlsx.js';
+import { auditXlsx, createXlsx } from '../src/create-xlsx.js';
 import { createDocumentService } from '../src/index.js';
 
 const read = (bytes: Uint8Array) => XLSX.read(bytes, { type: 'array', cellNF: true, sheetStubs: true });
@@ -113,5 +113,141 @@ describe('Excel erzeugen', () => {
     const svc = createDocumentService();
     const b = await svc.create({ format: 'xlsx', sheets: [{ name: 'S', rows: [['Kostenstelle', 'Kosten'], [4100, 1983.4]] }] });
     expect((await svc.readTable!(b, 'x.xlsx')).rows[0]).toEqual({ Kostenstelle: '4100', Kosten: '1.983,40 €' });
+  });
+
+  it('erkennt Formel-Fehler (#DIV/0!) und vergessene Blattnamen in blattübergreifenden Formeln', () => {
+    const warnings = auditXlsx([
+      {
+        name: 'Bilanz',
+        rows: [
+          ['Position', '2026', '2025'],
+          ['Anlagevermögen', 3180000, 3050000],
+          ['Eigenkapital', 2400000, 2150000],
+          ['Rückstellungen', 380000, 340000],
+          ['Bilanzsumme', { f: 'SUM(B2:B2)' }, { f: 'SUM(C2:C2)' }],
+        ],
+      },
+      {
+        name: 'Kennzahlen',
+        rows: [
+          ['Kennzahl', '2026', '2025'],
+          ['Eigenkapitalquote', { f: 'Bilanz!B3/Bilanz!B5' }, { f: 'Bilanz!C3/C5' }],
+          ['Anlagendeckung I', { f: '(Bilanz!B3+Bilanz!B4)/Bilanz!B2' }, { f: '(Bilanz!C3+C4)/Bilanz!C2' }],
+        ],
+      },
+    ]);
+    expect(warnings.some((w) => w.includes('Kennzahlen!C2') && w.includes('#DIV/0!') && w.includes('C5'))).toBe(true);
+    expect(warnings.some((w) => w.includes('Kennzahlen!C3') && w.includes('C4') && w.includes('Bilanz!'))).toBe(true);
+    // Unmaskierte Blattnamen mit Leerzeichen werden gemeldet
+    const spaceWarn = auditXlsx([
+      { name: 'Bilanz 2026', rows: [['Position', 'Wert'], ['EK', 100]] },
+      { name: 'Kennzahlen', rows: [['Name', 'Wert'], ['EK', { f: 'Bilanz 2026!B2' }]] },
+    ]);
+    expect(spaceWarn[0]).toContain("'Bilanz 2026'");
+    // Korrekte Formeln (auch Bereichsbezüge wie Bilanz!B2:B4) lösen keine Warnung aus
+    expect(auditXlsx([
+      { name: 'Bilanz', rows: [['Position', '2026'], ['A', 100], ['B', 200]] },
+      { name: 'Summe', rows: [['Bezeichnung', 'Wert'], ['Gesamt', { f: 'SUM(Bilanz!B2:B3)' }]] },
+    ])).toEqual([]);
+  });
+
+  it('gestaltet gegliederte Bilanzen mit Abschnittszeilen, Zwischensummen und Bilanzsummen ohne halben Filter', async () => {
+    const bilanz = [
+      ['Position', '31.12.2026', '31.12.2025'],
+      ['AKTIVA', '', ''],
+      ['Anlagevermögen', '', ''],
+      ['Sachanlagen', 2850000, 2700000],
+      ['Summe Anlagevermögen', { f: 'SUM(B4:B4)' }, { f: 'SUM(C4:C4)' }],
+      ['Bilanzsumme Aktiva', { f: 'B5' }, { f: 'C5' }],
+      ['', '', ''],
+      ['PASSIVA', '', ''],
+      ['Eigenkapital', 2400000, 2150000],
+      ['Bilanzsumme Passiva', { f: 'B9' }, { f: 'C9' }],
+    ];
+    const bytes = await createXlsx([{ name: 'Bilanz', rows: bilanz }]);
+    const xml = await part(bytes, 'xl/worksheets/sheet1.xml');
+    const style = (ref: string) => new RegExp(`<c r="${ref}"[^>]*? s="(\\d+)"`).exec(xml)?.[1];
+    expect(xml).not.toContain('<autoFilter');
+    // AKTIVA und PASSIVA teilen denselben Abschnittskopf-Stil über alle Spalten
+    expect(style('A2')).toBe(style('A8'));
+    expect(style('B2')).toBe(style('A2'));
+    // Beide Bilanzsummen bekommen den Gesamtsummen-Stil, Zwischensumme einen eigenen
+    expect(style('B6')).toBe(style('B10'));
+    expect(style('B5')).not.toBe(style('B6'));
+  });
+
+  it('formatiert Prozent-Kennzahlen zeilenweise und übernimmt gemischte Formate ins Diagramm', async () => {
+    const rows = [
+      ['Kennzahl', '31.12.2026', '31.12.2025'],
+      ['Eigenkapitalquote', 0.4188, 0.4072],
+      ['Eigenkapitalrentabilität', 0.1912, 0.1811],
+      ['Anlagendeckungsgrad I', 0.8742, 0.8164],
+      ['Verschuldungsgrad', 2.3875, 2.4558],
+    ];
+    const bytes = await createXlsx([{ name: 'Kennzahlen', rows, charts: [{ type: 'column', title: 'Kennzahlen', category: 'Kennzahl', values: ['31.12.2026', '31.12.2025'] }] }]);
+    const ws = read(bytes).Sheets['Kennzahlen']!;
+    expect(ws['B2']!.z).toBe('0.0%');
+    expect(ws['B3']!.z).toBe('0.0%');
+    expect(ws['B4']!.z).toBe('0.0%');
+    expect(ws['B5']!.z).toBe('#,##0.00');
+    const chart = await part(bytes, 'xl/charts/chart1.xml');
+    // Gemischte Einheiten im Diagramm: eigene Datenbeschriftungen je Punkt
+    expect(chart).toContain('<c:dLbl><c:idx val="0"/>');
+    expect(chart).toContain('formatCode="0.0%"');
+    expect(chart).toContain('formatCode="#,##0.00"');
+  });
+
+  it('zeichnet Diagramme auch aus Zellbereichen und Spaltenbuchstaben und meldet ungleiche Bereiche', async () => {
+    const rows = [
+      ['Position', '2026', '2025'],
+      ['Anlagevermögen', '', ''],
+      ['Immateriell', 180000, 200000],
+      ['Sachanlagen', 2850000, 2700000],
+      ['Finanzanlagen', 150000, 150000],
+    ];
+    const bytes = await createXlsx([{
+      name: 'Bilanz',
+      rows,
+      charts: [
+        { type: 'bar', title: 'Anlagevermögen', category: 'A3:A5', values: ['B3:B5', 'C3:C5'] },
+        { type: 'column', title: 'Nach Buchstabe', category: 'A', values: ['B'] },
+      ],
+    }]);
+    const chart1 = await part(bytes, 'xl/charts/chart1.xml');
+    expect(chart1).toContain("'Bilanz'!$A$3:$A$5");
+    expect(chart1).toContain("'Bilanz'!$B$3:$B$5");
+    expect(chart1).toContain("'Bilanz'!$B$1");
+    await expect(createXlsx([{
+      name: 'Bilanz',
+      rows,
+      charts: [{ type: 'bar', title: 'Falsch', category: 'A3:A5', values: ['B3:B4'] }],
+    }])).rejects.toThrow(/dieselben Zeilen umfassen/);
+  });
+
+  it('lässt schmalere Teiltabellen ohne überstehende Kopfzelle und zeigt große Kreisdiagramme in Prozent', async () => {
+    const rows = [
+      ['Vermögensstruktur', '2026', '2025'],
+      ['Anlagevermögen', 3180000, 3050000],
+      ['Umlaufvermögen', 2550000, 2230000],
+      [],
+      ['Kapitalstruktur 2026', 'Betrag'],
+      ['Eigenkapital', 2400000],
+      ['Rückstellungen', 380000],
+      ['Fremdkapital', 2950000],
+    ];
+    const bytes = await createXlsx([{
+      name: 'Diagramme',
+      rows,
+      charts: [
+        { type: 'column', title: 'Vermögensstruktur', category: 'Vermögensstruktur', values: ['2026', '2025'] },
+        { type: 'pie', title: 'Kapitalstruktur 2026', category: 'Kapitalstruktur 2026', values: ['Betrag'] },
+      ],
+    }]);
+    const xml = await part(bytes, 'xl/worksheets/sheet1.xml');
+    // Zweite Tabelle hat nur 2 Spalten: kein blauer Kopf in C5
+    expect(xml).not.toContain('<c r="C5"');
+    const pie = await part(bytes, 'xl/charts/chart2.xml');
+    expect(pie).toContain('<c:showPercent val="1"/>');
+    expect(pie).toContain('<c:showVal val="0"/>');
   });
 });

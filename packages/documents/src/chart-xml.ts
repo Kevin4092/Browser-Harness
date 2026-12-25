@@ -7,11 +7,13 @@ const NS = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xml
 export interface ChartPlace {
   /** Blatt mit den Zahlen: Kategorien in einer Spalte, je Reihe eine weitere, Überschriften darüber */
   sheet: string;
-  /** Zeile der Überschriften und Spalte der Kategorien, ab 0 */
+  /** Zeile der Überschriften (oder direkt über dem Datenbereich) und Spalte der Kategorien, ab 0 */
   row: number;
   col: number;
   /** Spalten der Reihen, falls sie nicht direkt rechts daneben liegen */
   valueCols?: number[];
+  /** Abweichende Zeile der Reihenüberschriften, z. B. bei Teilbereichen innerhalb einer Tabelle */
+  nameRow?: number;
 }
 export interface ChartStyle {
   /** Schriftgröße in pt */
@@ -111,7 +113,7 @@ export function chartXml(input: ChartSpec, at: ChartPlace, style: ChartStyle): s
       ? `<c:spPr><a:ln w="38100" cap="rnd">${fill(own)}<a:round/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="8"/><c:spPr>${fill(own)}<a:ln w="9525">${fill('bg1')}</a:ln></c:spPr></c:marker>`
       : round ? '' : `<c:spPr>${fill(own)}</c:spPr>${c.type === 'area' ? '' : '<c:invertIfNegative val="0"/>'}`;
     const vals = range((at.valueCols ?? [])[i] ?? at.col + 1 + i, at.row + 1, at.row + n);
-    const name = range((at.valueCols ?? [])[i] ?? at.col + 1 + i, at.row);
+    const name = range((at.valueCols ?? [])[i] ?? at.col + 1 + i, at.nameRow ?? at.row);
     return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:tx><c:strRef><c:f>${name}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>${escapeXml(s.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>${look}${points}${labels ? label(text, round ? '' : lines ? (c.type === 'line' ? 't' : '') : 'outEnd') : ''}${cat}<c:val><c:numRef><c:f>${vals}</c:f><c:numCache><c:formatCode>${format}</c:formatCode><c:ptCount val="${n}"/>${s.values.map((v, k) => `<c:pt idx="${k}"><c:v>${v}</c:v></c:pt>`).join('')}</c:numCache></c:numRef></c:val>${c.type === 'line' ? '<c:smooth val="0"/>' : ''}</c:ser>`;
   }).join('');
 

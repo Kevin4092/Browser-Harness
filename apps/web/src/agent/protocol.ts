@@ -4,6 +4,7 @@
  */
 import type {
   AgentEvent,
+  DesignName,
   MemoryEntry,
   OfficeView,
   OutputStyle,
@@ -100,6 +101,8 @@ export interface SessionSnapshot extends SessionRecord {
 export interface RuntimeSettings {
   defaultMode: PermissionMode;
   outputStyle: OutputStyle;
+  /** Bevorzugte eingebaute Office-Gestaltung ('' = Automatisch) */
+  officeDesign?: DesignName | '';
   modelId: string;
   /** Modell für den Planmodus ('' = Vorgabe der Firma) */
   planModelId: string;

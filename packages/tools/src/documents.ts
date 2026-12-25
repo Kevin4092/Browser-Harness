@@ -65,7 +65,7 @@ async function sheetRows(ctx: ToolContext, s: NonNullable<CreateInput['sheets']>
 
 const CHART_SCHEMA = {
   type: 'object',
-  properties: { type: { type: 'string', enum: ['column', 'bar', 'line', 'area', 'pie', 'doughnut'] }, title: { type: 'string' }, category: { type: 'string', description: 'Überschrift der Spalte mit den Bezeichnungen' }, values: { type: 'array', items: { type: 'string' }, description: 'Überschriften der Wertespalten' }, stacked: { type: 'boolean' } },
+  properties: { type: { type: 'string', enum: ['column', 'bar', 'line', 'area', 'pie', 'doughnut'] }, title: { type: 'string' }, category: { type: 'string', description: 'Überschrift der Bezeichnungsspalte (oder Zellbereich wie "A4:A6")' }, values: { type: 'array', items: { type: 'string' }, description: 'Überschriften der Wertespalten (oder gleich lange Zellbereiche wie ["B4:B6", "C4:C6"])' }, stacked: { type: 'boolean' } },
   required: ['type'],
 };
 const SHEETS_SCHEMA = {
@@ -108,7 +108,7 @@ export const CreateDocumentTool: Tool<CreateInput> = {
   Briefe, Angebote, Rechnungen, Mahnungen (docx): letter statt title und subtitle; markdown beginnt dann mit der Anrede und endet mit Grußformel und Name. Den Briefkopf setzt die App, fehlende Anschriften markiert sie als [Platzhalter]. Positionen und Summen gehören in EINE Tabelle, Summen als letzte Zeilen, Gesamtbetrag **fett**. Nur Rechnungen und Mahnungen bitten um Zahlung und nennen die Bankverbindung, ohne Angabe als [IBAN]; ein Angebot nie.
   Verträge, Protokolle, Abnahmen (docx): signatures = ["Nordlicht IT GmbH", "Förde Marine GmbH"] setzt ans Ende Linien für Ort, Datum und Unterschrift; schreib sie nicht selbst.
   Erfinde nichts: keine Gründe, Zusagen, Ursachen, Kunden, Nummern oder Kontaktdaten, die weder der Nutzer noch die Dateien nennen. Was fehlt, schreibst du als [Platzhalter] und sagst es dem Nutzer.
-- xlsx: aus sheets (Blätter mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen, Anteile als 0.21, Datum als "2026-01-31"; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19"). Mehrere Tabellen auf einem Blatt: Leerzeile, Titelzeile, Überschriften, Daten. charts zeichnet Diagramme aus den Spalten. Vorhandene Daten (.csv, .xlsx) tippst du nie ab: source nennt die Datei, die App übernimmt alle Zeilen. Auswertungen daraus rechnest du als Formel auf dieses Blatt, z. B. "=SUMIFS(Rohdaten!D2:D35,Rohdaten!B2:B35,A3)"; dafür brauchst du kein Python. Änderbare Sätze (Zuschläge, Steuer) stehen einmal in eigenen Zellen. Handelskalkulation: Einkaufspreis + Handlungskosten = Selbstkosten, + Gewinn = Barverkaufspreis; Skonto und Rabatt für Kunden im Hundert, also geteilt durch (1 − Satz), danach Umsatzsteuer; den Betrag als Differenz beider Preise rechnen, damit die Zeile aufgeht.
+- xlsx: aus sheets (Blätter mit name und rows; erste Zeile = Spaltenüberschriften; Zahlen als Zahlen, Anteile als 0.21, Datum als "2026-01-31"; Formeln als Text mit "=", englischen Funktionsnamen, Komma als Trennzeichen und Punkt in Zahlen, z. B. "=SUM(B2:B9)*1.19"; bei Bezügen auf ein anderes Blatt den Blattnamen vor JEDE Zelle schreiben, z. B. "=(Bilanz!C19+Bilanz!C20)/Bilanz!C7"). Mehrere Tabellen auf einem Blatt: Leerzeile, Titelzeile, Überschriften, Daten. charts zeichnet Diagramme aus Spaltenüberschriften (category, values) oder gleich langen Zellbereichen derselben Zeilen (z. B. "A4:A6", ["B4:B6","C4:C6"]); bei gegliederten Tabellen wie Bilanz/GuV mit Zwischensummen liegen Diagrammdaten sauber in kleinen Auswertungstabellen (z. B. auf einem Blatt „Kennzahlen“ oder „Diagramme“). Vorhandene Daten (.csv, .xlsx) tippst du nie ab: source nennt die Datei, die App übernimmt alle Zeilen. Auswertungen daraus rechnest du als Formel auf dieses Blatt, z. B. "=SUMIFS(Rohdaten!D2:D35,Rohdaten!B2:B35,A3)"; dafür brauchst du kein Python. Änderbare Sätze (Zuschläge, Steuer) stehen einmal in eigenen Zellen. Handelskalkulation: Einkaufspreis + Handlungskosten = Selbstkosten, + Gewinn = Barverkaufspreis; Skonto und Rabatt für Kunden im Hundert, also geteilt durch (1 − Satz), danach Umsatzsteuer; den Betrag als Differenz beider Preise rechnen, damit die Zeile aufgeht.
 - pptx: aus slides. Plane die ganze Präsentation und übergib alle Folien in einem Aufruf.
 Gestaltung: Gibt es eine zentrale Vorlage der Firma, wird sie von selbst verwendet. template nimmt eine andere (Pfad im Ordner oder Name einer zentralen); "keine" nur, wenn der Nutzer ausdrücklich eine andere Gestaltung will, dann gilt design. Vorhandene Dateien musst du dir für die Gestaltung nicht ansehen.
 Eine bestehende Datei wird ersetzt (vorher gesichert). Zum Ändern: SlidesEdit für Folien, OfficeEdit für Text und Zellen.
@@ -178,8 +178,9 @@ ${SLIDE_HELP}`,
     try {
       const template = f === 'docx' || f === 'pptx' ? await findTemplate(ctx, f, i.template, true) : undefined;
       if (template) notes.push(`Gestaltet nach der ${template.central ? 'zentralen ' : ''}Vorlage „${template.name}“.${i.design ? ` design wurde deshalb nicht angewendet.${template.central ? await otherTemplates(ctx, f as 'docx' | 'pptx', template.name) : ''}` : ''}`);
-      const look = template ? { template: template.bytes } : { design: i.design };
-      if (f === 'xlsx') spec = { format: 'xlsx', design: i.design, sheets: await sheetInputs(ctx, i.sheets!) };
+      const chosenDesign = i.design ?? ctx.services.defaultDesign?.();
+      const look = template ? { template: template.bytes } : { design: chosenDesign };
+      if (f === 'xlsx') spec = { format: 'xlsx', design: chosenDesign, sheets: await sheetInputs(ctx, i.sheets!) };
       else if (f === 'pptx') spec = { format: 'pptx', slides: i.slides!, title: i.title, footer: i.footer, ...look, images: await loadImages(ctx, slideImages(i.slides)) };
       else if (f === 'docx') spec = { format: 'docx', markdown: i.markdown!, title: i.title, subtitle: i.subtitle, letter: letterOf(i.letter), signatures: i.signatures, ...look, images: await loadImages(ctx, markdownImages(i.markdown!)) };
       else spec = { format: 'pdf', markdown: i.markdown!, title: i.title };
@@ -188,6 +189,10 @@ ${SLIDE_HELP}`,
     }
     const deck = spec.format === 'pptx' && docs.createDeck ? await docs.createDeck(spec) : undefined;
     const bytes = deck?.bytes ?? (await docs.create(spec));
+    if (spec.format === 'xlsx' && docs.auditXlsx) {
+      const issues = docs.auditXlsx(spec.sheets);
+      if (issues.length) notes.push(`Achtung, Formeln prüfen und mit OfficeEdit (cells) korrigieren:\n${issues.map((w) => `- ${w}`).join('\n')}`);
+    }
     const outside = i.markdown ?? textsIn(i.slides);
     const existed = !!(await ctx.fs.stat(p));
     await ctx.workspace.write(p, bytes);

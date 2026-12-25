@@ -2,6 +2,7 @@ import { dirname, type FileSystem, isInside, joinPath, mountNames, normalizePath
 import type { ModelProfile, SkillInfo } from '@bh/model-client';
 import type { MemoryEntry } from './memory.js';
 import { MODE_LABELS, type PermissionMode } from './permissions.js';
+import type { DesignName } from './services.js';
 import type { Tool } from './tool.js';
 
 export type BuiltinOutputStyle = 'standard' | 'kurz' | 'erklaerend';
@@ -142,6 +143,8 @@ export interface PromptInput {
   skills: SkillInfo[];
   memory: MemoryEntry[];
   outputStyle?: OutputStyle;
+  /** Bevorzugte eingebaute Office-Gestaltung (Word, Excel, PowerPoint) */
+  officeDesign?: DesignName;
   date?: Date;
   /** Zusatztext des Hosts (z. B. Office-Add-in: „Du arbeitest in Excel …“) */
   hostContext?: string;
@@ -277,6 +280,11 @@ export function buildSystemPrompt(i: PromptInput): string {
 
   if (i.customStyle?.content.trim()) parts.push(`# Ausgabestil: ${i.customStyle.name}\n${i.customStyle.content.trim()}`);
   else if (STYLES[(i.outputStyle ?? 'standard') as BuiltinOutputStyle]) parts.push(STYLES[(i.outputStyle ?? 'standard') as BuiltinOutputStyle]);
+  if (i.officeDesign) {
+    parts.push(
+      `# Bevorzugte Office-Gestaltung\nDer Nutzer hat für neue Word-, Excel- und PowerPoint-Dateien den Stil „${i.officeDesign}“ gewählt (design: {"name":"${i.officeDesign}"}). Verwende ihn, solange im Auftrag kein anderer Stil gewünscht wird und keine zentrale Firmenvorlage vorgeht.`,
+    );
+  }
   if (MODES[i.mode]) parts.push(MODES[i.mode]);
 
   const date = (i.date ?? new Date()).toLocaleDateString('de-DE', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });

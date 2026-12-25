@@ -890,3 +890,132 @@
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+/* Office-Gestaltungen (Einstellungen) */
+.design-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+}
+
+.design-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--bg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease;
+}
+
+.design-card:hover {
+  background: var(--wash-1);
+  border-color: var(--line-2);
+}
+
+.design-card.is-on {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  background: var(--wash-1);
+}
+
+.design-swatch {
+  height: 58px;
+  border-radius: var(--r-xs);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+
+.design-swatch-cover {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  padding: 0 7px;
+}
+
+.design-swatch-bar {
+  width: 44%;
+  height: 4px;
+  border-radius: 2px;
+  opacity: 0.9;
+}
+
+.design-swatch-body {
+  flex: 1;
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.design-swatch-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.design-swatch-lines span {
+  height: 3px;
+  border-radius: 2px;
+  opacity: 0.72;
+}
+
+.design-swatch-dots {
+  display: flex;
+  gap: 4px;
+}
+
+.design-swatch-dots span {
+  width: 10px;
+  height: 6px;
+  border-radius: 2px;
+}
+
+.design-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.design-card-name {
+  font-weight: 600;
+  font-size: var(--fs-14);
+  color: var(--ink);
+}
+
+.design-card-tag {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.design-card-desc {
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  line-height: 1.3;
+}
+
+.template-summary {
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.template-summary li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--r-s);
+  background: var(--wash-1);
+  font-size: var(--fs-14);
+}

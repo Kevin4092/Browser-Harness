@@ -20,7 +20,7 @@ import { JobManager } from './jobs.js';
 import type { MemoryStore } from './memory.js';
 import { isConfigPath, type PermissionCheck, PermissionManager, type PermissionMode } from './permissions.js';
 import { suggestRule } from './rules.js';
-import type { Services } from './services.js';
+import type { DesignName, Services } from './services.js';
 import type { SkillRegistry } from './skills.js';
 import { imagesToParts, type SubagentOptions, type Tool, type ToolContext, type ToolResult, toToolSpec, validateAgainstSchema } from './tool.js';
 import { UrlBook } from './urls.js';
@@ -95,6 +95,8 @@ export interface AgentContextOptions {
   personal?: string;
   user?: { name?: string; department?: string };
   outputStyle?: OutputStyle;
+  /** Bevorzugte eingebaute Office-Gestaltung (Word, Excel, PowerPoint) */
+  officeDesign?: DesignName;
   hostContext?: string;
   knowledgeBases?: { id: string; name: string; description: string; myRole: string }[];
   /** Rolle eines eigenen Unteragenten */
@@ -385,6 +387,7 @@ export class Agent {
       skills: this.opts.skills?.list() ?? [],
       memory,
       outputStyle: styleName,
+      officeDesign: ctx.officeDesign,
       customStyle: custom ? { name: custom.name, content: custom.content } : undefined,
       hostContext: ctx.hostContext,
       knowledgeBases: ctx.knowledgeBases,

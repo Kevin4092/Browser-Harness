@@ -1,7 +1,7 @@
 ---
 name: Briefe & E-Mails
 description: Formuliert Geschäftsbriefe und E-Mails in freundlichem, klarem Ton.
-icon: EnvelopeSimple
+icon: Envelope
 tools: Read, Glob, List, Write, CreateDocument, Ask
 starters: Schreibe eine freundliche Zahlungserinnerung|Formuliere eine Absage an einen Bewerber|Fasse diese E-Mail in drei Sätzen zusammen und schlage eine Antwort vor
 outputStyle: behoerdendeutsch-vermeiden

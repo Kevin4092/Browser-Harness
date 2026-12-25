@@ -3,7 +3,7 @@
  * im Gateway (user-data), damit sie auf jedem Rechner gelten. Fällt das Gateway aus,
  * bleibt die lokale Kopie maßgeblich.
  */
-import type { OutputStyle, PermissionMode, ThinkingMode } from '@bh/agent-core';
+import { DESIGN_NAMES, type DesignName, type OutputStyle, type PermissionMode, type ThinkingMode } from '@bh/agent-core';
 import type { AgentDef, CommandDef, OutputStyleDef, PermissionRuleSet, Skill } from '@bh/model-client';
 import type { KV } from './kv';
 
@@ -38,6 +38,8 @@ export interface Settings {
   onboardingDone: boolean;
   /** Alte, nicht angeheftete Gespräche nach so vielen Tagen automatisch löschen (0 = nie) */
   sessionRetentionDays: number;
+  /** Bevorzugte eingebaute Office-Gestaltung ('' = Automatisch / Firmenvorlage) */
+  officeDesign: DesignName | '';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -60,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   liveView: true,
   onboardingDone: false,
   sessionRetentionDays: 0,
+  officeDesign: '',
 };
 
 /** Schnittstelle zum Gateway (Ausschnitt von GatewayClient) */
@@ -98,6 +101,7 @@ export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Set
   s.userRules = { allow: ruleList(r.allow), ask: ruleList(r.ask), deny: ruleList(r.deny) };
   s.trustedFolders = ruleList(s.trustedFolders).slice(-200);
   if (!['auto', 'on', 'off'].includes(s.thinking)) s.thinking = 'auto';
+  if (!DESIGN_NAMES.includes(s.officeDesign as DesignName)) s.officeDesign = '';
   if (typeof s.planModelId !== 'string') s.planModelId = '';
   s.notifications = s.notifications === true;
   s.voiceMode = s.voiceMode === true;

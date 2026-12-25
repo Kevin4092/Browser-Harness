@@ -114,6 +114,58 @@ describe('wrapScript', () => {
     expect(ranges).toEqual(["'Anna''s'!$A$1:$B$5"]);
   });
 
+  it('formatiert Excel-Diagrammbeschriftungen auch ohne natives SetSeriaNumFormat und schaltet bei Säulen nicht auf showPercent um', () => {
+    const axes: [string, string][] = [];
+    let updated = 0;
+    const makeLbl = (code = '#,##0.00') => {
+      const lbl = {
+        showVal: true,
+        showPercent: false,
+        numFmt: {
+          formatCode: code,
+          sourceLinked: false,
+          setFormatCode(f: string) { this.formatCode = f; },
+          setSourceLinked(v: boolean) { this.sourceLinked = v; },
+        },
+        setShowVal(v: boolean) { lbl.showVal = v; },
+        setShowPercent(v: boolean) { lbl.showPercent = v; },
+        setShowSerName() {},
+        setShowCatName() {},
+      };
+      return lbl;
+    };
+    const dLbls = makeLbl();
+    class ExcelChart {
+      Chart = {
+        getAllSeries: () => [{ idx: 0, dLbls, getNumPts: () => [{ val: 0.42 }, { val: 0.87 }] }],
+        handleUpdateInternalChart: () => { updated++; },
+      };
+      GetClassType() { return 'chart'; }
+      GetChartType() { return 'bar'; }
+      GetAllSeries() { return [{}]; }
+      SetShowDataLabels() { return true; }
+      SetAxieNumFormat(f: string, ax?: string) { if (ax) axes.push([f, ax]); return true; }
+    }
+    const chart = new ExcelChart();
+    class Sheet {
+      GetName() { return 'Kennzahlen'; }
+      GetRange() { return { GetWorksheet: () => this }; }
+      GetAllCharts() { return [chart]; }
+    }
+    const sheet = new Sheet();
+    const api = { ...localeApi(), CreateRGBColor: () => ({}), GetSheets: () => [sheet], GetActiveSheet: () => sheet, GetSheet: () => sheet };
+    const run = (code: string) => JSON.parse(evaluate(wrapScript(code, 'xlsx', { helpers: true }), api));
+    expect(run('var c = Api.GetSheet("Kennzahlen").GetAllCharts()[0]; bh.format(c, {labels: true, number: "0.0%"});')).toEqual({ ok: null });
+    expect(dLbls.numFmt.formatCode).toBe('0.0%');
+    expect(dLbls.showVal).toBe(true);
+    expect(dLbls.showPercent).toBe(false);
+    expect(updated).toBeGreaterThan(0);
+    expect(axes).toContainEqual(['0.0%', 'left']);
+    axes.length = 0;
+    expect(run('var c = Api.GetSheet("Kennzahlen").GetAllCharts()[0]; c.SetAxieNumFormat("0%");')).toEqual({ ok: null });
+    expect(axes).toContainEqual(['0%', 'left']);
+  });
+
   it('reicht GetAllElements an Word-Dokumenten nach', () => {
     class Doc {
       private items = ['A', 'B', 'C'];

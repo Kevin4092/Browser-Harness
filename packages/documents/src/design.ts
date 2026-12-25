@@ -1,33 +1,15 @@
 /** Gestaltungen für Präsentationen, Word- und Excel-Dateien: aufeinander abgestimmte Farben mit genug Kontrast. */
-import type { DesignChoice, DesignName } from '@bh/agent-core';
+import { DESIGN_CATALOG, DESIGN_NAMES, DESIGN_PALETTES, type DesignCatalogEntry, type DesignChoice, type DesignName, type DesignPalette } from '@bh/agent-core';
 import { lighten, parseHex, toHex } from './view-color.js';
 
-export interface Design {
+export { DESIGN_CATALOG, DESIGN_NAMES, type DesignCatalogEntry };
+
+export interface Design extends DesignPalette {
   name: DesignName;
-  dark: boolean;
-  /** Farben als RRGGBB */
-  background: string;
-  text: string;
-  /** Nebensächliches: Untertitel, Quellen */
-  muted: string;
-  /** Flächen hinter Karten und Tabellen */
-  surface: string;
-  /** Titelfolie und Abschnitte */
-  cover: string;
-  accents: [string, string, string, string, string, string];
   font: string;
 }
 
-type Base = Omit<Design, 'name' | 'font'>;
-const DESIGNS: Record<DesignName, Base> = {
-  nacht: { dark: true, background: '0B1324', text: 'F4F7FB', muted: 'A9B6CA', surface: '19253D', cover: '0B1324', accents: ['38BDF8', 'A78BFA', '34D399', 'FBBF24', 'FB7185', '60A5FA'] },
-  klar: { dark: false, background: 'FFFFFF', text: '0F172A', muted: '51607A', surface: 'EFF3FA', cover: '0F2A5F', accents: ['2563EB', '0E9AA7', '7C3AED', 'F59E0B', 'E5484D', '16A34A'] },
-  wald: { dark: false, background: 'FBFAF5', text: '1D2B24', muted: '56655C', surface: 'ECF0E4', cover: '1B4636', accents: ['2F6B4F', 'D9A441', 'C8663F', '3D7C8C', '7FA650', '8A6F4D'] },
-  koralle: { dark: false, background: 'FFFBF7', text: '2B1B2E', muted: '6B5870', surface: 'FBECE2', cover: '43204A', accents: ['DB4C26', 'F3A712', '15897F', '5B2A57', '3B5BA5', 'D1495B'] },
-  graphit: { dark: true, background: '1B1E23', text: 'F5F5F2', muted: 'B4B8BF', surface: '2B2F37', cover: '1B1E23', accents: ['F5B82E', '4FD1C5', 'FF7A59', '9AA5FF', '7ED957', 'F472B6'] },
-  sachlich: { dark: false, background: 'FFFFFF', text: '1F2933', muted: '566270', surface: 'F1F4F7', cover: '1F3A5F', accents: ['1F4E79', 'B08D57', '4F7F8C', 'A44A3F', '6B8E7F', '7A6C9C'] },
-};
-export const DESIGN_NAMES = Object.keys(DESIGNS) as DesignName[];
+const DESIGNS = DESIGN_PALETTES;
 
 /** Relative Helligkeit nach WCAG, 0 bis 1 */
 export function luminance(hex: string): number {

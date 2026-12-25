@@ -44,7 +44,8 @@ export interface ExtractOptions {
 /** Zellwert; { v, z } = Zahl mit Excel-Zahlenformat, z. B. ein Datum als { v: 46380, z: 'dd.mm.yyyy' } */
 export type SheetCell = string | number | boolean | null | { v: number; z: string } | { /** Formel ohne „=“, englische Funktionsnamen */ f: string };
 
-export type DesignName = 'nacht' | 'klar' | 'wald' | 'koralle' | 'graphit' | 'sachlich';
+import type { DesignName } from './designs.js';
+export { DESIGN_CATALOG, DESIGN_NAMES, DESIGN_PALETTES, type DesignCatalogEntry, type DesignName, type DesignPalette } from './designs.js';
 /** Gestaltung neuer Office-Dateien */
 export interface DesignChoice {
   name?: DesignName;
@@ -421,6 +422,8 @@ export interface DocumentService {
   create(spec: CreateDocumentSpec): Promise<Uint8Array>;
   /** Wie create für PowerPoint, dazu Hinweise auf Folien mit zu viel Inhalt */
   createDeck?(spec: Extract<CreateDocumentSpec, { format: 'pptx' }>): Promise<DeckResult>;
+  /** Prüft Formeln einer Excel-Mappe auf Fehlerwerte (#DIV/0! usw.) und fehlende Blattnamen */
+  auditXlsx?(sheets: { name: string; rows: SheetCell[][] }[]): string[];
   /** Folien ersetzen, einfügen, löschen, umstellen oder die Gestaltung wechseln */
   changeDeck?(bytes: Uint8Array, changes: DeckChanges): Promise<DeckResult>;
   /** Lesbarkeit prüfen: Schriftgröße, Kontrast, Überlauf */
@@ -599,6 +602,8 @@ export interface OfficeTemplates {
 
 export interface Services {
   templates?: OfficeTemplates;
+  /** Bevorzugte eingebaute Office-Gestaltung des Nutzers (gilt ohne zentrale Firmenvorlage und ohne eigene Angabe im Aufruf) */
+  defaultDesign?: () => DesignChoice | undefined;
   /** Tiefe Recherche: background = Host zeigt Hintergrundaufgaben und ihr Ergebnis; parallel = gleichzeitige Modellanfragen (1 oder 2) */
   research?: { background?: boolean; parallel?: number };
   browser?: BrowserService;

@@ -468,6 +468,7 @@ export class AppController {
     return {
       defaultMode: s.defaultMode,
       outputStyle: s.outputStyle,
+      officeDesign: s.officeDesign,
       modelId: s.modelId,
       planModelId: s.planModelId,
       thinking: s.thinking,
@@ -1980,7 +1981,7 @@ export class AppController {
     this.set({ settingsRemoteOk: remoteOk });
     if (pushToWorker && this.peer) {
       const workerPatch: Record<string, unknown> = {};
-      for (const k of ['defaultMode', 'outputStyle', 'personalInstructions', 'personalSkills', 'modelId'] as const) if (k in patch) workerPatch[k] = next[k];
+      for (const k of ['defaultMode', 'outputStyle', 'officeDesign', 'personalInstructions', 'personalSkills', 'modelId'] as const) if (k in patch) workerPatch[k] = next[k];
       if (Object.keys(workerPatch).length) {
         const r = await this.call('configure', workerPatch);
         this.set({ skills: r.skills });

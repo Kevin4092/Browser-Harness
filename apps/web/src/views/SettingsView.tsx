@@ -1,5 +1,5 @@
-import { type BuiltinOutputStyle, MODE_LABELS, type MemoryEntry, OUTPUT_STYLE_LABELS, type PermissionMode, type ThinkingMode } from '@bh/agent-core';
-import type { Skill } from '@bh/model-client';
+import { type BuiltinOutputStyle, DESIGN_CATALOG, type DesignName, MODE_LABELS, type MemoryEntry, OUTPUT_STYLE_LABELS, type PermissionMode, type ThinkingMode } from '@bh/agent-core';
+import type { OfficeTemplate, Skill } from '@bh/model-client';
 import { Desktop, Moon, Plus, Sun } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { skillName, type Theme } from '../agent/stores/settings';
@@ -110,9 +110,11 @@ export function SettingsView() {
         </h2>
         <label className="toggle">
           <input type="checkbox" checked={settings.liveView} onChange={(e) => void app.updateSettings({ liveView: e.target.checked }, false)} />
-          <span>Word-, Excel- und PowerPoint-Dateien neben dem Chat zeigen, während ich daran arbeite</span>
+          <span>Word-, Excel-, PowerPoint- und PDF-Dateien neben dem Chat zeigen, während ich daran arbeite</span>
         </label>
       </section>
+
+      <OfficeDesignSection value={settings.officeDesign} onChange={(officeDesign) => void app.updateSettings({ officeDesign })} />
 
       <section className="settings-section" aria-labelledby="sprache-h">
         <h2 id="sprache-h" className="section-title">
@@ -618,4 +620,108 @@ function PersonalList({ id, title, intro, items, fields, empty, onSave }: { id: 
 function prettyName(name: string): string {
   const t = name.replace(/[-_]+/g, ' ');
   return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Auswahl der eingebauten Office-Gestaltung (Word, Excel, PowerPoint) + Übersicht zentraler Firmenvorlagen */
+function OfficeDesignSection({ value, onChange }: { value: DesignName | ''; onChange(next: DesignName | ''): void }) {
+  const loaded = useAsync(() => app.gateway.officeTemplates().catch(() => ({ templates: [] as OfficeTemplate[] })), []);
+  const templates = loaded.data?.templates ?? [];
+  const hasStandard = templates.some((t) => t.standard);
+
+  return (
+    <section className="settings-section" aria-labelledby="office-gestaltung-h">
+      <h2 id="office-gestaltung-h" className="section-title">
+        Office-Gestaltung &amp; Vorlagen
+      </h2>
+      <p className="quiet">
+        Wähle deinen bevorzugten Stil für neue Word-, Excel- und PowerPoint-Dateien. Im Chat kannst du jederzeit einen anderen Stil oder eine Firmenvorlage beim Namen nennen (z. B. „im Stil Nordisch“).
+      </p>
+
+      {templates.length > 0 && (
+        <>
+          <h3 className="sub-title">Zentrale Firmenvorlagen</h3>
+          <ul className="template-summary">
+            {templates.map((t) => (
+              <li key={t.id}>
+                <strong>{t.name}</strong>
+                <span className="quiet small">{t.kind === 'docx' ? 'Word' : 'PowerPoint'}</span>
+                {t.standard && <span className="quiet small">· Standard</span>}
+                {t.description && <span className="quiet small">· {t.description}</span>}
+              </li>
+            ))}
+          </ul>
+          {hasStandard && (
+            <p className="quiet small">
+              Ist eine zentrale Vorlage als Standard gesetzt, hat sie Vorrang vor der eingebauten Gestaltung – außer du schreibst im Chat „ohne Firmenvorlage“.
+            </p>
+          )}
+        </>
+      )}
+
+      <div className="design-grid" role="radiogroup" aria-label="Bevorzugte Office-Gestaltung">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value === ''}
+          className={`design-card${value === '' ? ' is-on' : ''}`}
+          onClick={() => onChange('')}
+        >
+          <span className="design-swatch" style={{ background: '#FFFFFF' }} aria-hidden>
+            <span className="design-swatch-cover" style={{ background: '#0F2A5F' }}>
+              <span className="design-swatch-bar" style={{ background: '#FFFFFF' }} />
+            </span>
+            <span className="design-swatch-body" style={{ background: '#EFF3FA' }}>
+              <span className="design-swatch-lines">
+                <span style={{ background: '#0F172A', width: '78%' }} />
+                <span style={{ background: '#51607A', width: '56%' }} />
+              </span>
+              <span className="design-swatch-dots">
+                <span style={{ background: '#2563EB' }} />
+                <span style={{ background: '#0E9AA7' }} />
+                <span style={{ background: '#7C3AED' }} />
+              </span>
+            </span>
+          </span>
+          <span className="design-card-head">
+            <span className="design-card-name">Automatisch</span>
+            <span className="design-card-tag">Standard</span>
+          </span>
+          <span className="design-card-desc">Firmenvorlage oder „Klar“, sonst frei nach Thema</span>
+        </button>
+
+        {DESIGN_CATALOG.map((d) => (
+          <button
+            key={d.name}
+            type="button"
+            role="radio"
+            aria-checked={value === d.name}
+            className={`design-card${value === d.name ? ' is-on' : ''}`}
+            onClick={() => onChange(d.name)}
+          >
+            <span className="design-swatch" style={{ background: `#${d.background}` }} aria-hidden>
+              <span className="design-swatch-cover" style={{ background: `#${d.cover}` }}>
+                <span className="design-swatch-bar" style={{ background: '#FFFFFF' }} />
+              </span>
+              <span className="design-swatch-body" style={{ background: `#${d.background}` }}>
+                <span className="design-swatch-lines">
+                  <span style={{ background: `#${d.text}`, width: '76%' }} />
+                  <span style={{ background: `#${d.muted}`, width: '52%' }} />
+                </span>
+                <span className="design-swatch-dots">
+                  <span style={{ background: `#${d.accents[0]}` }} />
+                  <span style={{ background: `#${d.accents[1]}` }} />
+                  <span style={{ background: `#${d.accents[2]}` }} />
+                </span>
+              </span>
+            </span>
+            <span className="design-card-head">
+              <span className="design-card-name">{d.label}</span>
+              <span className="design-card-tag">{d.dark ? 'Dunkel' : 'Hell'}</span>
+            </span>
+            <span className="design-card-desc">{d.description}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
 }

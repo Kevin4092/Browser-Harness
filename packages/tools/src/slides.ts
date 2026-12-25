@@ -1,10 +1,10 @@
 /** Folien: Beschreibung für das Modell, Bilder und Vorlagen laden, bestehende Präsentationen umbauen. */
-import { type DeckChanges, type DesignChoice, errorResult, type SlideSpec, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
+import { type DeckChanges, type DesignChoice, DESIGN_NAMES, errorResult, type SlideSpec, type Tool, type ToolContext, type ToolResult } from '@bh/agent-core';
 import { basename, extname, normalizePath } from '@bh/fs';
 import { unknownField } from './util.js';
 import { deckProblems, editCheck, lookAt, rangeText, REVIEW } from './office-look.js';
 
-export const DESIGNS = ['nacht', 'klar', 'wald', 'koralle', 'graphit', 'sachlich'];
+export const DESIGNS = [...DESIGN_NAMES];
 const LAYOUTS = ['title', 'section', 'bullets', 'cards', 'steps', 'stats', 'compare', 'chart', 'table', 'quote', 'image', 'closing', 'free'];
 
 const text = (description?: string) => ({ type: 'string', ...(description ? { description } : {}) });
@@ -25,7 +25,8 @@ export const CHART_SCHEMA = {
 
 export const DESIGN_SCHEMA = {
   type: 'object',
-  description: 'Eingebaute Gestaltung, wenn es keine Vorlage gibt. nacht = dunkel modern, klar = hell blau, wald = grün, koralle = warm, graphit = dunkelgrau, sachlich = nüchtern',
+  description:
+    'Eingebaute Gestaltung, wenn es keine Vorlage gibt. Hell: klar = hell blau, sachlich = Marine/Messing, tinte = minimalistisch Schwarz/Indigo, nordisch = skandinavisch Petrol, sand = warmes Papier/Terrakotta, wald = grün, koralle = warm. Dunkel: nacht = Nachtblau, graphit = Dunkelgrau/Bernstein, obsidian = Kohle/Indigo.',
   properties: { name: { type: 'string', enum: DESIGNS }, accent: text('Hausfarbe, z. B. "#E30613"'), font: text('Standard: Montserrat') },
 };
 

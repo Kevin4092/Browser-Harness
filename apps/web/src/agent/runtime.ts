@@ -234,6 +234,7 @@ export class AgentRuntime {
       officePdf: f.officeEditor ? (bytes, name, signal) => this.officePdf(bytes, name, signal) : undefined,
       drawSvg: this.deps.drawSvg,
       templates: { list: async () => (await this.deps.gateway.officeTemplates()).templates, load: (id) => this.deps.gateway.officeTemplate(id) },
+      defaultDesign: () => (this.settings.officeDesign ? { name: this.settings.officeDesign } : undefined),
       browser: f.serverBrowser ? browserService(this.deps.gateway) : undefined,
       research: { background: true, parallel: this.config.research?.parallel ?? 1 },
       documents: this.deps.documents,
@@ -381,6 +382,7 @@ export class AgentRuntime {
       personal: this.settings.personalInstructions,
       user: { name: u.name, department: u.department },
       outputStyle: a?.outputStyle || this.settings.outputStyle,
+      officeDesign: this.settings.officeDesign || undefined,
       knowledgeBases: kbs,
       assistant: a
         ? {

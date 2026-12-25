@@ -10,7 +10,7 @@ import { extname } from '@bh/fs';
 import { listZip, pack, unpack } from './archive.js';
 import { createDocx } from './create-docx.js';
 import { createPdf } from './create-pdf.js';
-import { createXlsx } from './create-xlsx.js';
+import { auditXlsx, createXlsx } from './create-xlsx.js';
 import { changeDeck, createDeck } from './deck.js';
 import { imageSize } from './office.js';
 import { changedSlides, checkDeck } from './deck-check.js';
@@ -39,6 +39,7 @@ export { detectKind } from './detect.js';
 export { htmlToMarkdown, htmlToText } from './html.js';
 export { imageSize } from './office.js';
 export { ICON_NAMES } from './icons.js';
+export { DESIGN_CATALOG, DESIGN_NAMES, type DesignCatalogEntry } from './design.js';
 
 export interface DocumentServiceOptions {
   /**
@@ -113,6 +114,7 @@ export function createDocumentService(options: DocumentServiceOptions = {}): Doc
     renderPdfSheet,
     create,
     createDeck,
+    auditXlsx,
     changeDeck,
     checkDeck,
     sheetCopies,

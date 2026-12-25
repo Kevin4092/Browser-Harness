@@ -1,3 +1,4 @@
+export * from './designs.js';
 export * from './services.js';
 export * from './tool.js';
 export * from './events.js';
